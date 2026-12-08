@@ -25,9 +25,14 @@ namespace z13::graph_frames {
 namespace {
 
 constexpr double kGeometryEpsilon = std::numeric_limits<double>::epsilon();
+constexpr double kNearZeroEpsilon = 1e-5;
 constexpr double kUniqueOwnerEpsilonLimit = 0.5;
 // Bound subdivision for volumes touching the boundary between pure and mixed ownership.
 constexpr unsigned int kOwnershipSubdivisionDepth = 12;
+
+inline bool IsTooSmallOrNaN(double value) {
+  return value <= kNearZeroEpsilon || std::isnan(value);
+}
 
 double DistanceToEdge(const Eigen::Vector2d& point, const Eigen::Vector2d& first, const Eigen::Vector2d& second) {
   const Eigen::Vector2d edge = second - first;
@@ -79,7 +84,12 @@ double Strength(double depth, double width) {
     return 1.0;
   }
   const double t = depth / width;
-  // Smoothstep has zero slope at both ends, so the strength joins the flat regions smoothly.
+  // Here t runs from 0 at the frame boundary to 1 at the inner edge of the transition.
+  // Before normalization, the strength joins constant 0 and 1 regions, so we want
+  // f(0) = 0, f(1) = 1 and f'(0) = f'(1) = 0 to avoid jumps in slope.
+  // Smoothstep is the lowest-degree polynomial that meets these conditions.
+  // The conditions at 0 leave f(t) = a*t^3 + b*t^2. At 1, a + b = 1 and 3*a + 2*b = 0,
+  // which give a = -2 and b = 3.
   return t * t * (3.0 - 2.0 * t);
 }
 
@@ -90,6 +100,7 @@ bool Owns(std::span<const Frame> frames, std::size_t owner, const Eigen::Aligned
   double owner_strength {};
   double owner_lower {};
   double other_strength {};
+  double other_lower {};
   double other_upper {};
   // Signed depth is 1-Lipschitz, so each weight can be bounded over the box from its center.
   for (std::size_t i = 0; i < frames.size(); ++i) {
@@ -103,14 +114,15 @@ bool Owns(std::span<const Frame> frames, std::size_t owner, const Eigen::Aligned
       owner_lower = Strength(*depth - radius, frame.transition_width);
     } else {
       other_strength += Strength(*depth, frame.transition_width);
+      other_lower += Strength(*depth - radius, frame.transition_width);
       other_upper += Strength(*depth + radius, frame.transition_width);
     }
   }
-  if (owner_lower > std::numeric_limits<double>::min() && owner_lower >= threshold * (owner_lower + other_upper)) {
+  if (!IsTooSmallOrNaN(owner_lower + other_lower) && owner_lower >= threshold * (owner_lower + other_upper)) {
     return true;
   }
-  if (subdivisions_left == 0 || owner_strength <= 0.0 ||
-      owner_strength < threshold * (owner_strength + other_strength)) {
+  const double total = owner_strength + other_strength;
+  if (subdivisions_left == 0 || IsTooSmallOrNaN(total) || owner_strength < threshold * total) {
     return false;
   }
 
@@ -142,7 +154,7 @@ FieldSample Sample(std::span<const Frame> frames, const Eigen::Vector3d& point) 
     sample.weights.push_back(depth ? Strength(*depth, frame.transition_width) : 0.0);
   }
   const double total = std::accumulate(sample.weights.begin(), sample.weights.end(), 0.0);
-  if (total <= std::numeric_limits<double>::min() || std::isnan(total)) {
+  if (IsTooSmallOrNaN(total)) {
     std::ranges::fill(sample.weights, 0.0);
     return sample;
   }

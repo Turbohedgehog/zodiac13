@@ -94,6 +94,21 @@ TEST(FrameFieldTest, AFrameWithoutAPolygonDoesNotContribute) {
   EXPECT_FALSE(OwnerOf(frames, volume, kOwnershipTolerance));
 }
 
+TEST(FrameFieldTest, NegligibleTotalStrengthDoesNotProduceGravityOrOwnership) {
+  const Frame frame = SquareFrame(-Eigen::Vector3d::UnitZ());
+  const std::span frames(&frame, 1);
+  const Eigen::Vector3d near_boundary(0.0, 0.0, 0.001);
+  const Eigen::Vector3d farther_inside(0.0, 0.0, 0.01);
+
+  const auto weak = Sample(frames, near_boundary);
+  EXPECT_DOUBLE_EQ(weak.weights[0], 0.0);
+  EXPECT_FALSE(Up(weak));
+  EXPECT_FALSE(OwnerOf(frames, Eigen::AlignedBox3d(near_boundary, near_boundary), kOwnershipTolerance));
+
+  EXPECT_DOUBLE_EQ(Sample(frames, farther_inside).weights[0], 1.0);
+  EXPECT_EQ(OwnerOf(frames, Eigen::AlignedBox3d(farther_inside, farther_inside), kOwnershipTolerance), 0U);
+}
+
 TEST(FrameFieldTest, OwnershipRequiresTheWholeVolumeToMeetTheThreshold) {
   std::array frames {SquareFrame(-Eigen::Vector3d::UnitZ()), SquareFrame(Eigen::Vector3d::UnitX())};
   frames[1].pose.translation().x() = 5.0;
