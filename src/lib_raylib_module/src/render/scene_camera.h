@@ -39,7 +39,6 @@ void EnsureRaylibCamera(flecs::entity e, const RaylibData&, const gameplay::Came
 
 void SyncRaylibCamera(RaylibCamera& raylib_camera, const gameplay::Camera& camera, const Eigen::Matrix4f& transform);
 
-// Publishes the window size for picking rays.
 void ApplyEditorCamera(RaylibCamera& raylib_camera, z13::editor::EditorCamera& editor, const z13::EditorCameraTuning& tuning,
                        const WindowSize& window);
 

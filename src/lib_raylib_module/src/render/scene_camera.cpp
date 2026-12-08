@@ -33,7 +33,7 @@ namespace z13::raylib {
 namespace {
 
 constexpr std::string_view kSliceUniform = "sliceHeight";
-// Above any station: the shader's default too, so a missing slice cuts nothing.
+// Keep in sync with the default in lighting.fs.
 constexpr float kNoSliceMeters = 1.0e9f;
 
 }  // namespace

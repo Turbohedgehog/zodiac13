@@ -24,12 +24,11 @@
 
 namespace z13::editor::graph {
 
-// The heights, in cells and ascending, at which the view can be cut to show one deck from above: just under the
-// ceiling slab of the tallest room of each level.
+// Ascending cut heights in cells, below the tallest room's ceiling on each deck.
 std::vector<float> DeckCuts(const Graph& graph, const PropertySchema& schema);
 
-// The cut `step` decks from `current` (negative: down, stopping at the lowest); past the highest deck the cut is off.
-// A `current` that is no longer one of `cuts` counts as the next one above it; none is the position above the highest.
+// Steps down to the lowest cut or up past the highest to disable the cut.
+// If `current` is between cuts, start from the next higher one.
 std::optional<float> SteppedCut(const std::vector<float>& cuts, std::optional<float> current, int step);
 
 }  // namespace z13::editor::graph
