@@ -27,6 +27,7 @@
 #include <lib_core/commands/command_registry.h>
 #include <editor_camera/orbit_camera.h>
 #include <lib_core/state/world_state.h>
+#include <lib_core/utils/log.h>
 #include <z13/components/input/input_events.h>
 #include <z13_settings/settings.h>
 #include <station_graph/graph_pick.h>
@@ -169,8 +170,11 @@ void SubmitPixelPick(flecs::world world, const Eigen::Vector2i& pixel) {
   rfl::Generic::Object arguments;
   arguments["x"] = rfl::Generic(pixel.x());
   arguments["y"] = rfl::Generic(pixel.y());
-  SubmitCommand(world, {.tags = {std::string(z13::editor::kEditorTagName)}}, kPickAtName,
-                rfl::Generic(std::move(arguments)), [](CommandResult) {});
+  const auto submitted = SubmitCommand(world, {.tags = {std::string(z13::editor::kEditorTagName)}}, kPickAtName,
+                                       rfl::Generic(std::move(arguments)), [](CommandResult) {});
+  if (!submitted) {
+    log_error("{}", submitted.error());
+  }
 }
 
 void RegisterEditorSelectionComponents(flecs::world world) {
