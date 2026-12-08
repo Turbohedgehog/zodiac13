@@ -476,7 +476,9 @@ TEST_P(ShippedRoomsTest, TheOverlayOfAllRoomsHoldsTheirWholeVolume) {
 INSTANTIATE_TEST_SUITE_P(
     Scenes, ShippedRoomsTest,
     ::testing::ValuesIn(z13::testing::ShippedScenes()),
-    [](const ::testing::TestParamInfo<std::string>& info) { return info.param; });
+    [](const ::testing::TestParamInfo<std::string>& info) {
+      return z13::testing::ShippedSceneTestName(info.param, info.index);
+    });
 
 using z13::testing::kHubScene;
 constexpr int kPowerSettleTicks = 30;  // a few power steps (PowerTuning::step_ticks)

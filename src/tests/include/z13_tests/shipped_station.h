@@ -16,8 +16,10 @@
 
 #pragma once
 
+#include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -69,6 +71,27 @@ inline std::expected<z13::editor::graph::Graph, std::string> ShippedGraph(std::s
 inline std::vector<std::string> ShippedScenes() {
   return z13::building::primitives::BlueprintScenes(
       SourceAssets().ListAssets(z13::building::primitives::BlueprintsDir()));
+}
+
+inline std::string ShippedSceneTestName(std::string_view scene, std::size_t index) {
+  std::string name;
+  bool needs_suffix = false;
+  for (const unsigned char character : scene) {
+    const bool alphanumeric = (character >= 'a' && character <= 'z') ||
+                              (character >= 'A' && character <= 'Z') ||
+                              (character >= '0' && character <= '9');
+    if (alphanumeric) {
+      name.push_back(static_cast<char>(character));
+    } else {
+      name.push_back('_');
+      needs_suffix = true;
+    }
+  }
+  if (needs_suffix || name.empty()) {
+    // Include names with existing underscores so they cannot collide with renamed scenes.
+    name += std::format("_{}", index);
+  }
+  return name;
 }
 
 // The palette and the fragments of every utility module, as a world with all of them loads it.
