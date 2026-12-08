@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -47,7 +48,9 @@ struct EditorCamera {
   Eigen::Vector2f screen_pixels = Eigen::Vector2f::Zero();
   bool pan_held {};
   bool orbit_held {};
+  std::optional<float> slice_cells;
   std::vector<EditorFinger> fingers;
+  std::optional<Eigen::Vector2f> tap_start;
 };
 
 }  // namespace z13::editor

@@ -78,6 +78,7 @@ struct TouchMoveEvent : TouchEvent {
 
 // Also a cancelled touch.
 struct TouchUpEvent : TouchEvent {
+  bool cancelled {};
 };
 
 struct SaveConfigEvent {};

@@ -59,8 +59,8 @@ z13::input::MouseMoveEvent Drag(int pixels) {
   return {.delta = {pixels, pixels}};
 }
 
-z13::input::TouchEvent Finger(std::uint64_t id, float x) {
-  return {.finger = id, .position = Eigen::Vector2f(x, 0.f), .screen_size = Eigen::Vector2f(1000.f, 600.f)};
+z13::input::TouchEvent Finger(std::uint64_t id, float x, float y = 0.f) {
+  return {.finger = id, .position = Eigen::Vector2f(x, y), .screen_size = Eigen::Vector2f(kScreenWidth, kScreenHeight)};
 }
 
 class EditorCameraTest : public ::testing::Test {
@@ -97,6 +97,17 @@ TEST_F(EditorCameraTest, SwitchingOnFramesTheGraphAndFreesTheCursorAndOffGivesIt
   ASSERT_TRUE(RunCommand(test_world_, kCommand));
   EXPECT_FALSE(Camera(test_world_).active);
   EXPECT_FALSE(test_world_.World().has<z13::gameplay::FreeCursor>());
+}
+
+TEST_F(EditorCameraTest, TheSliceStepsThroughTheDecksOnlyWhileTheCameraIsOn) {
+  EXPECT_FALSE(RunCommand(test_world_, "editor_slice", {{"step", rfl::Generic(-1)}}));
+
+  SwitchOn();
+  ASSERT_TRUE(RunCommand(test_world_, "editor_slice", {{"step", rfl::Generic(-1)}}));
+  EXPECT_TRUE(Camera(test_world_).slice_cells);
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_slice", {{"step", rfl::Generic(1)}}));
+  EXPECT_FALSE(Camera(test_world_).slice_cells);
 }
 
 TEST_F(EditorCameraTest, TheCursorStaysFreeWhileTheCameraIsOn) {
@@ -205,6 +216,42 @@ TEST_F(EditorCameraTest, APixelOnTheSkyPicksNothingAndTheCameraMustBeOn) {
   const auto sky = PickAt(0, 0);
 
   EXPECT_FALSE(sky);
+  EXPECT_FALSE(Selected());
+}
+
+TEST_F(EditorCameraTest, ASceneTapPicksOnRelease) {
+  SwitchOn();
+  const auto finger = Finger(1, kCenterX, kCenterY);
+  test_world_.EmitInput(z13::input::TouchDownEvent {finger});
+  test_world_.Tick();
+  EXPECT_FALSE(Selected());
+
+  test_world_.EmitInput(z13::input::TouchUpEvent {finger});
+  test_world_.Tick();
+  EXPECT_TRUE(Selected());
+}
+
+TEST_F(EditorCameraTest, ADragACancellationAndATwoFingerGestureDoNotPick) {
+  SwitchOn();
+  const auto first = Finger(1, kCenterX, kCenterY);
+  const auto second = Finger(2, kCenterX + kFingerGapPixels, kCenterY);
+
+  test_world_.EmitInput(z13::input::TouchDownEvent {first});
+  test_world_.EmitInput(z13::input::TouchMoveEvent {Finger(1, kCenterX + kFingerGapPixels, kCenterY)});
+  test_world_.EmitInput(z13::input::TouchUpEvent {first});
+  test_world_.Tick();
+  EXPECT_FALSE(Selected());
+
+  test_world_.EmitInput(z13::input::TouchDownEvent {first});
+  test_world_.EmitInput(z13::input::TouchUpEvent {first, true});
+  test_world_.Tick();
+  EXPECT_FALSE(Selected());
+
+  test_world_.EmitInput(z13::input::TouchDownEvent {first});
+  test_world_.EmitInput(z13::input::TouchDownEvent {second});
+  test_world_.EmitInput(z13::input::TouchUpEvent {second});
+  test_world_.EmitInput(z13::input::TouchUpEvent {first});
+  test_world_.Tick();
   EXPECT_FALSE(Selected());
 }
 

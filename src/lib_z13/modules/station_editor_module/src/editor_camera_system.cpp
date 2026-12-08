@@ -17,6 +17,7 @@
 #include "editor_camera_system.h"
 
 #include <algorithm>
+#include <format>
 #include <limits>
 #include <string>
 #include <vector>
@@ -27,12 +28,14 @@
 #include <lib_core/commands/command_registry.h>
 #include <lib_core/state/world_state.h>
 #include <lib_core/world/lifecycle.h>
+#include <station_graph/graph_decks.h>
 #include <station_graph/graph_geometry.h>
 #include <z13/components/editor/editor_camera.h>
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/input/input_events.h>
 #include <z13_settings/settings.h>
 
+#include "editor_selection_commands.h"
 #include "editor_tag.h"
 #include "editor_world.h"
 
@@ -47,6 +50,7 @@ using z13::editor::OrbitCamera;
 using z13::fbs::input::Keycode;
 
 constexpr std::size_t kPinchFingers = 2;
+constexpr float kTapTravelPixels = 12.f;
 // Before a graph is framed: the origin from about a hall's distance, tipped to look from above.
 OrbitCamera StartView() {
   return {.distance = 80.f, .yaw_degrees = 35.f, .pitch_degrees = 55.f};
@@ -55,8 +59,16 @@ OrbitCamera StartView() {
 struct EditorCameraCommand {
   using Command = z13::Command<std::string,
                                "Switches the editor's orbit camera on, framing the graph, or off when it is on. "
-                               "Right drag pans, middle drag orbits, the wheel zooms; two fingers pan, pinch and turn.",
+                               "Right drag pans, middle drag orbits, the wheel zooms; tap to pick, two fingers pan, pinch and turn.",
                                Tags<kDebugTag, kEditorTag>>;
+};
+
+struct EditorSliceCommand {
+  using Command = z13::Command<std::string,
+                               "Cuts the view at the next deck below (step -1) or above (step 1), so the ceilings do "
+                               "not hide it from above; past the highest deck the view is whole again.",
+                               Tags<kDebugTag, kEditorTag>>;
+  int step {};
 };
 
 camera::DistanceLimits LimitsOf(const z13::EditorCameraTuning& tuning) {
@@ -93,6 +105,18 @@ void Toggle(flecs::world world, ReplyOf<EditorCameraCommand>& reply) {
     world.remove<z13::gameplay::FreeCursor>();
   }
   reply.Succeed(on ? "the orbit camera is on" : "the orbit camera is off");
+}
+
+void Slice(flecs::world world, const EditorSliceCommand& request, ReplyOf<EditorSliceCommand>& reply) {
+  auto& state = world.get_mut<EditorCamera>();
+  const auto editor = LoadedEditor(world);
+  if (!state.active || !editor) {
+    reply.Fail(state.active ? std::string(kNoGraph) : "switch the orbit camera on first (editor_camera)");
+    return;
+  }
+  const auto cuts = z13::editor::graph::DeckCuts(editor->get().graph(), editor->get().schema());
+  state.slice_cells = z13::editor::graph::SteppedCut(cuts, state.slice_cells, request.step);
+  reply.Succeed(state.slice_cells ? std::format("the view is cut at {} cells", *state.slice_cells) : "the view is whole");
 }
 
 void OnMouseDown(const z13::input::MouseButtonDownEvent& event, EditorCamera& state,
@@ -137,15 +161,28 @@ void OnMouseMove(const z13::input::MouseMoveEvent& event, EditorCamera& state, c
 }
 
 void OnTouchDown(const z13::input::TouchDownEvent& event, EditorCamera& state) {
-  if (state.active) {
-    state.fingers.push_back({.finger = event.finger, .position = event.position});
+  if (!state.active) {
+    return;
   }
+  if (state.fingers.empty()) {
+    state.tap_start = event.position;
+  } else {
+    state.tap_start.reset();
+  }
+  state.fingers.push_back({.finger = event.finger, .position = event.position});
+}
+
+bool WithinTapTravel(const EditorCamera& state, const Eigen::Vector2f& position) {
+  return state.tap_start && (position - *state.tap_start).squaredNorm() <= kTapTravelPixels * kTapTravelPixels;
 }
 
 void OnTouchMove(const z13::input::TouchMoveEvent& event, EditorCamera& state, const z13::EditorCameraTuning& tuning) {
   const auto moved = std::ranges::find(state.fingers, event.finger, &EditorFinger::finger);
   if (moved == state.fingers.end()) {
     return;
+  }
+  if (!WithinTapTravel(state, event.position)) {
+    state.tap_start.reset();
   }
   const std::vector<EditorFinger> before = state.fingers;
   moved->position = event.position;
@@ -159,8 +196,15 @@ void OnTouchMove(const z13::input::TouchMoveEvent& event, EditorCamera& state, c
   state.orbit = camera::Turned(state.orbit, gesture.twist_degrees);
 }
 
-void OnTouchUp(const z13::input::TouchUpEvent& event, EditorCamera& state) {
-  std::erase_if(state.fingers, [&event](const EditorFinger& finger) { return finger.finger == event.finger; });
+void OnTouchUp(flecs::iter& it, size_t, const z13::input::TouchUpEvent& event, EditorCamera& state) {
+  if (std::erase_if(state.fingers, [&event](const EditorFinger& finger) { return finger.finger == event.finger; }) == 0) {
+    return;
+  }
+  const bool pick = state.active && !event.cancelled && WithinTapTravel(state, event.position);
+  state.tap_start.reset();
+  if (pick) {
+    SubmitPixelPick(it.world(), event.position.cast<int>());
+  }
 }
 
 void RegisterSystems(flecs::world world) {
@@ -192,6 +236,11 @@ void RegisterSystems(flecs::world world) {
       [](flecs::iter& it, size_t, const EditorCameraCommand&, ReplyOf<EditorCameraCommand>& reply) {
         Toggle(it.world(), reply);
       });
+  CommandSystem<EditorSliceCommand>(
+      world, "EditorCommands::Slice", [](auto& builder) { builder.template write<EditorCamera>(); },
+      [](flecs::iter& it, size_t, const EditorSliceCommand& request, ReplyOf<EditorSliceCommand>& reply) {
+        Slice(it.world(), request, reply);
+      });
 }
 
 }  // namespace
@@ -201,6 +250,7 @@ void EditorCameraSystem::Register(flecs::world& world) {
     flecs_tools::RegisterComponent<EditorCamera>(w);
     flecs_tools::RegisterComponent<z13::EditorCameraTuning>(w);
     flecs_tools::RegisterComponent<EditorCameraCommand>(w);
+    flecs_tools::RegisterComponent<EditorSliceCommand>(w);
   });
   z13::OnInitSystems(world, [](flecs::world& w) {
     w.set(EditorCamera {.orbit = StartView()});
