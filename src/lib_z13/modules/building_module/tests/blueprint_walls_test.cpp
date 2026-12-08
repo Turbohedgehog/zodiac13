@@ -65,7 +65,7 @@ TEST(BlueprintWallsTest, WallsAreReadFromTheJson) {
 }
 
 constexpr std::string_view kDistrictJson = R"({"blocks": [], "grids": [{"id": 3,
-    "origin": {"x": -40, "y": 8, "z": 0}, "yaw_degrees": 30.0, "pitch_degrees": 4.0,
+    "origin": {"x": -40, "y": 8, "z": 0}, "yaw_degrees": 30.0, "pitch_degrees": 4.0, "roll_degrees": 8.0,
     "blocks": [{"primitive": "Panel", "cell": {"x": 1, "y": 2, "z": 3}, "size": {"x": 4, "y": 1, "z": 5}}],
     "walls": [{"node_a": {"x": 1, "y": 2, "z": 3}, "node_b": {"x": 11, "y": 2, "z": 3}, "length_a": 5, "length_b": 5,
                "thickness": 2}]}]})";
@@ -79,10 +79,26 @@ TEST(BlueprintWallsTest, AGridIsReadWithItsPoseBlocksAndWalls) {
   EXPECT_EQ(district.grid.origin, Eigen::Vector3i(-40, 8, 0));
   EXPECT_FLOAT_EQ(district.grid.yaw_degrees, 30.f);
   EXPECT_FLOAT_EQ(district.grid.pitch_degrees, 4.f);
+  EXPECT_FLOAT_EQ(district.grid.roll_degrees, 8.f);
   ASSERT_EQ(district.blocks.size(), 1u);
   EXPECT_EQ(district.blocks[0].grid, 3u);
   EXPECT_EQ(district.walls.size(), 1u);
   EXPECT_EQ(district.openings.size(), 1u);
+}
+
+TEST(BlueprintWallsTest, AGravityZoneIsReadFromTheBlueprint) {
+  const auto zones = z13::building::primitives::ParseBlueprintGravityZones(R"({
+    "gravity_zones": [{
+      "footprint": [{"x": 0, "y": 0}, {"x": 2, "y": 0}, {"x": 0, "y": 2}],
+      "roll_degrees": 30, "height": 4, "transition_width": 0.5,
+      "gravity": {"x": 0, "y": -5, "z": -8}
+    }]
+  })");
+  ASSERT_TRUE(zones.has_value()) << zones.error();
+  ASSERT_EQ(zones->size(), 1u);
+  EXPECT_EQ(zones->front().footprint.size(), 3u);
+  EXPECT_EQ(zones->front().zone.angles.z(), 30.0);
+  EXPECT_EQ(zones->front().zone.gravity, Eigen::Vector3d(0.0, -5.0, -8.0));
 }
 
 TEST(BlueprintWallsTest, AGridWithTheMainGridsIdOrARepeatedOneIsRefused) {

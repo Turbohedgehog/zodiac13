@@ -747,10 +747,11 @@ def split_wall(wall):
     return pieces
 
 
-def grid_entry(grid_id, blocks, walls=(), origin=(0, 0, 0), yaw_degrees=0.0, pitch_degrees=0.0):
+def grid_entry(grid_id, blocks, walls=(), origin=(0, 0, 0), yaw_degrees=0.0, pitch_degrees=0.0, roll_degrees=0.0):
     """A grid beside the main one (blueprint.fbs, BlueprintGrid): its pose and its blocks and walls in its own cells."""
     return {"id": grid_id, "origin": dict(zip("xyz", origin)), "yaw_degrees": yaw_degrees,
             "pitch_degrees": pitch_degrees,
+            **({"roll_degrees": roll_degrees} if roll_degrees else {}),
             "blocks": [piece for entry in blocks for piece in split_long(entry)],
             "walls": [piece for wall in walls for piece in split_wall(wall)]}
 
@@ -782,7 +783,8 @@ def lock_entry(cell, required_all=(), required_any=(), grid=0):
             "required_any": list(required_any)}
 
 
-def write_blueprint(path, blocks, walls=(), doors_open=False, grids=(), docks=(), conduits=(), lifts=(), locks=()):
+def write_blueprint(path, blocks, walls=(), doors_open=False, grids=(), docks=(), conduits=(), lifts=(), locks=(),
+                    gravity_zones=()):
     """One block per line, in FlatBuffers JSON (src/lib_z13/primitives/fbs/blueprint.fbs), then the wall segments;
     returns the blocks written, the long ones cut. `doors_open`: the scene's doors stand open at the start. `grids`:
     `grid_entry`s, written after the main grid's walls. `docks`: `dock_entry`s. `conduits`: `conduit_run`s. `lifts`: `lift_entry`s. `locks`: `lock_entry`s."""
@@ -808,6 +810,9 @@ def write_blueprint(path, blocks, walls=(), doors_open=False, grids=(), docks=()
     if locks:
         lock_lines = [json.dumps(entry, separators=(", ", ": ")) for entry in locks]
         text += ",\n  \"locks\": [\n    " + ",\n    ".join(lock_lines) + "\n  ]"
+    if gravity_zones:
+        zone_lines = [json.dumps(entry, separators=(", ", ": ")) for entry in gravity_zones]
+        text += ",\n  \"gravity_zones\": [\n    " + ",\n    ".join(zone_lines) + "\n  ]"
     if doors_open:
         text += ',\n  "doors_open": true'
     path.parent.mkdir(parents=True, exist_ok=True)

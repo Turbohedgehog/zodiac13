@@ -16,9 +16,13 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <format>
+
 #include <Eigen/Dense>
 
 #include <lib_core/state/state_markers.h>
+#include <lib_core/state/world_serializer.h>
 #include <lib_core/utils/math.h>
 
 #include <z13/components/gameplay/player.h>
@@ -26,6 +30,7 @@
 #include <z13/components/utility/gravity.h>
 #include <z13/components/station/block.h>
 #include <z13/components/station/door.h>
+#include <z13/components/station/gravity_zone.h>
 #include <z13/components/station/grid_pose.h>
 #include <player/camera_look.h>
 #include <z13_settings/physics_tuning.h>
@@ -132,6 +137,37 @@ TEST_F(GravitySystemTest, APlayerInVacuumFloats) {
 
   EXPECT_FALSE(player.get<Gravity>().Pulls());
   EXPECT_TRUE(PositionOf(player).isApprox(outside));
+}
+
+TEST_F(GravitySystemTest, RestoredZoneProducesGravityFromWorldPosition) {
+  const Eigen::Vector3f position = InBox(1.f);
+  const GravityZone zone {.origin = position.cast<double>() + Eigen::Vector3d::UnitY(),
+                          .angles = {0.0, 0.0, 90.0},
+                          .gravity = {0.0, -kTuning.gravity, 0.0},
+                          .height = 2.0,
+                          .transition_width = 0.5};
+  auto& world = world_.World();
+  world.entity("TestGravityZone").add<z13::flecs_tools::StateEntity>().set(zone);
+  const std::array footprint {Eigen::Vector2d(-2.0, -2.0), Eigen::Vector2d(2.0, -2.0),
+                              Eigen::Vector2d(2.0, 2.0), Eigen::Vector2d(-2.0, 2.0)};
+  for (const uint32_t i : {2u, 0u, 3u, 1u}) {
+    world.entity(std::format("TestGravityVertex_{}", i).c_str())
+        .add<z13::flecs_tools::StateEntity>()
+        .set(GravityZoneVertex {.zone = zone.id, .index = i, .point = footprint[i]});
+  }
+
+  const auto snapshot = z13::flecs_tools::CaptureState(world);
+  ASSERT_TRUE(snapshot.has_value()) << snapshot.error();
+  auto peer = StationWorld();
+  peer.Tick(kTick);
+  const auto restored = z13::flecs_tools::RestoreWorld(peer.World(), *snapshot);
+  ASSERT_TRUE(restored.has_value()) << restored.error();
+  const auto inside = peer.World().entity().set(At(position)).set(Gravity {});
+  const auto outside = peer.World().entity().set(At(position + Eigen::Vector3f::UnitY() * 10.f)).set(Gravity {});
+  peer.Tick(kTick);
+
+  EXPECT_TRUE(inside.get<Gravity>().acceleration.isApprox(zone.gravity.cast<float>()));
+  EXPECT_FALSE(outside.get<Gravity>().Pulls());
 }
 
 // Gravity belongs to the room: any body with Gravity gets it, not only players.

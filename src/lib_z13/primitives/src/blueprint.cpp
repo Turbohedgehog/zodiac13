@@ -17,6 +17,7 @@
 #include <primitives/blueprint.h>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <memory>
 
@@ -173,7 +174,8 @@ std::expected<std::vector<BlueprintGridPart>, std::string> ParseBlueprintGrids(
     grids.push_back({.grid = {.id = entry.id,
                               .origin = origin,
                               .yaw_degrees = entry.yaw_degrees,
-                              .pitch_degrees = entry.pitch_degrees},
+                              .pitch_degrees = entry.pitch_degrees,
+                              .roll_degrees = entry.roll_degrees},
                      .blocks = std::move(*blocks),
                      .walls = std::move(*walls),
                      .openings = OpeningsOf(entry.walls)});
@@ -293,6 +295,45 @@ std::expected<std::vector<z13::inventory::AccessLock>, std::string> ParseBluepri
                      .required_any = *any});
   }
   return locks;
+}
+
+std::expected<std::vector<BlueprintGravityZone>, std::string> ParseBlueprintGravityZones(std::string_view json) {
+  const auto source = ParseSource(json);
+  if (!source) {
+    return std::unexpected(source.error());
+  }
+  const auto vector = [](const fbs_station::GravityZoneVector* value) -> Eigen::Vector3d {
+    if (value == nullptr) {
+      return Eigen::Vector3d::Zero();
+    }
+    return {value->x(), value->y(), value->z()};
+  };
+
+  std::vector<BlueprintGravityZone> zones;
+  zones.reserve(source->gravity_zones.size());
+  for (const auto& entry : source->gravity_zones) {
+    const Eigen::Vector3d angles(entry->yaw_degrees, entry->pitch_degrees, entry->roll_degrees);
+    BlueprintGravityZone result {.zone = {.id = static_cast<uint32_t>(zones.size()),
+                                           .origin = vector(entry->origin.get()),
+                                           .angles = angles,
+                                           .gravity = vector(entry->gravity.get()),
+                                           .height = entry->height,
+                                           .transition_width = entry->transition_width}};
+    for (const auto& point : entry->footprint) {
+      result.footprint.emplace_back(point.x(), point.y());
+    }
+    const bool valid_footprint = result.footprint.size() >= 3 &&
+                                 std::ranges::all_of(result.footprint, [](const auto& point) { return point.allFinite(); });
+    const auto& zone = result.zone;
+    const bool valid_pose = zone.origin.allFinite() && zone.angles.allFinite() && zone.gravity.allFinite();
+    const bool valid_prism = std::isfinite(zone.height) && zone.height > 0.0 &&
+                             std::isfinite(zone.transition_width) && zone.transition_width >= 0.0;
+    if (!valid_footprint || !valid_pose || !valid_prism) {
+      return std::unexpected(std::format("blueprint: invalid gravity zone {}", zone.id));
+    }
+    zones.push_back(std::move(result));
+  }
+  return zones;
 }
 
 std::expected<bool, std::string> ParseBlueprintDoorsOpen(std::string_view json) {

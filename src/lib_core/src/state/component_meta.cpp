@@ -41,6 +41,8 @@ namespace {
 constexpr std::string_view kMatrix4fName = "Matrix4f";
 constexpr std::string_view kVector3iName = "Vector3i";
 constexpr std::string_view kVector3fName = "Vector3f";
+constexpr std::string_view kVector2dName = "Vector2d";
+constexpr std::string_view kVector3dName = "Vector3d";
 constexpr std::string_view kIntArray8Name = "IntArray8";
 
 template <class Scalar>
@@ -49,6 +51,11 @@ flecs::entity_t ScalarKind();
 template <>
 flecs::entity_t ScalarKind<float>() {
   return flecs::F32;
+}
+
+template <>
+flecs::entity_t ScalarKind<double>() {
+  return flecs::F64;
 }
 
 template <>
@@ -89,6 +96,8 @@ void RegisterEigenMeta(flecs::world& world) {
   RegisterEigenArray<Eigen::Matrix4f, float>(world, kMatrix4fName);
   RegisterEigenArray<Eigen::Vector3i, int32_t>(world, kVector3iName);
   RegisterEigenArray<Eigen::Vector3f, float>(world, kVector3fName);
+  RegisterEigenArray<Eigen::Vector2d, double>(world, kVector2dName);
+  RegisterEigenArray<Eigen::Vector3d, double>(world, kVector3dName);
   RegisterEigenArray<std::array<int32_t, 8>, int32_t>(world, kIntArray8Name);
 }
 
