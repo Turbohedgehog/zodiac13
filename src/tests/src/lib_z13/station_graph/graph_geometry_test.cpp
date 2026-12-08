@@ -104,6 +104,27 @@ TEST(GraphPickTest, ARayAwayFromTheOpeningPicksTheRoomItStartsIn) {
   EXPECT_FLOAT_EQ(pick->distance, 0.f);
 }
 
+TEST(GraphPickTest, ADeckCutLetsTheRayReachTheLowerRoom) {
+  const PropertySchema schema = Schema();
+  Node lower = RoomAt("lower", 0, 0);
+  Node upper = RoomAt("upper", 0, 0);
+  const int deck = CellsOfRoom(lower, schema).extent.z();
+  upper.box.origin.z() = deck;
+  const Graph graph {.nodes = {upper, lower}};
+  const Eigen::Vector3f origin(6.f, 6.f, 30.f);
+  const Eigen::Vector3f direction = -Eigen::Vector3f::UnitZ();
+
+  const auto full = PickAlong(graph, schema, origin, direction);
+  ASSERT_TRUE(full);
+  EXPECT_EQ(full->id, "upper");
+
+  const float cut = static_cast<float>(deck) - 1.f;
+  const auto sliced = PickAlong(graph, schema, origin, direction, cut);
+  ASSERT_TRUE(sliced);
+  EXPECT_EQ(sliced->id, "lower");
+  EXPECT_FLOAT_EQ(sliced->distance, origin.z() - cut);
+}
+
 TEST(GraphPickTest, ARayThatMeetsNothingPicksNothing) {
   EXPECT_FALSE(PickAlong(TwoRoomsWithADoor(), Schema(), Eigen::Vector3f(-5.f, 100.f, 2.f), Eigen::Vector3f::UnitX()));
   EXPECT_FALSE(PickAlong(TwoRoomsWithADoor(), Schema(), Eigen::Vector3f(-5.f, 6.f, 2.f), -Eigen::Vector3f::UnitX()));

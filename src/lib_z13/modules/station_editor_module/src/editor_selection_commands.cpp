@@ -18,6 +18,7 @@
 
 #include <expected>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -112,8 +113,8 @@ void SelectByName(flecs::world world, const EditorSelectCommand& request, ReplyO
 
 template <class Reply>
 void PickAlongRay(flecs::world world, const graph::GraphEditor& editor, const Eigen::Vector3f& origin,
-                  const Eigen::Vector3f& direction, Reply& reply) {
-  const auto pick = graph::PickAlong(editor.graph(), editor.schema(), origin, direction);
+                  const Eigen::Vector3f& direction, Reply& reply, std::optional<float> ceiling_cells = std::nullopt) {
+  const auto pick = graph::PickAlong(editor.graph(), editor.schema(), origin, direction, ceiling_cells);
   if (!pick) {
     reply.Fail(std::string(kNothingAimedAt));
     return;
@@ -144,28 +145,33 @@ void PickAtPixel(flecs::world world, const EditorPickAtCommand& request, ReplyOf
     reply.Fail(editor.error());
     return;
   }
-  const auto ray = PixelRay(world.get<z13::editor::EditorCamera>(), world.get<z13::EditorCameraTuning>(),
+  const auto& view = world.get<z13::editor::EditorCamera>();
+  const auto ray = PixelRay(view, world.get<z13::EditorCameraTuning>(),
                             Eigen::Vector2f(static_cast<float>(request.x), static_cast<float>(request.y)));
   if (!ray) {
     reply.Fail(std::string(kCameraOff));
     return;
   }
-  PickAlongRay(world, editor->get(), ray->origin, ray->direction, reply);
+  PickAlongRay(world, editor->get(), ray->origin, ray->direction, reply, view.slice_cells);
 }
 
-// A left click while the camera is on picks what is under it; a miss leaves the selection as it was.
+// A miss leaves the selection as it was.
 void OnClick(flecs::iter& it, size_t, const z13::input::MouseButtonDownEvent& event, const z13::editor::EditorCamera& view) {
   if (!view.active || event.button != z13::fbs::input::Keycode::MOUSE_BUTTON_LEFT) {
     return;
   }
-  rfl::Generic::Object arguments;
-  arguments["x"] = rfl::Generic(event.pos.x);
-  arguments["y"] = rfl::Generic(event.pos.y);
-  SubmitCommand(it.world(), {.tags = {std::string(z13::editor::kEditorTagName)}}, kPickAtName,
-                rfl::Generic(std::move(arguments)), [](CommandResult) {});
+  SubmitPixelPick(it.world(), {event.pos.x, event.pos.y});
 }
 
 }  // namespace
+
+void SubmitPixelPick(flecs::world world, const Eigen::Vector2i& pixel) {
+  rfl::Generic::Object arguments;
+  arguments["x"] = rfl::Generic(pixel.x());
+  arguments["y"] = rfl::Generic(pixel.y());
+  SubmitCommand(world, {.tags = {std::string(z13::editor::kEditorTagName)}}, kPickAtName,
+                rfl::Generic(std::move(arguments)), [](CommandResult) {});
+}
 
 void RegisterEditorSelectionComponents(flecs::world world) {
   flecs_tools::RegisterComponents<EditorSelectCommand, EditorPickCommand, EditorPickAtCommand>(world);

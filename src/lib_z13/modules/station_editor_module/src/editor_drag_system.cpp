@@ -55,7 +55,6 @@ std::optional<Eigen::Vector2f> GroundPoint(const EditorCamera& view, const z13::
   return hit ? std::optional<Eigen::Vector2f>(hit->head<2>()) : std::nullopt;
 }
 
-// The picked room, if the press landed on it: a drag of the selection from a press on empty floor would be a surprise.
 const graph::Node* PressedRoom(flecs::world world, const EditorCamera& view, const z13::EditorCameraTuning& tuning,
                                const z13::editor::EditorView& editor_view, const Eigen::Vector2f& press) {
   const auto editor = LoadedEditor(world);
@@ -63,7 +62,8 @@ const graph::Node* PressedRoom(flecs::world world, const EditorCamera& view, con
   if (!editor || !ray || !editor_view.selected || editor_view.selected->target != z13::editor::EditorTarget::kRoom) {
     return nullptr;
   }
-  const auto pick = graph::PickAlong(editor->get().graph(), editor->get().schema(), ray->origin, ray->direction);
+  const auto pick =
+      graph::PickAlong(editor->get().graph(), editor->get().schema(), ray->origin, ray->direction, view.slice_cells);
   const auto node = graph::FindNode(editor->get().graph(), editor_view.selected->id);
   const bool on_room = pick && pick->kind == graph::PickKind::kRoom && pick->id == editor_view.selected->id;
   return on_room && node ? &editor->get().graph().nodes[*node] : nullptr;

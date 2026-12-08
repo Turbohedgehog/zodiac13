@@ -39,6 +39,6 @@ struct Pick {
 // What a ray in cells points at: the opening in the wall it meets first (from inside a room, any wall of it), else the
 // room; the walls are inside the rooms' boxes, so the nearest box alone would never choose an opening.
 std::optional<Pick> PickAlong(const Graph& graph, const PropertySchema& schema, const Eigen::Vector3f& origin,
-                              const Eigen::Vector3f& direction);
+                              const Eigen::Vector3f& direction, std::optional<float> ceiling_cells = std::nullopt);
 
 }  // namespace z13::editor::graph

@@ -38,12 +38,19 @@ struct Crossing {
 };
 
 // Where the ray is inside the box, from the point it enters (0 when it starts inside) to the point it leaves.
-std::optional<Crossing> Cross(const CellBox& box, const Eigen::Vector3f& origin, const Eigen::Vector3f& direction) {
+std::optional<Crossing> Cross(const CellBox& box, const Eigen::Vector3f& origin, const Eigen::Vector3f& direction,
+                              std::optional<float> ceiling_cells) {
   float near = 0.f;
   float far = std::numeric_limits<float>::max();
   for (int axis = 0; axis < 3; ++axis) {
     const float low = static_cast<float>(box.min[axis]);
-    const float high = static_cast<float>(box.min[axis] + box.extent[axis]);
+    float high = static_cast<float>(box.min[axis] + box.extent[axis]);
+    if (axis == 2 && ceiling_cells) {
+      if (low >= *ceiling_cells) {
+        return std::nullopt;
+      }
+      high = std::min(high, *ceiling_cells);
+    }
     if (std::abs(direction[axis]) < kParallel) {
       if (origin[axis] < low || origin[axis] > high) {
         return std::nullopt;
@@ -70,10 +77,10 @@ struct Hit {
 };
 
 std::optional<Hit> NearestRoom(const Graph& graph, const PropertySchema& schema, const Eigen::Vector3f& origin,
-                               const Eigen::Vector3f& direction) {
+                               const Eigen::Vector3f& direction, std::optional<float> ceiling_cells) {
   std::optional<Hit> nearest;
   for (const Node& node : graph.nodes) {
-    const auto crossing = Cross(CellsOfRoom(node, schema), origin, direction);
+    const auto crossing = Cross(CellsOfRoom(node, schema), origin, direction, ceiling_cells);
     if (crossing && (!nearest || crossing->entry < nearest->crossing.entry)) {
       nearest = Hit {.room = &node, .crossing = *crossing};
     }
@@ -84,8 +91,8 @@ std::optional<Hit> NearestRoom(const Graph& graph, const PropertySchema& schema,
 }  // namespace
 
 std::optional<Pick> PickAlong(const Graph& graph, const PropertySchema& schema, const Eigen::Vector3f& origin,
-                              const Eigen::Vector3f& direction) {
-  const auto room = NearestRoom(graph, schema, origin, direction);
+                              const Eigen::Vector3f& direction, std::optional<float> ceiling_cells) {
+  const auto room = NearestRoom(graph, schema, origin, direction, ceiling_cells);
   if (!room) {
     return std::nullopt;
   }
@@ -96,7 +103,7 @@ std::optional<Pick> PickAlong(const Graph& graph, const PropertySchema& schema, 
     const auto from = FindNode(graph, edge.from);
     const auto to = FindNode(graph, edge.to);
     const auto wall = from && to ? SharedWall(graph.nodes[*from], graph.nodes[*to], schema) : std::nullopt;
-    const auto crossing = wall ? Cross(*wall, origin, direction) : std::nullopt;
+    const auto crossing = wall ? Cross(*wall, origin, direction, ceiling_cells) : std::nullopt;
     if (crossing && crossing->entry <= nearest_edge) {
       nearest_edge = crossing->entry;
       pick = Pick {.kind = PickKind::kEdge, .id = edge.id, .distance = crossing->entry};

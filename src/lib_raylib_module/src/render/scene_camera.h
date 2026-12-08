@@ -39,12 +39,10 @@ void EnsureRaylibCamera(flecs::entity e, const RaylibData&, const gameplay::Came
 
 void SyncRaylibCamera(RaylibCamera& raylib_camera, const gameplay::Camera& camera, const Eigen::Matrix4f& transform);
 
-// While the editor's orbit camera is on, it looks from its own eye (cells to meters) with the tuned field of view;
-// it also learns the window's size, which turns a pixel into a ray.
+// Publishes the window size for picking rays.
 void ApplyEditorCamera(RaylibCamera& raylib_camera, z13::editor::EditorCamera& editor, const z13::EditorCameraTuning& tuning,
                        const WindowSize& window);
 
-// The lighting shader drops what lies above the editor camera's slice (none while the camera is off).
 void ApplySlice(const Lighting& lighting, const z13::editor::EditorCamera& editor);
 
 // Only the local player's camera renders; other players' Cameras arrive with snapshots.

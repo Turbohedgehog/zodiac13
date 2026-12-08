@@ -29,6 +29,7 @@
 #include <SDL3/SDL.h>
 #include <flecs.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <lib_core/utils/flecs_utils.h>
 #include <lib_core/world/components.h>
@@ -194,10 +195,20 @@ z13::input::TouchEvent ToTouchEvent(const SDL_TouchFingerEvent& finger, const Sd
   };
 }
 
-// A press or wheel notch over a window of the editor's GUI works the window, not the camera behind it.
 bool EditorGuiHasPointer(flecs::world world) {
   const auto* editor = world.try_get<z13::editor::EditorCamera>();
   return editor != nullptr && editor->active && ImGui::GetIO().WantCaptureMouse;
+}
+
+bool EditorGuiHasTouch(flecs::world world, const z13::input::TouchEvent& touch) {
+  const auto* editor = world.try_get<z13::editor::EditorCamera>();
+  if (editor == nullptr || !editor->active) {
+    return false;
+  }
+  ImGuiWindow* hovered = nullptr;
+  ImGuiWindow* under_moving = nullptr;
+  ImGui::FindHoveredWindowEx({touch.position.x(), touch.position.y()}, false, &hovered, &under_moving);
+  return hovered != nullptr;
 }
 
 void ReadInput(flecs::world world, SdlPlatform& platform, gui::ConsoleState* console) {
@@ -292,12 +303,15 @@ void ReadInput(flecs::world world, SdlPlatform& platform, gui::ConsoleState* con
         z13::input::EmitInputEvent(world, source, move);
         break;
       }
-      case SDL_EVENT_FINGER_DOWN:
-        if (console_down || (console != nullptr && OnConsoleButton(*console, event.tfinger))) {
+      case SDL_EVENT_FINGER_DOWN: {
+        const auto touch = ToTouchEvent(event.tfinger, platform);
+        if (console_down || (console != nullptr && OnConsoleButton(*console, event.tfinger)) ||
+            EditorGuiHasTouch(world, touch)) {
           break;
         }
-        z13::input::EmitInputEvent(world, source, z13::input::TouchDownEvent {ToTouchEvent(event.tfinger, platform)});
+        z13::input::EmitInputEvent(world, source, z13::input::TouchDownEvent {touch});
         break;
+      }
       case SDL_EVENT_FINGER_MOTION:
         if (console_down) {
           break;
@@ -306,9 +320,12 @@ void ReadInput(flecs::world world, SdlPlatform& platform, gui::ConsoleState* con
         break;
       case SDL_EVENT_FINGER_UP:
         [[fallthrough]];
-      case SDL_EVENT_FINGER_CANCELED:
-        z13::input::EmitInputEvent(world, source, z13::input::TouchUpEvent {ToTouchEvent(event.tfinger, platform)});
+      case SDL_EVENT_FINGER_CANCELED: {
+        const auto touch = ToTouchEvent(event.tfinger, platform);
+        const bool cancelled = event.type == SDL_EVENT_FINGER_CANCELED || console_down || EditorGuiHasTouch(world, touch);
+        z13::input::EmitInputEvent(world, source, z13::input::TouchUpEvent {touch, cancelled});
         break;
+      }
       case SDL_EVENT_WINDOW_FOCUS_GAINED:
         world.set(z13::gameplay::WindowFocusEvent{.has_focus = true});
         break;

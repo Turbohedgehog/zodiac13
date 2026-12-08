@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <Eigen/Core>
 #include <flecs.h>
 
 namespace z13::station_editor {
@@ -23,5 +24,6 @@ namespace z13::station_editor {
 // `editor_select` and `editor_pick`, which set `EditorView::selected`.
 void RegisterEditorSelectionComponents(flecs::world world);
 void RegisterEditorSelectionSystems(flecs::world world);
+void SubmitPixelPick(flecs::world world, const Eigen::Vector2i& pixel);
 
 }  // namespace z13::station_editor

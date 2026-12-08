@@ -51,6 +51,7 @@ struct EditorCamera {
   // Height in cells above which the renderer draws nothing, to look into a deck from above.
   std::optional<float> slice_cells;
   std::vector<EditorFinger> fingers;
+  std::optional<Eigen::Vector2f> tap_start;
 };
 
 }  // namespace z13::editor
