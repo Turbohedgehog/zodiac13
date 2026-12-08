@@ -56,7 +56,7 @@ TEST(FrameFieldTest, EqualOpposingGravityCancelsWithoutAnUpDirection) {
   const auto sample = Sample(frames, {0.0, 0.0, 4.0});
 
   EXPECT_TRUE(sample.gravity.isZero(kTolerance));
-  EXPECT_FALSE(sample.Up());
+  EXPECT_FALSE(Up(sample));
 }
 
 TEST(FrameFieldTest, AFrameUsesItsFullRigidPoseAndWorldSpaceGravity) {
@@ -68,10 +68,10 @@ TEST(FrameFieldTest, AFrameUsesItsFullRigidPoseAndWorldSpaceGravity) {
   const auto outside = Sample(std::span(&frame, 1), {10.0, 24.0, 30.0});
 
   EXPECT_DOUBLE_EQ(inside.weights[0], 1.0);
-  ASSERT_TRUE(inside.Up());
-  EXPECT_TRUE(inside.Up()->isApprox(Eigen::Vector3d::UnitY(), kTolerance));
+  ASSERT_TRUE(Up(inside));
+  EXPECT_TRUE(Up(inside)->isApprox(Eigen::Vector3d::UnitY(), kTolerance));
   EXPECT_DOUBLE_EQ(outside.weights[0], 0.0);
-  EXPECT_FALSE(outside.Up());
+  EXPECT_FALSE(Up(outside));
 }
 
 TEST(FrameFieldTest, AConcaveFootprintLeavesItsNotchOutside) {
@@ -81,6 +81,17 @@ TEST(FrameFieldTest, AConcaveFootprintLeavesItsNotchOutside) {
 
   EXPECT_DOUBLE_EQ(Sample(std::span(&frame, 1), {0.5, 3.0, 4.0}).weights[0], 1.0);
   EXPECT_DOUBLE_EQ(Sample(std::span(&frame, 1), {3.0, 3.0, 4.0}).weights[0], 0.0);
+}
+
+TEST(FrameFieldTest, AFrameWithoutAPolygonDoesNotContribute) {
+  Frame frame = SquareFrame(-Eigen::Vector3d::UnitZ());
+  frame.footprint.resize(2);
+  const Eigen::Vector3d point(0.0, 0.0, 4.0);
+  const Eigen::AlignedBox3d volume(point, point);
+  const std::span frames(&frame, 1);
+
+  EXPECT_DOUBLE_EQ(Sample(frames, point).weights[0], 0.0);
+  EXPECT_FALSE(OwnerOf(frames, volume, kOwnershipTolerance));
 }
 
 TEST(FrameFieldTest, OwnershipRequiresTheWholeVolumeToMeetTheThreshold) {

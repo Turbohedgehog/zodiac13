@@ -24,14 +24,15 @@
 namespace z13::graph_frames {
 namespace {
 
+constexpr double kGeometryEpsilon = std::numeric_limits<double>::epsilon();
 constexpr double kUniqueOwnerEpsilonLimit = 0.5;
 // Bound subdivision for volumes touching the boundary between pure and mixed ownership.
-constexpr int kOwnershipSubdivisionDepth = 12;
+constexpr unsigned int kOwnershipSubdivisionDepth = 12;
 
 double DistanceToEdge(const Eigen::Vector2d& point, const Eigen::Vector2d& first, const Eigen::Vector2d& second) {
   const Eigen::Vector2d edge = second - first;
   const double length = edge.stableNorm();
-  if (!(length > std::numeric_limits<double>::min())) {
+  if (length <= kGeometryEpsilon || std::isnan(length)) {
     return (point - first).norm();
   }
   const Eigen::Vector2d along = edge / length;
@@ -39,9 +40,9 @@ double DistanceToEdge(const Eigen::Vector2d& point, const Eigen::Vector2d& first
   return (point - first - projection * along).norm();
 }
 
-double FootprintDepth(std::span<const Eigen::Vector2d> footprint, const Eigen::Vector2d& point) {
+std::optional<double> FootprintDepth(std::span<const Eigen::Vector2d> footprint, const Eigen::Vector2d& point) {
   if (footprint.size() < 3) {
-    return -std::numeric_limits<double>::infinity();
+    return std::nullopt;
   }
   bool inside = false;
   double distance = std::numeric_limits<double>::infinity();
@@ -61,24 +62,29 @@ double FootprintDepth(std::span<const Eigen::Vector2d> footprint, const Eigen::V
   return inside ? distance : -distance;
 }
 
-double Depth(const Frame& frame, const Eigen::Vector3d& point) {
+std::optional<double> Depth(const Frame& frame, const Eigen::Vector3d& point) {
   const Eigen::Vector3d local = frame.pose.inverse() * point;
-  return std::min({FootprintDepth(frame.footprint, local.head<2>()), local.z(), frame.height - local.z()});
+  const auto footprint_depth = FootprintDepth(frame.footprint, local.head<2>());
+  if (!footprint_depth) {
+    return std::nullopt;
+  }
+  return std::min({*footprint_depth, local.z(), frame.height - local.z()});
 }
 
 double Strength(double depth, double width) {
-  if (!(depth > 0.0)) {
+  if (depth <= 0.0 || std::isnan(depth)) {
     return 0.0;
   }
-  if (!(width > std::numeric_limits<double>::min()) || depth >= width) {
+  if (width <= kGeometryEpsilon || std::isnan(width) || depth >= width) {
     return 1.0;
   }
   const double t = depth / width;
+  // Smoothstep has zero slope at both ends, so the strength joins the flat regions smoothly.
   return t * t * (3.0 - 2.0 * t);
 }
 
 bool Owns(std::span<const Frame> frames, std::size_t owner, const Eigen::AlignedBox3d& box, double threshold,
-          int subdivisions_left) {
+          unsigned int subdivisions_left) {
   const Eigen::Vector3d center = box.center();
   const double radius = (box.max() - center).norm();
   double owner_strength {};
@@ -88,13 +94,16 @@ bool Owns(std::span<const Frame> frames, std::size_t owner, const Eigen::Aligned
   // Signed depth is 1-Lipschitz, so each weight can be bounded over the box from its center.
   for (std::size_t i = 0; i < frames.size(); ++i) {
     const auto& frame = frames[i];
-    const double depth = Depth(frame, center);
+    const auto depth = Depth(frame, center);
+    if (!depth) {
+      continue;
+    }
     if (i == owner) {
-      owner_strength = Strength(depth, frame.transition_width);
-      owner_lower = Strength(depth - radius, frame.transition_width);
+      owner_strength = Strength(*depth, frame.transition_width);
+      owner_lower = Strength(*depth - radius, frame.transition_width);
     } else {
-      other_strength += Strength(depth, frame.transition_width);
-      other_upper += Strength(depth + radius, frame.transition_width);
+      other_strength += Strength(*depth, frame.transition_width);
+      other_upper += Strength(*depth + radius, frame.transition_width);
     }
   }
   if (owner_lower > std::numeric_limits<double>::min() && owner_lower >= threshold * (owner_lower + other_upper)) {
@@ -117,22 +126,23 @@ bool Owns(std::span<const Frame> frames, std::size_t owner, const Eigen::Aligned
 
 }  // namespace
 
-std::optional<Eigen::Vector3d> FieldSample::Up() const {
-  const double magnitude = gravity.stableNorm();
-  if (!(magnitude > std::numeric_limits<double>::min())) {
+std::optional<Eigen::Vector3d> Up(const FieldSample& sample) {
+  const double magnitude = sample.gravity.stableNorm();
+  if (magnitude <= kGeometryEpsilon || std::isnan(magnitude)) {
     return std::nullopt;
   }
-  return -gravity / magnitude;
+  return -sample.gravity / magnitude;
 }
 
 FieldSample Sample(std::span<const Frame> frames, const Eigen::Vector3d& point) {
   FieldSample sample;
   sample.weights.reserve(frames.size());
   for (const auto& frame : frames) {
-    sample.weights.push_back(Strength(Depth(frame, point), frame.transition_width));
+    const auto depth = Depth(frame, point);
+    sample.weights.push_back(depth ? Strength(*depth, frame.transition_width) : 0.0);
   }
   const double total = std::accumulate(sample.weights.begin(), sample.weights.end(), 0.0);
-  if (!(total > std::numeric_limits<double>::min())) {
+  if (total <= std::numeric_limits<double>::min() || std::isnan(total)) {
     std::ranges::fill(sample.weights, 0.0);
     return sample;
   }
@@ -144,7 +154,7 @@ FieldSample Sample(std::span<const Frame> frames, const Eigen::Vector3d& point) 
 }
 
 std::optional<std::size_t> OwnerOf(std::span<const Frame> frames, const Eigen::AlignedBox3d& volume, double epsilon) {
-  if (volume.isEmpty() || !(epsilon >= 0.0 && epsilon < kUniqueOwnerEpsilonLimit)) {
+  if (volume.isEmpty() || epsilon < 0.0 || epsilon >= kUniqueOwnerEpsilonLimit || std::isnan(epsilon)) {
     return std::nullopt;
   }
   const auto sample = Sample(frames, volume.center());

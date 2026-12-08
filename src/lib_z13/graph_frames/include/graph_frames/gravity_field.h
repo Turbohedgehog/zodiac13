@@ -19,27 +19,13 @@
 #include <cstddef>
 #include <optional>
 #include <span>
-#include <vector>
 
-#include <Eigen/Geometry>
+#include "graph_frames/field_sample.h"
+#include "graph_frames/frame.h"
 
 namespace z13::graph_frames {
 
-// A simple polygon in local XY extruded from Z = 0 to height.
-struct Frame {
-  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
-  std::vector<Eigen::Vector2d> footprint;
-  double height {};
-  double transition_width {};
-  Eigen::Vector3d gravity = Eigen::Vector3d::Zero();  // world space
-};
-
-struct FieldSample {
-  std::vector<double> weights;
-  Eigen::Vector3d gravity = Eigen::Vector3d::Zero();
-
-  std::optional<Eigen::Vector3d> Up() const;
-};
+std::optional<Eigen::Vector3d> Up(const FieldSample& sample);
 
 FieldSample Sample(std::span<const Frame> frames, const Eigen::Vector3d& point);
 
