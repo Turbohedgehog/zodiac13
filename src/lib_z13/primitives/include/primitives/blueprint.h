@@ -25,6 +25,7 @@
 #include <z13/components/station/block.h>
 #include <z13/components/station/conduit.h>
 #include <z13/components/station/dock.h>
+#include <z13/components/station/gravity_zone.h>
 #include <z13/components/station/grid.h>
 #include <z13/components/station/wall.h>
 #include <primitives/palette_fwd.h>
@@ -92,6 +93,13 @@ std::expected<std::vector<BlueprintLift>, std::string> ParseBlueprintLifts(std::
 
 // The locks of the blueprint (`locks`); a name that is no access is an error.
 std::expected<std::vector<z13::inventory::AccessLock>, std::string> ParseBlueprintLocks(std::string_view json);
+
+struct BlueprintGravityZone {
+  z13::station::GravityZone zone;
+  std::vector<Eigen::Vector2d> footprint;
+};
+
+std::expected<std::vector<BlueprintGravityZone>, std::string> ParseBlueprintGravityZones(std::string_view json);
 
 std::expected<bool, std::string> ParseBlueprintDoorsOpen(std::string_view json);
 

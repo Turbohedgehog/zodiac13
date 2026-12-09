@@ -40,6 +40,7 @@ struct Grid {
   Eigen::Vector3i origin = Eigen::Vector3i::Zero();
   float yaw_degrees {};
   float pitch_degrees {};
+  float roll_degrees {};
 
   bool operator==(const Grid&) const = default;
 };

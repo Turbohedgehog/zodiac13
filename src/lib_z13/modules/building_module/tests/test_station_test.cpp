@@ -284,7 +284,9 @@ TEST(StationBlueprintTest, ASlantedPanelSurvivesSaveAndLoad) {
 INSTANTIATE_TEST_SUITE_P(
     Scenes, TestStationTest,
     ::testing::ValuesIn(z13::testing::ShippedScenes()),
-    [](const ::testing::TestParamInfo<std::string>& info) { return info.param; });
+    [](const ::testing::TestParamInfo<std::string>& info) {
+      return z13::testing::ShippedSceneTestName(info.param, info.index);
+    });
 
 }  // namespace
 }  // namespace z13::building

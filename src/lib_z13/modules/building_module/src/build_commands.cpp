@@ -111,6 +111,7 @@ struct GridInfo {
   CellInfo origin;
   double yaw_degrees {};
   double pitch_degrees {};
+  double roll_degrees {};
   size_t blocks {};
 };
 
@@ -221,6 +222,7 @@ void ListGrids(flecs::world world, ReplyOf<GridsCommand>& reply) {
                       .origin = CellInfoOf(grid.origin),
                       .yaw_degrees = grid.yaw_degrees,
                       .pitch_degrees = grid.pitch_degrees,
+                      .roll_degrees = grid.roll_degrees,
                       .blocks = entity.has<grid::BlockIndex>() ? entity.get<grid::BlockIndex>().Size() : 0});
   });
   std::ranges::sort(listed, {}, &GridInfo::id);

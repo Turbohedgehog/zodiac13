@@ -26,6 +26,7 @@
 #include <flecs.h>
 
 #include <lib_core/state/state_markers.h>
+#include <lib_core/state/world_state.h>
 #include <lib_core/utils/flecs_utils.h>
 #include <lib_core/utils/asset_source.h>
 #include <lib_core/utils/log.h>
@@ -138,6 +139,7 @@ void PopulateStationScene(
   const auto conduit_runs = json.and_then(z13::building::primitives::ParseBlueprintConduits);
   const auto lift_entries = json.and_then(z13::building::primitives::ParseBlueprintLifts);
   const auto locks = json.and_then(z13::building::primitives::ParseBlueprintLocks);
+  const auto gravity_zones = json.and_then(z13::building::primitives::ParseBlueprintGravityZones);
   const auto panels = walls.and_then([&](const auto& parsed) {
     return openings.and_then([&](const auto& cut) { return BlueprintPanels(parsed, palette.palette, tuning, cut); });
   });
@@ -164,6 +166,9 @@ void PopulateStationScene(
     }
     if (!locks) {
       return std::unexpected(locks.error());
+    }
+    if (!gravity_zones) {
+      return std::unexpected(gravity_zones.error());
     }
     if (const Status lifts_ok = ResolveLifts(*lift_entries, palette.palette, lifts, cabins); !lifts_ok) {
       return lifts_ok;
@@ -213,9 +218,21 @@ void PopulateStationScene(
   for (size_t i = 0; i < locks->size(); ++i) {
     world.entity(std::format("BlueprintLock_{}", i).c_str()).add<z13::flecs_tools::StateEntity>().set((*locks)[i]);
   }
+  for (const auto& [zone, footprint] : *gravity_zones) {
+    world.entity(std::format("GravityZone_{}", zone.id).c_str()).add<z13::flecs_tools::StateEntity>().set(zone);
+    for (size_t i = 0; i < footprint.size(); ++i) {
+      world.entity(std::format("GravityZone_{}_Vertex_{}", zone.id, i).c_str())
+          .add<z13::flecs_tools::StateEntity>()
+          .set(z13::station::GravityZoneVertex {.zone = zone.id, .index = static_cast<uint32_t>(i), .point = footprint[i]});
+    }
+  }
   if (json.and_then(z13::building::primitives::ParseBlueprintDoorsOpen).value_or(false)) {
     world.set(z13::station::DoorsStartOpen {.open = true});
   }
+}
+
+void RegisterComponents(flecs::world world) {
+  z13::flecs_tools::RegisterComponents<z13::station::GravityZone, z13::station::GravityZoneVertex>(world);
 }
 
 void RegisterSystems(flecs::world world) {
@@ -232,6 +249,7 @@ void RegisterSystems(flecs::world world) {
 }  // namespace
 
 void StationSceneSystem::Register(flecs::world& world) {
+  OnRegisterComponents(world, RegisterComponents);
   OnInitSystems(world, RegisterSystems);
 }
 

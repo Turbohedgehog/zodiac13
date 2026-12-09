@@ -28,15 +28,22 @@
 
 namespace z13::station {
 
-// Where a grid's own meters stand in the world's: the origin (in cells) moves them, the yaw turns them about Z, then
-// the pitch tilts them about the grid's Y, so a positive pitch raises the +X end.
+template <typename Scalar>
+Eigen::Matrix<Scalar, 3, 3> GridRotation(Scalar yaw, Scalar pitch, Scalar roll) {
+  constexpr Scalar kRadiansPerDegree = std::numbers::pi_v<Scalar> / Scalar{180};
+  using AngleAxis = Eigen::AngleAxis<Scalar>;
+  using Vector = Eigen::Vector<Scalar, 3>;
+  // The yaw turns around world Z, positive pitch raises local +X, and roll turns around local X.
+  return (AngleAxis(yaw * kRadiansPerDegree, Vector::UnitZ()) *
+          AngleAxis(-pitch * kRadiansPerDegree, Vector::UnitY()) *
+          AngleAxis(roll * kRadiansPerDegree, Vector::UnitX()))
+      .toRotationMatrix();
+}
+
 inline Eigen::Isometry3f GridToWorld(const Grid& grid) {
-  constexpr float kRadiansPerDegree = std::numbers::pi_v<float> / 180.f;
   Eigen::Isometry3f pose = Eigen::Isometry3f::Identity();
   pose.translation() = grid.origin.cast<float>() * kCellSize;
-  pose.linear() = (Eigen::AngleAxisf(grid.yaw_degrees * kRadiansPerDegree, Eigen::Vector3f::UnitZ()) *
-                   Eigen::AngleAxisf(-grid.pitch_degrees * kRadiansPerDegree, Eigen::Vector3f::UnitY()))
-                      .toRotationMatrix();
+  pose.linear() = GridRotation(grid.yaw_degrees, grid.pitch_degrees, grid.roll_degrees);
   return pose;
 }
 

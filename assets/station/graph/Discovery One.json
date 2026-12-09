@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "lower",
+      "name": "Lower gallery",
+      "box": {
+        "x": 0,
+        "y": 0,
+        "z": 0,
+        "w": 64,
+        "d": 20
+      }
+    },
+    {
+      "id": "right",
+      "name": "Right gallery",
+      "box": {
+        "x": 44,
+        "y": 19,
+        "z": 0,
+        "w": 20,
+        "d": 26
+      }
+    },
+    {
+      "id": "upper",
+      "name": "Upper gallery",
+      "box": {
+        "x": 0,
+        "y": 44,
+        "z": 0,
+        "w": 64,
+        "d": 20
+      }
+    },
+    {
+      "id": "left",
+      "name": "Left gallery",
+      "box": {
+        "x": 0,
+        "y": 19,
+        "z": 0,
+        "w": 20,
+        "d": 26
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "lower-right",
+      "from": "lower",
+      "to": "right",
+      "properties": {
+        "kind": "Passage",
+        "width": 16
+      }
+    },
+    {
+      "id": "right-upper",
+      "from": "right",
+      "to": "upper",
+      "properties": {
+        "kind": "Passage",
+        "width": 16
+      }
+    },
+    {
+      "id": "upper-left",
+      "from": "upper",
+      "to": "left",
+      "properties": {
+        "kind": "Passage",
+        "width": 16
+      }
+    },
+    {
+      "id": "left-lower",
+      "from": "left",
+      "to": "lower",
+      "properties": {
+        "kind": "Passage",
+        "width": 16
+      }
+    }
+  ]
+}

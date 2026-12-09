@@ -17,11 +17,16 @@
 #include "gravity_system.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
-#include <vector>
+#include <span>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include <Eigen/Dense>
+
+#include <graph_frames/gravity_field.h>
 
 #include <lib_core/state/world_state.h>
 #include <lib_core/utils/math.h>
@@ -29,6 +34,7 @@
 
 #include <z13/components/utility/gravity.h>
 #include <z13/components/station/dock.h>
+#include <z13/components/station/gravity_zone.h>
 #include <z13/components/station/grid.h>
 #include <z13/components/station/grid_pose.h>
 #include <z13/components/station/rooms.h>
@@ -140,6 +146,72 @@ void SetAcceleration(Gravity& gravity, const Eigen::Vector3f& acceleration) {
 }
 
 using GridQuery = flecs::query<const Grid>;
+using SourceQuery = flecs::query<const z13::station::Block, const z13::gravity::GravityCharge>;
+
+using ZoneQuery = flecs::query<const z13::station::GravityZone>;
+using VertexQuery = flecs::query<const z13::station::GravityZoneVertex>;
+
+std::vector<graph_frames::Frame> FramesOf(const ZoneQuery& zones, const VertexQuery& vertices) {
+  std::map<uint32_t, graph_frames::Frame> by_id;
+  zones.each([&](const z13::station::GravityZone& zone) {
+    graph_frames::Frame frame;
+    frame.pose.translation() = zone.origin;
+    frame.pose.linear() = z13::station::GridRotation(zone.angles.x(), zone.angles.y(), zone.angles.z());
+    frame.height = zone.height;
+    frame.transition_width = zone.transition_width;
+    frame.gravity = zone.gravity;
+    by_id.emplace(zone.id, std::move(frame));
+  });
+  if (by_id.empty()) {
+    return {};
+  }
+
+  std::vector<z13::station::GravityZoneVertex> ordered_vertices;
+  vertices.each([&](const z13::station::GravityZoneVertex& vertex) { ordered_vertices.push_back(vertex); });
+  // Snapshot restore may recreate entities in another order.
+  std::ranges::sort(ordered_vertices, [](const auto& a, const auto& b) {
+    return std::tie(a.zone, a.index) < std::tie(b.zone, b.index);
+  });
+  for (const auto& vertex : ordered_vertices) {
+    if (const auto frame = by_id.find(vertex.zone); frame != by_id.end()) {
+      frame->second.footprint.push_back(vertex.point);
+    }
+  }
+
+  std::vector<graph_frames::Frame> frames;
+  frames.reserve(by_id.size());
+  for (auto& [id, frame] : by_id) {
+    frames.push_back(std::move(frame));
+  }
+  return frames;
+}
+
+using WorldSource = std::pair<Eigen::Vector3f, z13::gravity::GravityLevel>;
+
+std::vector<WorldSource> WorldSourcesOf(const GridQuery& grids, const SourceQuery& sources) {
+  const auto poses = z13::station::PosesOf(grids);
+  std::vector<WorldSource> result;
+  sources.each([&](const z13::station::Block& block, const z13::gravity::GravityCharge& charge) {
+    const Eigen::Vector3f local_position = block.cell.cast<float>() * kCellSize;
+    result.emplace_back(z13::station::PoseOfGrid(poses, block.grid) * local_position, charge.level);
+  });
+  return result;
+}
+
+float ShareAt(std::span<const WorldSource> sources, const Eigen::Vector3f& position, uint32_t radius_cells) {
+  if (sources.empty()) {
+    return 1.f;
+  }
+  const float radius = static_cast<float>(radius_cells) * kCellSize;
+  z13::gravity::GravityLevel level {};
+  for (const auto& [source_position, source_level] : sources) {
+    if ((source_position - position).squaredNorm() <= radius * radius) {
+      level = std::max(level, source_level);
+    }
+  }
+  return static_cast<float>(level) / z13::gravity::kGravityFull;
+}
+
 
 // A grid other than the main one with its rooms, and the pose that takes the world's meters into its own.
 struct DistrictRooms {
@@ -217,7 +289,24 @@ DistrictPull FeelDistricts(const std::vector<DistrictRooms>& districts, const Ei
 // A body inside a block (a door frame, a wall it's pushed out of) keeps what it had, so
 // passing a door doesn't drop gravity for a few ticks. The rooms of the main grid come first, then those of the other
 // grids by their poses: a district's gravity is its own down.
-void ApplyRoomGravity(flecs::iter& it, const GridQuery& grids) {
+void ApplyGravity(flecs::iter& it, const GridQuery& grids, const SourceQuery& sources, const ZoneQuery& zones,
+                  const VertexQuery& vertices) {
+  const auto& tuning = it.world().get<z13::PhysicsTuning>();
+  const auto frames = FramesOf(zones, vertices);
+  if (!frames.empty()) {
+    const auto world_sources = WorldSourcesOf(grids, sources);
+    while (it.next()) {
+      const auto transforms = it.field<const Eigen::Matrix4f>(0);
+      const auto bodies = it.field<Gravity>(1);
+      for (const size_t i : it) {
+        const Eigen::Vector3f position = math::ExtractTranslation<float>(transforms[i]);
+        const auto sample = graph_frames::Sample(frames, position.cast<double>());
+        const float share = ShareAt(world_sources, position, tuning.generator_radius_cells);
+        SetAcceleration(bodies[i], sample.gravity.cast<float>() * share);
+      }
+    }
+    return;
+  }
   const auto main_cache = MainGridData<RoomCache>(it.world());
   const auto graph = main_cache ? main_cache->get().Current() : std::nullopt;
   std::vector<DistrictRooms> districts = DistrictsOf(grids);
@@ -226,7 +315,7 @@ void ApplyRoomGravity(flecs::iter& it, const GridQuery& grids) {
     const auto transforms = it.field<const Eigen::Matrix4f>(0);
     const auto bodies = it.field<Gravity>(1);
     const RoomGravity& rooms_gravity = it.field<const RoomGravity>(2)[0];
-    const float gravity = it.field<const z13::PhysicsTuning>(3)[0].gravity;
+    const float gravity = tuning.gravity;
     if (!shared) {
       ShareAcrossDocks(districts, it.field<const DockLinks>(4)[0], rooms_gravity, gravity);
       shared = true;
@@ -268,13 +357,20 @@ void RegisterSystems(flecs::world world) {
       .each(UpdateRoomGravity);
 
   const GridQuery grids = world.query<const Grid>();
+  const SourceQuery sources = world.query<const z13::station::Block, const z13::gravity::GravityCharge>();
+  const ZoneQuery zones = world.query<const z13::station::GravityZone>();
+  const VertexQuery vertices = world.query<const z13::station::GravityZoneVertex>();
   world.system<const Eigen::Matrix4f, Gravity, const RoomGravity, const z13::PhysicsTuning, const DockLinks>(
-           "GravitySystem::ApplyRoomGravity")
+           "GravitySystem::ApplyGravity")
       .kind<GravityPhase>()
       .with<StationMode>()
       .read<RoomCache>()
       .read<Grid>()
-      .run([grids](flecs::iter& it) { ApplyRoomGravity(it, grids); });
+      .read<z13::station::Block>()
+      .read<z13::gravity::GravityCharge>()
+      .read<z13::station::GravityZone>()
+      .read<z13::station::GravityZoneVertex>()
+      .run([grids, sources, zones, vertices](flecs::iter& it) { ApplyGravity(it, grids, sources, zones, vertices); });
 }
 
 }  // namespace

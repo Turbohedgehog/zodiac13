@@ -121,6 +121,7 @@ table BlueprintGrid {
   pitch_degrees: float;
   blocks: [BlueprintBlock];
   walls: [BlueprintWall];
+  roll_degrees: float;
 }
 
 // A z13::station::Dock.
@@ -162,6 +163,30 @@ table BlueprintLock {
   required_any: [string];
 }
 
+struct GravityZonePoint {
+  x: double;
+  y: double;
+}
+
+struct GravityZoneVector {
+  x: double;
+  y: double;
+  z: double;
+}
+
+table BlueprintGravityZone {
+  // A simple polygon in local XY meters, extruded from local Z = 0 to height.
+  footprint: [GravityZonePoint] (required);
+  origin: GravityZoneVector;
+  yaw_degrees: double;
+  pitch_degrees: double;
+  roll_degrees: double;
+  height: double;
+  transition_width: double;
+  // World-space acceleration in m/s².
+  gravity: GravityZoneVector;
+}
+
 table Blueprint {
   blocks: [BlueprintBlock];
   walls: [BlueprintWall];
@@ -171,6 +196,7 @@ table Blueprint {
   lifts: [BlueprintLift];
   locks: [BlueprintLock];
   doors_open: bool;
+  gravity_zones: [BlueprintGravityZone];
 }
 
 root_type Blueprint;

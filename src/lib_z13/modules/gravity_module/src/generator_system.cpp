@@ -89,11 +89,10 @@ GravityLevel Ramp(GravityLevel level, bool powered, uint32_t ramp_ticks) {
 void Update(GravitySources& sources, const z13::PhysicsTuning& tuning, const GeneratorQuery& generators) {
   std::vector<GravitySource> list;
   generators.each([&](flecs::entity block, GravityCharge& charge, const Block& placed) {
-    if (placed.grid != kMainGrid) {
-      return;
-    }
     charge.level = Ramp(charge.level, z13::utility::IsSupplied(block), tuning.generator_ramp_ticks);
-    list.push_back({.cell = placed.cell, .level = charge.level});
+    if (placed.grid == kMainGrid) {
+      list.push_back({.cell = placed.cell, .level = charge.level});
+    }
   });
   std::ranges::sort(list, [](const GravitySource& a, const GravitySource& b) {
     return std::tie(a.cell.x(), a.cell.y(), a.cell.z()) < std::tie(b.cell.x(), b.cell.y(), b.cell.z());

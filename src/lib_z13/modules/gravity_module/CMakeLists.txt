@@ -19,5 +19,6 @@ z13_add_plugin(
   zodiac13::settings
   zodiac13::primitives
   zodiac13::rooms
+  zodiac13::graph_frames
   Boost::dll
 )

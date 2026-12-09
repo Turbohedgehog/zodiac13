@@ -24,3 +24,5 @@ The goals of this project are:
 - **Scripting system support**
 
 This project is a hobby, so it is being developed at a relaxed pace.
+
+[Build instructions (in Russian)](BUILDING.md)
