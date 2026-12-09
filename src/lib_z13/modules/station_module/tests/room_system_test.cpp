@@ -400,14 +400,23 @@ TEST_P(ShippedRoomsTest, TheStationHasRoomsAndEveryPortalJoinsTwoOfThem) {
   Z13TestWorld world({std::string(z13::testing::kStationSceneArg), GetParam()});
   world.Tick();
 
-  const auto current = MainGridEntity(world.World()).get<RoomCache>().Current();
-  ASSERT_TRUE(current.has_value());
-  const RoomGraph& graph = current->get();
-  EXPECT_GT(Version(world), 0U);
-  EXPECT_TRUE(std::ranges::all_of(graph.portals, [&graph](const rooms::Portal& portal) {
-    return portal.a != portal.b && graph.rooms.contains(portal.a) && graph.rooms.contains(portal.b) &&
-           portal.area_cells > 0;
-  }));
+  bool built_topology = false;
+  world.World().each([&](flecs::entity grid_entity, const Grid& grid) {
+    SCOPED_TRACE(grid.id);
+    const auto* cache = grid_entity.try_get<RoomCache>();
+    const auto* topology = grid_entity.try_get<TopologyVersion>();
+    ASSERT_NE(cache, nullptr);
+    ASSERT_NE(topology, nullptr);
+    const auto current = cache->Current();
+    ASSERT_TRUE(current.has_value());
+    built_topology |= topology->version > 0;
+    const RoomGraph& graph = current->get();
+    EXPECT_TRUE(std::ranges::all_of(graph.portals, [&graph](const rooms::Portal& portal) {
+      return portal.a != portal.b && graph.rooms.contains(portal.a) && graph.rooms.contains(portal.b) &&
+             portal.area_cells > 0;
+    }));
+  });
+  EXPECT_TRUE(built_topology);
 }
 
 TEST_P(ShippedRoomsTest, EverySpawnPointIsInARoomOfItsOwn) {
