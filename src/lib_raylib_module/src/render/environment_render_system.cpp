@@ -431,16 +431,20 @@ void RegisterSystems(flecs::world world) {
           .build();
   // Not a system term: an optional per-entity term would run the system once for every entity of the world.
   const auto camera_query = world.query<const RaylibCamera>();
+  const auto camera_for_lighting = [camera_query]() -> const RaylibCamera* {
+    const auto entity = camera_query.first();
+    return entity.id() != 0 ? entity.try_get<RaylibCamera>() : nullptr;
+  };
   world.system<CellLighting, const z13::building::primitives::BlockPalette*, const z13::utility::DimmedLamps*,
                const z13::PowerTuning*, const z13::ThreadPool*>(
       "EnvironmentRenderSystem::SyncCellLighting")
       .kind<Render>()
       .tick_source<RenderGate>()
       .read<z13::station::Block>()
-      .each([light_block_query, camera_query](
+      .each([light_block_query, camera_for_lighting](
                 CellLighting& lighting, const z13::building::primitives::BlockPalette* palette,
                 const z13::utility::DimmedLamps* dimmed, const z13::PowerTuning* power, const z13::ThreadPool* pool) {
-        const auto* camera = camera_query.first().try_get<RaylibCamera>();
+        const auto* camera = camera_for_lighting();
         const BlockMeshes::OptionalPalette shown =
             palette != nullptr ? BlockMeshes::OptionalPalette(palette->palette) : std::nullopt;
         const EmergencyLamps emergency {.dimmed = dimmed != nullptr ? std::span<const z13::utility::DimmedLamp>(dimmed->list)
@@ -475,10 +479,10 @@ void RegisterSystems(flecs::world world) {
       .kind<Render>()
       .tick_source<RenderGate>()
       .read<z13::station::Block>()
-      .each([district_block_query, camera_query](
+      .each([district_block_query, camera_for_lighting](
                 GridCellLights& lights, const z13::building::primitives::BlockPalette* palette,
                 const z13::utility::DimmedLamps* dimmed, const z13::PowerTuning* power, const z13::ThreadPool* pool) {
-        const auto* camera = camera_query.first().try_get<RaylibCamera>();
+        const auto* camera = camera_for_lighting();
         const BlockMeshes::OptionalPalette shown =
             palette != nullptr ? BlockMeshes::OptionalPalette(palette->palette) : std::nullopt;
         const EmergencyLamps emergency {.dimmed = dimmed != nullptr ? std::span<const z13::utility::DimmedLamp>(dimmed->list)

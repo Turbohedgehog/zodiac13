@@ -13,6 +13,7 @@ z13_add_plugin(
   src/bullet_module.cpp
   src/bullet_module_factory.cpp
   src/closest_ray_callback.cpp
+  src/ladder_probe_callback.cpp
   src/penetration_callback.cpp
   src/physics_system.cpp
   src/physics_world.cpp

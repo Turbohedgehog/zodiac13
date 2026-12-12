@@ -50,9 +50,10 @@ class PhysicsWorld {
 
   btCollisionWorld& World();
 
-  // Creates the entity's body, or recreates it if its shape or `transform` no longer match.
-  void SyncBody(
-      flecs::entity_t entity, const BlockShapeKey& shape, const btTransform& transform, const SolidsBuilder& solids);
+  // Creates the entity's body, or recreates it if its shape or `transform` no longer match. A `climbable` body
+  // (a ladder) stops nothing and is only found by TouchesLadder.
+  void SyncBody(flecs::entity_t entity, const BlockShapeKey& shape, const btTransform& transform,
+                const SolidsBuilder& solids, bool climbable = false);
   void RemoveBody(flecs::entity_t entity);
 
   // Removes every body whose entity `should_remove` accepts; no per-call allocation.
@@ -67,6 +68,8 @@ class PhysicsWorld {
   // Pushes a sphere out of any placed block it penetrates. No persistent
   // body: the player is purely kinematic, so this is a one-off query.
   btVector3 ResolveSpherePosition(const btVector3& desired_center, float radius);
+
+  bool TouchesLadder(const btVector3& center, float radius);
 
   // Entity id of whichever placed block's body the ray hits first, if any.
   std::optional<flecs::entity_t> RaycastEntity(const btVector3& from, const btVector3& to);

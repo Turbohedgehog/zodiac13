@@ -69,10 +69,13 @@ struct WalkStep {
   Eigen::Vector3f gravity = Eigen::Vector3f::Zero();
   float walk_speed {};
   float jump_speed {};
+  float climb_speed {};
 };
 
 // Turns like ApplyCameraMove (upright along `axes.upright`), but steps across the gravity whatever the pitch, jumps with
-// `axes.up` from the ground and falls by `motion.fall_speed`; `axes.down` does nothing.
+// `axes.up` from the ground and falls by `motion.fall_speed`; `axes.down` does nothing. Next to a ladder
+// (`motion.near_ladder`) forward or up takes hold; a climbing player rises with forward or up, sinks with backward or
+// down, holds with none, and only strafes sideways.
 void ApplyWalkMove(
     const CameraMoveAxes& axes, const WalkStep& step, LookAngles& look, PlayerMotion& motion,
     Eigen::Matrix4f& transform);

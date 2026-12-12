@@ -24,6 +24,7 @@
 namespace z13::bullet_module {
 
 PenetrationCallback::PenetrationCallback(const btCollisionObject& probe) : probe_(probe) {
+  m_collisionFilterMask = kSolidGroup;
 }
 
 btScalar PenetrationCallback::addSingleResult(btManifoldPoint& point, const btCollisionObjectWrapper* wrap_a, int,

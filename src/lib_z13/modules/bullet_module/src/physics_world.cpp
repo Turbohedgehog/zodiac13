@@ -26,6 +26,8 @@
 #include "block_shape.h"
 #include "blocking_sweep_callback.h"
 #include "closest_ray_callback.h"
+#include "collision_groups.h"
+#include "ladder_probe_callback.h"
 #include "penetration_callback.h"
 
 namespace z13::bullet_module {
@@ -113,8 +115,8 @@ class PhysicsWorld::State {
 
   size_t BodyCount() const { return bodies_.size(); }
 
-  void SyncBody(
-      flecs::entity_t entity, const BlockShapeKey& key, const btTransform& transform, const SolidsBuilder& solids) {
+  void SyncBody(flecs::entity_t entity, const BlockShapeKey& key, const btTransform& transform,
+                const SolidsBuilder& solids, bool climbable) {
     if (const auto existing = bodies_.find(entity); existing != bodies_.end()) {
       if (existing->second.Matches(key, transform)) {
         return;
@@ -123,7 +125,7 @@ class PhysicsWorld::State {
     }
 
     const auto it = bodies_.try_emplace(entity, entity, transform, key, SharedShape(key, solids)).first;
-    world_.addCollisionObject(&it->second.Body());
+    world_.addCollisionObject(&it->second.Body(), climbable ? kLadderGroup : kSolidGroup, kAllGroups);
   }
 
   void RemoveBody(flecs::entity_t entity) {
@@ -178,9 +180,9 @@ btCollisionWorld& PhysicsWorld::World() {
   return state_->World();
 }
 
-void PhysicsWorld::SyncBody(
-    flecs::entity_t entity, const BlockShapeKey& shape, const btTransform& transform, const SolidsBuilder& solids) {
-  state_->SyncBody(entity, shape, transform, solids);
+void PhysicsWorld::SyncBody(flecs::entity_t entity, const BlockShapeKey& shape, const btTransform& transform,
+                            const SolidsBuilder& solids, bool climbable) {
+  state_->SyncBody(entity, shape, transform, solids, climbable);
 }
 
 void PhysicsWorld::RemoveBody(flecs::entity_t entity) {
@@ -207,6 +209,16 @@ btVector3 PhysicsWorld::ResolveSpherePosition(const btVector3& desired_center, f
   PenetrationCallback callback(probe);
   state_->World().contactTest(&probe, callback);
   return desired_center + callback.Correction();
+}
+
+bool PhysicsWorld::TouchesLadder(const btVector3& center, float radius) {
+  btSphereShape probe_shape(radius);
+  btCollisionObject probe;
+  probe.setCollisionShape(&probe_shape);
+  probe.setWorldTransform(AtPosition(center));
+  LadderProbeCallback callback;
+  state_->World().contactTest(&probe, callback);
+  return callback.Touched();
 }
 
 btVector3 PhysicsWorld::SweepSphere(const btVector3& from, const btVector3& to, float radius, uint32_t max_iterations) {

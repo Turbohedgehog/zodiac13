@@ -21,6 +21,8 @@
 
 #include <bullet/btBulletDynamicsCommon.h>
 
+#include "collision_groups.h"
+
 namespace z13::bullet_module {
 
 // Collects how far each penetrated block pushes a probe out; m_normalWorldOnB points from

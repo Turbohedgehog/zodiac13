@@ -147,6 +147,7 @@ void ApplyMoveActionListener(
         .gravity = gravity->acceleration,
         .walk_speed = tuning.walk_speed,
         .jump_speed = tuning.jump_speed,
+        .climb_speed = tuning.climb_speed,
     };
     motion->drift = Eigen::Vector3f::Zero();
     z13::gameplay::ApplyWalkMove(axes, step, look, *motion, transform);
