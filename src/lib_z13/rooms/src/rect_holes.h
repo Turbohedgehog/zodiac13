@@ -22,7 +22,7 @@
 namespace z13::station::rooms {
 
 // A rectangle of cells in the plane of a wall: [u0, u1) by [v0, v1). Plain ints, not Eigen: a plane holds them by
-// the hundred, a station by the hundred thousand, and a Debug build keeps every Eigen temporary (CLAUDE.md).
+// the hundred, a station by the hundred thousand, and a Debug build keeps every Eigen temporary (AGENTS.md).
 struct PlaneRect {
   int u0 {};
   int v0 {};

@@ -79,7 +79,7 @@ class Core {
   int ExitCode() const;
 
   // Signal-safe: records signal_number for Run() to consume on the main thread. The
-  // static flag is CLAUDE.md's one justified exception to "no static/globals".
+  // static flag is AGENTS.md's one justified exception to "no static/globals".
   static void RequestInterrupt(int signal_number);
 
  private:

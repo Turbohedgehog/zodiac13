@@ -32,7 +32,7 @@
 namespace z13::net {
 
 // The live Transport plus connection/player bookkeeping, as a singleton exempt from the
-// "no pointers in components" rule like PhysicsWorld (see CLAUDE.md).
+// "no pointers in components" rule like PhysicsWorld (see AGENTS.md).
 class NetSession {
  public:
   using Singleton = void;

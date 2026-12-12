@@ -19,7 +19,7 @@ Generator: `docs/station-layout/generate_hub.py` over `station_blueprint.py`; th
 
 ## Checks
 
-1. `PYTHONUTF8=1 python .claude/skills/station-geometry/scripts/check_wall_joints.py` lists every free wall end within a wall's thickness of another wall (exit 1 when any). A new district must add none; the ones from the east spine's stub and rooms and the arrivals neck's start at the atrium side are known (the notches of the plan's "Открыто").
+1. `PYTHONUTF8=1 python .agents/skills/station-geometry/scripts/check_wall_joints.py` lists every free wall end within a wall's thickness of another wall (exit 1 when any). A new district must add none; the ones from the east spine's stub and rooms and the arrivals neck's start at the atrium side are known (the notches of the plan's "Открыто").
 2. A sealed-room test per district: both cells non-vacuum rooms, different, joined by a portal (`HubFreightHangarTest`, `HubArrivalsHangarTest` in `room_system_test.cpp`).
 3. Look at it: `python z13.py --release -- --station-scene hub`; move the spawns into the district in `bin-release/assets/station/blueprints/hub.json` (a copy, not tracked) and check each joint from inside, at the floor and under the ceiling; the plan lists what was only seen in Blender.
 

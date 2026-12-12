@@ -69,7 +69,7 @@ struct ShadowHealth {
 
 // The lamps' shadows, a cube of tiles each in one atlas, and the depth maps of the sun and
 // the fill over the station, each redrawn only when what it shows changed. Singleton exempt
-// from the "no pointers" rule (see CLAUDE.md); never state.
+// from the "no pointers" rule (see AGENTS.md); never state.
 class ShadowMaps {
  public:
   using Singleton = void;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stops the build and tests build.py started, with every compiler process under them, by the
 PID it recorded: no matching of command lines (`pkill -f` on a pattern from the caller's own
-command line kills the calling shell, CLAUDE.md "Build & test").
+command line kills the calling shell, AGENTS.md "Build & test").
 
 Usage: stop_build.py [--log-dir DIR]
 """

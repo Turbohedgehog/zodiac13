@@ -70,7 +70,7 @@ void FailToListen(flecs::world world, uint16_t port, const std::string& error) {
   }
 }
 
-// OnSet, not OnAdd: see CLAUDE.md.
+// OnSet, not OnAdd: see AGENTS.md.
 void OnStartServerRequest(flecs::entity e, const StartServerRequest& request, const TransportFactories& factories) {
   flecs::world world = e.world();
   const uint16_t port = request.port;

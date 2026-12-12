@@ -52,7 +52,7 @@ struct SyncContext {
 
 // The station's lamps baked into its free cells (cell_light/cell_light.h) and handed to the
 // lighting shader as two 3D textures, updated where blocks or lamps change. Singleton exempt
-// from the "no pointers" rule (see CLAUDE.md); never state.
+// from the "no pointers" rule (see AGENTS.md); never state.
 class CellLighting {
  public:
   using Singleton = void;

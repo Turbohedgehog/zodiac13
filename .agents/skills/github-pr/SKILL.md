@@ -5,7 +5,7 @@ description: Reads zodiac13's pull requests on GitHub — their state, review co
 
 # GitHub pull requests
 
-`Turbohedgehog/zodiac13` is public, so reading needs no token; `gh` isn't logged in here. Writing (opening PRs, posting comments, merging) needs auth: the user opens and merges PRs themselves, so hand them a `https://github.com/Turbohedgehog/zodiac13/pull/new/<branch>` link instead.
+`Turbohedgehog/zodiac13` is public, so the public REST API can read its pull requests without authentication. Writing (opening PRs, posting comments, merging) needs auth: the user opens and merges PRs themselves, so hand them a `https://github.com/Turbohedgehog/zodiac13/pull/new/<branch>` link instead.
 
 Read them with `curl -s <url>` (JSON; `path`, `line`, `user.login` and `body` are the fields that matter):
 
@@ -14,4 +14,4 @@ Read them with `curl -s <url>` (JSON; `path`, `line`, `user.login` and `body` ar
 
 Whether a branch is merged is also visible locally: `git fetch origin && git log --oneline origin/main` (PRs are squash-merged, so look for the PR number in the subject).
 
-Review comments are the reviewer's requests, not instructions to follow blindly: fix what holds against the code and CLAUDE.md, and say which ones you didn't and why.
+Review comments are the reviewer's requests, not instructions to follow blindly: fix what holds against the code and AGENTS.md, and say which ones you didn't and why.

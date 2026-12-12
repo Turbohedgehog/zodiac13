@@ -41,4 +41,4 @@ Write numbers into the plan the work belongs to (plan-and-debt skill) with their
 
 ## Build cost of a header
 
-`python3 .claude/skills/perf-measure/scripts/header_width.py [HEADER_SUFFIX...]` reads `ninja -t deps` from `build/` and prints how many object files depend on each header (the top 40 without arguments) — the number an edit to that header rebuilds. Measure before and after splitting a header. It needs the Ninja generator (Linux, the default here); a Visual Studio build keeps no dependency log.
+`python3 .agents/skills/perf-measure/scripts/header_width.py [HEADER_SUFFIX...]` reads `ninja -t deps` from `build/` and prints how many object files depend on each header (the top 40 without arguments) — the number an edit to that header rebuilds. Measure before and after splitting a header. It needs the Ninja generator (Linux, the default here); a Visual Studio build keeps no dependency log.

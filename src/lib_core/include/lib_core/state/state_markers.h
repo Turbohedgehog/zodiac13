@@ -32,7 +32,7 @@ struct StateComponent {};
 // Trait on a singleton that belongs to one network session, see ResetSessionScopedComponents.
 struct SessionScopedComponent {};
 
-// Component properties as nested types (CLAUDE.md, "Flecs components"). The alias must be void, or
+// Component properties as nested types (AGENTS.md, "Flecs components"). The alias must be void, or
 // any nested type that happens to be called State would enrol its component into every snapshot.
 template <class T>
 concept StateComponentType = requires { requires std::is_void_v<typename T::State>; };

@@ -30,7 +30,7 @@ struct ThreadPoolState;
 // single-threaded check of determinism wants.
 class ThreadPool {
  public:
-  // Rebuilt, never saved: the shared_ptr pImpl exemption of CLAUDE.md.
+  // Rebuilt, never saved: the shared_ptr pImpl exemption of AGENTS.md.
   using Singleton = void;
 
   // Every loop of at least two indices goes to the pool unless `min_parallel_count` says more.

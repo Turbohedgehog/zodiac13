@@ -16,7 +16,7 @@
 #include <lib_core/state/world_serializer.h>
 
 // Named, unlike the rest here: flecs under clang reads an anonymous namespace's enum
-// constants as invalid casts (see CLAUDE.md, "Flecs components").
+// constants as invalid casts (see AGENTS.md, "Flecs components").
 namespace z13::codec_test {
 
 enum class Mood : int32_t { kCalm, kAngry };

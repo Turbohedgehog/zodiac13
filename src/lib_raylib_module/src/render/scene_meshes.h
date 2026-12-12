@@ -41,7 +41,7 @@ struct SceneMeshEntry {
 };
 
 // The GPU models of every entity's SceneMesh, kept by entity. Singleton exempt from the "no pointers"
-// rule (see CLAUDE.md); never state.
+// rule (see AGENTS.md); never state.
 class SceneMeshes {
  public:
   using Singleton = void;

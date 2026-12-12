@@ -44,7 +44,7 @@ using GridDrawHook = std::function<void(z13::station::GridId)>;
 
 // Blocks merged into one model per render chunk and material (primitives/chunk_mesh.h),
 // opaque and transparent ones apart. Singleton exempt from the "no pointers" rule (see
-// CLAUDE.md); never state.
+// AGENTS.md); never state.
 class BlockChunks {
  public:
   using Singleton = void;

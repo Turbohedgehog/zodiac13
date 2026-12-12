@@ -26,7 +26,7 @@ namespace z13::raylib {
 
 // Models of placed primitives, one per (type, size) shared by every block of that shape;
 // for blocks drawn one by one (brush previews), the rest go in BlockChunks. Singleton exempt from the "no pointers" rule (see
-// CLAUDE.md); never state.
+// AGENTS.md); never state.
 class BlockMeshes {
  public:
   using Singleton = void;
