@@ -33,6 +33,7 @@ std::array<uint32_t, 4> KeyOf(const SweepHit& hit) {
 }  // namespace
 
 BlockingSweepCallback::BlockingSweepCallback(const btVector3& motion) : motion_(motion) {
+  m_collisionFilterMask = kSolidGroup;
 }
 
 // m_closestHitFraction stays 1: Bullet passes on only hits closer than it, which would keep

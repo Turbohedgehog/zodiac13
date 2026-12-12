@@ -10,7 +10,7 @@ from pathlib import Path
 from station_blueprint import (
     CELLS_PER_M, COUNTER, DANCE, DECK_PITCH_CELLS, DECK_PITCH_M, DOORS, FLOOR, HIDDEN, LADDER, RAMP,
     ROOM_HEIGHT_CELLS, SEALED, SHAFT, TUNNEL, UNDER_LEDGE, WALL, WINDOW, Deck, block_kinds, clear_flights,
-    deck_floor_z, door_boxes, flight_blocks, lamp_blocks, mask_blocks, render_plan, ruler, spawn_blocks, stairs_open,
+    block, deck_floor_z, door_boxes, flight_blocks, lamp_blocks, mask_blocks, render_plan, ruler, spawn_blocks, stairs_open,
     wall_blocks, write_blueprint)
 
 # ----- Output -------------------------------------------------------------------------------
@@ -357,12 +357,21 @@ def command(number):
 STAIRWELLS = (((6, 12, 16, 22), -1), ((80, 26, 90, 36), 1))
 
 
+# A ladder between the Habitat A lounge and the Habitat B games room, near their spawn markers.
+LOUNGE_DECK = 5
+LOUNGE_LADDER_OPENING = (246, 150, 254, 158)
+
+
 def slab_blocks(decks, index):
     """The floor of deck `index` (the roof when index == len(decks)), open over the flights below."""
     width, depth = (WIDTH - 1) * CELLS_PER_M + 1, (DEPTH - 1) * CELLS_PER_M + 1
     mask = [[True] * width for _ in range(depth)]
     if stairs_open(decks, index):
         clear_flights(mask, STAIRWELLS)
+    if index == LOUNGE_DECK:
+        x0, y0, x1, y1 = LOUNGE_LADDER_OPENING
+        for y in range(y0, y1):
+            mask[y][x0:x1] = [False] * (x1 - x0)
     return mask_blocks(mask, index * DECK_PITCH_CELLS, FLOOR)
 
 
@@ -376,6 +385,11 @@ def station_blocks(decks):
         if stairs_open(decks, index + 1):
             blocks += flight_blocks(STAIRWELLS, z)
         blocks += spawn_blocks(deck, z)
+        if deck.number == LOUNGE_DECK:
+            _, y0, x1, y1 = LOUNGE_LADDER_OPENING
+            # Extend one metre above the upper floor so the player can step east onto it.
+            blocks.append(block("Ladder", (x1 - CELLS_PER_M, (y0 + y1) // 2, z),
+                                (CELLS_PER_M, 1, DECK_PITCH_CELLS + CELLS_PER_M)))
     for deck in decks:
         blocks += lamp_blocks(deck, deck_floor_z(deck), blocks)
     return blocks

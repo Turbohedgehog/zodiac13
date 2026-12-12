@@ -49,6 +49,9 @@ struct PlayerMotion {
   bool grounded {};
   // Along the gravity, negative while rising after a jump.
   float fall_speed {};
+  // The body touches a climbable block (a ladder), set by the physics step; `climbing` holds on to it.
+  bool near_ladder {};
+  bool climbing {};
   // The speed a player without gravity keeps, in m/s (physics.drift_thrust).
   Eigen::Vector3f drift = Eigen::Vector3f::Zero();
 };

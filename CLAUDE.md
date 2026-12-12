@@ -2,6 +2,8 @@
 
 ## Build & test
 
+Follow the local build directory rules in [AGENTS.md](AGENTS.md).
+
 How to build, test and wait on builds is in the build-and-test skill; the rules:
 
 - Read build and test logs only when the user asks for status or after the build or test run finishes. Use a background waiter for long runs.

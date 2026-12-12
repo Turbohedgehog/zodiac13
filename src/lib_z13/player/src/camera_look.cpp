@@ -147,10 +147,25 @@ void ApplyWalkMove(
   const Eigen::Vector3f facing = rotation.col(0) - (rotation.col(0).dot(down) * down);
   const Eigen::Vector3f forward = facing.isZero() ? Eigen::Vector3f::Zero() : facing.normalized();
   const Eigen::Vector3f left = forward.cross(down);
-  Eigen::Vector3f heading = forward * (axes.forward - axes.backward) + left * (axes.left - axes.right);
+  const float climb = std::clamp(axes.forward + axes.up - axes.backward - axes.down, -1.f, 1.f);
+  if (!motion.near_ladder || (motion.climbing && motion.grounded && climb < 0.f)) {
+    motion.climbing = false;
+  } else if (climb > 0.f) {
+    motion.climbing = true;
+  }
+  Eigen::Vector3f heading = left * (axes.left - axes.right);
+  if (!motion.climbing) {
+    heading += forward * (axes.forward - axes.backward);
+  }
   // Diagonal keys don't walk faster than one.
   if (heading.squaredNorm() > 1.f) {
     heading.normalize();
+  }
+
+  if (motion.climbing) {
+    motion.fall_speed = 0.f;
+    transform.block<3, 1>(0, 3) += ((heading * step.walk_speed) - (down * climb * step.climb_speed)) * step.delta_time;
+    return;
   }
 
   if (motion.grounded && axes.up > 0.f) {

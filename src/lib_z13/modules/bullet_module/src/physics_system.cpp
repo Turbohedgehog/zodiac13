@@ -41,6 +41,8 @@
 #include <lib_core/world/lifecycle.h>
 #include <lib_profile/profile.h>
 
+#include <primitives_generated.h>
+
 #include <z13/components/station/block_change_reader.h>
 #include <z13/components/station/block_changes.h>
 #include <z13/components/station/building.h>
@@ -117,9 +119,11 @@ void SyncBlockBody(flecs::entity e, const z13::station::Block& block, PhysicsWor
   // A door without a state yet, or in a world without doors, lets players through.
   const auto* door = e.try_get<z13::station::DoorState>();
   shape.door_leaf = door != nullptr && door->leaf_blocks;
+  const auto primitive = palette ? palette->get().Find(block.spec.type_id) : std::nullopt;
+  const bool climbable = primitive && primitive->get().Has(z13::building::primitives::PrimitiveFlags::Climbable);
   physics_world.SyncBody(e.id(), shape, BlockTransform(block, poses), [&shape, palette]() {
     return ShapeSolids(shape, palette);
-  });
+  }, climbable);
   if (!e.has<RigidBody>()) {
     e.add<RigidBody>();
   }
@@ -264,6 +268,11 @@ std::optional<btVector3> StandOnFloor(
 
 btVector3 ApplyGravity(
     const HeadPath& path, const Footing& footing, PhysicsWorld& physics_world, z13::gameplay::PlayerMotion& motion) {
+  // A rising climber leaves the floor instead of being pulled back onto it.
+  if (motion.climbing && (path.resolved - path.origin).dot(footing.down) < 0.f) {
+    motion.grounded = false;
+    return path.resolved;
+  }
   // A jump stops at a ceiling.
   if (motion.fall_speed < 0.f && (path.resolved - path.intended).dot(footing.down) > kCeilingPush) {
     motion.fall_speed = 0.f;
@@ -313,6 +322,7 @@ void ResolvePlayerCollision(
     };
     const HeadPath path {.origin = ToBtVector(origin.position), .intended = ToBtVector(position), .resolved = resolved};
     resolved = ApplyGravity(path, footing, physics_world, *motion);
+    motion->near_ladder = physics_world.TouchesLadder(resolved, collider.radius + tuning.climb_reach);
   }
   const Eigen::Vector3f resolved_position(resolved.x(), resolved.y(), resolved.z());
   if (resolved_position == position) {

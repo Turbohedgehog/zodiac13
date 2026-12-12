@@ -20,6 +20,8 @@
 
 #include <bullet/btBulletDynamicsCommon.h>
 
+#include "collision_groups.h"
+
 namespace z13::bullet_module {
 
 struct SweepHit {
