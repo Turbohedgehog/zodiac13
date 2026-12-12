@@ -81,6 +81,7 @@ void SetOutput(Z13TestWorld& world, int64_t watts) {
   auto& palette = world.World().get_mut<z13::building::primitives::BlockPalette>().palette;
   const auto reactor = std::ranges::find(palette.primitives, "Reactor", &z13::building::primitives::Primitive::name);
   reactor->ports.front().values.front().value = watts;
+  world.World().modified<z13::building::primitives::BlockPalette>();
 }
 
 bool Supplied(flecs::entity consumer) {
@@ -136,6 +137,17 @@ TEST_F(PowerSystemTest, AConsumerOnACableFromAProducerIsSupplied) {
   EXPECT_TRUE(Supplied(terminal_));
   EXPECT_EQ(terminal_.get<z13::utility::UtilityDemand>().amount, kTerminalWatts);
   EXPECT_EQ(terminal_.get<z13::utility::UtilityDemand>().network, kNetworkKey);
+}
+
+TEST_F(PowerSystemTest, AChangeToThePaletteRebalancesANetworkWithoutBatteries) {
+  AddCable(world_, 104, 3);
+  Run();
+  ASSERT_TRUE(Supplied(terminal_));
+
+  SetOutput(world_, 0);
+  world_.Tick();
+
+  EXPECT_FALSE(Supplied(terminal_));
 }
 
 TEST_F(PowerSystemTest, AConsumerWithoutACableIsAskingAndNotSupplied) {

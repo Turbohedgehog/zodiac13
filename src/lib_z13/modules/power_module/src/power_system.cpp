@@ -58,11 +58,11 @@ using z13::utility::networks::Network;
 using z13::utility::networks::StationNetworks;
 namespace power = z13::utility::power;
 
-// When the networks were last balanced, to balance again between steps when they or the world changed.
 struct Balanced {
   bool seen {};
   uint64_t generation {};
   uint64_t restores {};
+  std::vector<size_t> battery_entries;
 };
 
 // One network's parts and the entities of its consumers and batteries, in the Grid's order.
@@ -134,28 +134,46 @@ void Apply(const NetworkParts& parts, const power::Balance& balance) {
   }
 }
 
+z13::utility::PowerNetworkStatus BalanceNetwork(const NetworkParts& parts, uint32_t ticks) {
+  const power::Balance balance = power::Solve(parts.grid, ticks);
+  Apply(parts, balance);
+  return StatusOf(balance);
+}
+
 void Update(flecs::iter& it, Balanced& balanced, z13::utility::PowerStatus& status, const StationNetworks& stations,
             const BlockPalette& palette,
             const z13::PowerTuning& tuning, const z13::flecs_tools::SimulationClock& clock,
             const z13::flecs_tools::WorldRestores& restores) {
+  const bool changed = !balanced.seen || balanced.generation != stations.generation ||
+                       balanced.restores != restores.count;
   const bool step = clock.tick % tuning.step_ticks == 0;
-  const bool changed =
-      !balanced.seen || balanced.generation != stations.generation || balanced.restores != restores.count;
-  if (!step && !changed) {
+  const auto& networks = stations.networks.All();
+  if (!changed) {
+    if (step) {
+      for (const size_t index : balanced.battery_entries) {
+        auto& entry = status.networks[index];
+        entry.status = BalanceNetwork(PartsOf(it.world(), networks[entry.network_index], palette), tuning.step_ticks);
+      }
+    }
     return;
   }
-  balanced = {.seen = true, .generation = stations.generation, .restores = restores.count};
-  const flecs::world world = it.world();
+
+  balanced.seen = true;
+  balanced.generation = stations.generation;
+  balanced.restores = restores.count;
+  balanced.battery_entries.clear();
   status.networks.clear();
-  for (size_t index = 0; index < stations.networks.All().size(); ++index) {
-    const Network& network = stations.networks.All()[index];
+  for (size_t index = 0; index < networks.size(); ++index) {
+    const Network& network = networks[index];
     if (network.key != power::kNetworkKey) {
       continue;
     }
-    const NetworkParts parts = PartsOf(world, network, palette);
-    const power::Balance balance = power::Solve(parts.grid, step ? tuning.step_ticks : 0);
-    Apply(parts, balance);
-    status.networks.push_back({.network_index = index, .status = StatusOf(balance)});
+    const NetworkParts parts = PartsOf(it.world(), network, palette);
+    if (!parts.batteries.empty()) {
+      balanced.battery_entries.push_back(status.networks.size());
+    }
+    status.networks.push_back({
+        .network_index = index, .status = BalanceNetwork(parts, step ? tuning.step_ticks : 0)});
   }
 }
 
@@ -184,6 +202,9 @@ void RegisterSystems(flecs::world world) {
   world.entity("PowerNetwork").set(z13::utility::UtilityProvider {.network = std::string(power::kNetworkKey)});
 
   const auto balanced = std::make_shared<Balanced>();
+  world.observer<const BlockPalette>("PowerSystem::InvalidatePalette")
+      .event(flecs::OnSet)
+      .each([balanced](const BlockPalette&) { balanced->seen = false; });
   world.system<z13::utility::PowerStatus, const StationNetworks, const BlockPalette, const z13::PowerTuning,
                const z13::flecs_tools::SimulationClock, const z13::flecs_tools::WorldRestores>("PowerSystem::Balance")
       .kind<z13::utility::UtilitySimulationPhase>()
