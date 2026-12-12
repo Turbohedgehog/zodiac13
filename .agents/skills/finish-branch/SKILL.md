@@ -5,16 +5,16 @@ description: Reviews a branch and closes it out — a code review that always de
 
 # Finish a branch
 
-The rules a review checks against are in CLAUDE.md ("Code style", "Comments", "Flecs components", "Branch size", "Code review"); this skill is the procedure.
+The rules a review checks against are in AGENTS.md ("Code style", "Comments", "Flecs components", "Branch size", "Code review"); this skill is the procedure.
 
 ## Code review
 
 Run all of it on every review, before any build (a wide rebuild takes about an hour in PRoot):
 
 1. `git diff main --stat` — size against the ~1000-line rule; flag an overrun (station-plan branches may exceed it: mention, don't treat as a defect). Look for unexpected whole-file diffs: usually a CRLF file rewritten with LF (step 4).
-2. Read the whole diff for bugs and CLAUDE.md rule violations. Common findings in this repo are listed in references/review-checklist.md — go through it.
-3. Comments — **always fixed in the same pass, without being asked** (user decision 2026-10-13): `git diff main -U0 | grep -E '^(\+\+\+ |\+\s*//)'` lists every comment line the branch adds under its file. Delete each one that restates a name or the code, repeats another comment or a CLAUDE.md convention, or is commented-out code; shorten each one longer than the "Comments" section allows. Moved code counts as added: review moved comments too. Keep the ones that say why, or what the code can't.
-4. `python3 .claude/skills/finish-branch/scripts/crlf_restore.py --check [BASE]` lists files whose CRLF line endings the branch lost; run it without `--check` to restore them.
+2. Read the whole diff for bugs and AGENTS.md rule violations. Common findings in this repo are listed in references/review-checklist.md — go through it.
+3. Comments — **always fixed in the same pass, without being asked** (user decision 2026-10-13): `git diff main -U0 | grep -E '^(\+\+\+ |\+\s*//)'` lists every comment line the branch adds under its file. Delete each one that restates a name or the code, repeats another comment or a AGENTS.md convention, or is commented-out code; shorten each one longer than the "Comments" section allows. Moved code counts as added: review moved comments too. Keep the ones that say why, or what the code can't.
+4. `python3 .agents/skills/finish-branch/scripts/crlf_restore.py --check [BASE]` lists files whose CRLF line endings the branch lost; run it without `--check` to restore them.
 5. Fix what the review found, then report the findings and what was changed.
 
 A review of an already-built branch whose fixes touch only comments needs no rebuild.
@@ -37,7 +37,7 @@ A branch stacked on another keeps the other's original commits, so after the use
 
 ## After the user merges
 
-`git checkout main && git pull`, delete the local branch (`git branch -d`), update the status memory, and offer the next step (plan-and-debt skill).
+`git checkout main && git pull`, delete the local branch (`git branch -d`), record any remaining plan updates, and offer the next step (plan-and-debt skill).
 
 ## Edits across many files
 

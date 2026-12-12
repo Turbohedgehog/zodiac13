@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 DEFAULT_LOG_DIR = Path(tempfile.gettempdir()) / "z13-build"
-# More parallel jobs have hung PRoot sessions (CLAUDE.md, "Build & test").
+# More parallel jobs have hung PRoot sessions (AGENTS.md, "Build & test").
 PROOT_JOBS = 3
 
 

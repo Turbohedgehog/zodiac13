@@ -5,7 +5,7 @@ description: Finds where zodiac13's plans and technical debt live in docs/, work
 
 # Plans and debt
 
-The plans are Russian Markdown documents in `docs/`, each the source of truth for its area; references/plans.md says which is which. The current status (main's commit, open PRs, the user's latest choices) is in the status memory, but the plans decide what a stage contains.
+The plans are Russian Markdown documents in `docs/`, each the source of truth for its area; [The plan index](../../../docs/plans.md) lists each area. Read Git for the current commit, GitHub for PR status, and the plans for recorded decisions and stage scope.
 
 ## What's next
 
@@ -23,5 +23,5 @@ The plans are Russian Markdown documents in `docs/`, each the source of truth fo
 
 ## References
 
-- references/plans.md — every document in `docs/`, what it covers and where its stage list and debts are.
+- [Plan index](../../../docs/plans.md) — plans by area with their stages and debts.
 - references/modules.md — the station building module's systems in detail (brush, blueprint scenes, build and destroy flow).

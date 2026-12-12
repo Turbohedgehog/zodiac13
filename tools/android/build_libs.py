@@ -24,9 +24,9 @@ from setup_toolchain import default_root, ndk_home
 DEFAULT_LOG_DIR = Path(tempfile.gettempdir()) / "z13-build-android"
 TRIPLET = "arm64-android"
 # Two jobs ran a 107-minute vcpkg build and this script's last ports in PRoot without a failure (proot.md);
-# CLAUDE.md asks for one on a full rebuild: --vcpkg-jobs 1.
+# AGENTS.md asks for one on a full rebuild: --vcpkg-jobs 1.
 DEFAULT_VCPKG_JOBS = 2
-# The project's own compilers: more have hung PRoot sessions (CLAUDE.md).
+# The project's own compilers: more have hung PRoot sessions (AGENTS.md).
 DEFAULT_JOBS = 3
 # Apart from bin/ and bin-release/: both Linux builds link the same library names there.
 DEFAULT_BIN_DIR = "android_bin_release"

@@ -36,7 +36,7 @@ class WorldNoDeferGuard {
 };
 
 // Runs flecs operations immediately, even inside an observer, where deferred
-// `.member()` calls overwrite each other (see CLAUDE.md). Nested instances are
+// `.member()` calls overwrite each other (see AGENTS.md). Nested instances are
 // safe: only the outermost one actually suspends/resumes deferring.
 class ImmediateScope {
  public:

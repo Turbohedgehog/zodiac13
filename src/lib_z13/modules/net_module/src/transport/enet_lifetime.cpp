@@ -24,7 +24,7 @@ EnetLifetime::~EnetLifetime() {
   enet_deinitialize();
 }
 
-// The weak_ptr is the one justified exception to "no static/globals" (CLAUDE.md): ENet's own
+// The weak_ptr is the one justified exception to "no static/globals" (AGENTS.md): ENet's own
 // init call has no other way to know "am I the last host".
 std::expected<std::shared_ptr<EnetLifetime>, std::string> AcquireEnetLifetime() {
   static std::weak_ptr<EnetLifetime> weak_instance;

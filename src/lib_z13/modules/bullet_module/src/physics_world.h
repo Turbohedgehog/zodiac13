@@ -41,7 +41,7 @@ using z13::building::primitives::BlockShapeKey;
 using SolidsBuilder = std::function<std::vector<z13::building::primitives::ConvexSolid>()>;
 
 // Private to this module and never serialized, so exempt from the "no
-// pointers in components" rule (see CLAUDE.md).
+// pointers in components" rule (see AGENTS.md).
 class PhysicsWorld {
  public:
   using Singleton = void;

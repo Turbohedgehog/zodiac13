@@ -74,7 +74,7 @@ ScheduleWindow MakeScheduleWindow(flecs::world world, uint64_t now, const NetTun
   return {.earliest = earliest, .latest = now + tuning.max_schedule_ahead_ticks};
 }
 
-// Moved to the window's nearest edge rather than dropped (CLAUDE.md). It stays after the action's
+// Moved to the window's nearest edge rather than dropped (AGENTS.md). It stays after the action's
 // previous command and, unless absolute (the newer value rightly wins), off its tick: one press would hide the other.
 ScheduledCommandTick ScheduleTick(
     const ScheduleWindow& window, uint64_t tick, bool absolute, std::optional<ScheduledCommandTick> last) {

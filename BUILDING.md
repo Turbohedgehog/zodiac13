@@ -16,7 +16,7 @@ export VCPKG_ROOT="$HOME/vcpkg"
 $env:VCPKG_ROOT = 'C:\src\vcpkg'
 ```
 
-При первой конфигурации CMake установит зависимости из `vcpkg.json`. На Linux для графической сборки нужны системные заголовки, перечисленные в [заметках по Debian](.claude/skills/build-and-test/references/proot.md#system-packages-the-first-configure-needs).
+При первой конфигурации CMake установит зависимости из `vcpkg.json`. На Linux для графической сборки нужны системные заголовки, перечисленные в [заметках по Debian](.agents/skills/build-and-test/references/proot.md#system-packages-the-first-configure-needs).
 
 ## Сборка, тесты и запуск
 
@@ -35,7 +35,7 @@ $env:VCPKG_ROOT = 'C:\src\vcpkg'
 
 ## Debian под Termux
 
-В Termux запустите `termux-wake-lock`, затем войдите в Debian через `proot-distro login debian` под своим пользователем. В Debian установите инструменты сборки и [системные пакеты для портов vcpkg](.claude/skills/build-and-test/references/proot.md#system-packages-the-first-configure-needs).
+В Termux запустите `termux-wake-lock`, затем войдите в Debian через `proot-distro login debian` под своим пользователем. В Debian установите инструменты сборки и [системные пакеты для портов vcpkg](.agents/skills/build-and-test/references/proot.md#system-packages-the-first-configure-needs).
 
 ```bash
 export VCPKG_FORCE_SYSTEM_BINARIES=1
@@ -46,4 +46,4 @@ python3 make.py -b -t
 
 `-j3` ограничивает параллелизм сборки проекта, а `VCPKG_MAX_CONCURRENCY=2` отдельно ограничивает сборку зависимостей. Первая сборка и обновление vcpkg могут занять несколько часов. По завершении блокировку сна можно снять командой `termux-wake-unlock` в Termux.
 
-Для длительного прогона в PRoot используйте [фоновый скрипт сборки](.claude/skills/build-and-test/SKILL.md#detached-builds-proot-or-any-build-longer-than-a-few-minutes). Он сохраняет логи и может запустить тесты после успешной сборки. По умолчанию в PRoot этот скрипт собирает без рендерера, для игровой сборки добавьте `--render`.
+Для длительного прогона в PRoot используйте [фоновый скрипт сборки](.agents/skills/build-and-test/SKILL.md#detached-builds-proot-or-any-build-longer-than-a-few-minutes). Он сохраняет логи и может запустить тесты после успешной сборки. По умолчанию в PRoot этот скрипт собирает без рендерера, для игровой сборки добавьте `--render`.

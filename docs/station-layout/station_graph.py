@@ -4,7 +4,7 @@ src/lib_z13/station_graph/fbs/station_properties.fbs, to the blocks and walls of
 
 Prototype stage (`f/station-editor-prototype`): rooms are boxes in cells that include their own wall ring, and two
 rooms that meet share one wall cell line (their boxes overlap by exactly one cell). Each room draws its own closed loop
-of four walls along the inner faces, thickness outward, sharing the corner nodes (.claude/skills/station-geometry);
+of four walls along the inner faces, thickness outward, sharing the corner nodes (.agents/skills/station-geometry);
 one room draws a shared wall (the other leaves its side out) and an edge cuts its opening there. The joints where
 a room's wall meets a neighbour's mid-wall are not mitred (the generators' joint checker is not run on this output).
 Usage: python station_graph.py graph.json blueprint.json

@@ -52,7 +52,7 @@ export ANDROID_NDK_HOME=~/android/ndk/android-ndk-r30
 
 ```
 python3 tools/android/build_libs.py          # отделённо; лог и build.pid — в /tmp/z13-build-android
-python3 .claude/skills/build-and-test/scripts/wait_build.py --status --log-dir /tmp/z13-build-android
+python3 .agents/skills/build-and-test/scripts/wait_build.py --status --log-dir /tmp/z13-build-android
 ```
 
 Скрипт повторяет настройку из `.github/workflows/android.yml` (триплет `arm64-android`, NDK, `android-26`, `c++_shared`, `-DZ13_PROFILE=ON`, `ccache`), настраивает проект в `build-android/` (vcpkg ставит зависимости во время настройки) и собирает `z13_android_stage`: библиотеки и ресурсы для Gradle лежат в `build-android/android/`. `--bin-dir` (по умолчанию `android_bin_release/`: библиотеки и исполняемый файл Android не лежат в `bin/` Linux-сборки, иначе затирают её `libz13_core.so`), `--vcpkg-jobs` (по умолчанию 2), `--jobs` (3), `--configure-only`, `--build-dir`.
@@ -99,7 +99,7 @@ Termux сам установить APK не может: у него нет `REQU
 
 1. **Linux-сторона** (нужна `VCPKG_ROOT`, `build-and-test/references/proot.md`): `~/vcpkg` с `bootstrap-vcpkg.sh`; `export VCPKG_FORCE_SYSTEM_BINARIES=1`.
 2. **Инструменты:** `python3 tools/android/setup_toolchain.py --install-apt` (apt: `clang-22 lld-22 llvm-22 openjdk-21-jdk-headless unzip`; затем NDK r30, Gradle 8.11.1, SDK, пакеты Termux для `aapt2`, около 4 ГБ в `~/android`, заняло несколько минут, 14 загрузок). Скрипт сам проверяет себя: пробный C++23 под Android, Gradle, `aapt2` 2.20 (Android 16). Повторный запуск безопасен.
-3. **Библиотеки** (долго, 2-3 часа на двух потоках; vcpkg ставит `arm64-android` во время настройки): отделённо, с телефоном, который не спит. `termux-wake-lock` в Termux до запуска (ярлык «Debian (th)» в Termux:Widget на втором устройстве — только `exec proot-distro login debian --user th`, блокировку не берёт: вызвать `termux-wake-lock` в Termux до входа или дописать её первой строкой в ярлык; файлы ярлыков лежат в `/data/data/com.termux/files/home/.shortcuts`); `python3 tools/android/build_libs.py`, состояние — `python3 .claude/skills/build-and-test/scripts/wait_build.py --status --log-dir /tmp/z13-build-android`.
+3. **Библиотеки** (долго, 2-3 часа на двух потоках; vcpkg ставит `arm64-android` во время настройки): отделённо, с телефоном, который не спит. `termux-wake-lock` в Termux до запуска (ярлык «Debian (th)» в Termux:Widget на втором устройстве — только `exec proot-distro login debian --user th`, блокировку не берёт: вызвать `termux-wake-lock` в Termux до входа или дописать её первой строкой в ярлык; файлы ярлыков лежат в `/data/data/com.termux/files/home/.shortcuts`); `python3 tools/android/build_libs.py`, состояние — `python3 .agents/skills/build-and-test/scripts/wait_build.py --status --log-dir /tmp/z13-build-android`.
 4. **APK:** `python3 tools/android/build_apk.py` (или `android.py`, см. «Одной командой»): около минуты при готовых библиотеках.
 5. **Установка:** `python3 tools/android/install_run.py`. Нужно: `termux-setup-storage` в Termux один раз (`/sdcard/Download` виден из PRoot, проверено), `am` из Termux в `PATH` (виден), «Файлы» с правом установки (тап по APK). Ярлык `~/.shortcuts/install-zodiac13` (Termux:Widget) — необязательный: лежит вне репозитория, вызывает `install_run.py` в PRoot. Без Termux:Widget достаточно команды в сессии.
 

@@ -26,7 +26,7 @@
 namespace z13::raylib {
 
 // The baked light of every grid but the main one (CellLighting is the main grid's), each in its grid's own cells.
-// Singleton exempt from the "no pointers" rule (see CLAUDE.md); never state.
+// Singleton exempt from the "no pointers" rule (see AGENTS.md); never state.
 class GridCellLights {
  public:
   using Singleton = void;

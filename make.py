@@ -32,7 +32,7 @@ LAYOUTS = {
   BuildType.DEBUG: Layout(ROOT / "build", ROOT / "bin", ROOT / "install"),
   BuildType.RELEASE: Layout(ROOT / "build-release", ROOT / "bin-release", None),
 }
-# More parallel jobs have hung builds inside PRoot (see CLAUDE.md).
+# More parallel jobs have hung builds inside PRoot (see AGENTS.md).
 PROOT_MAX_JOBS = 3
 
 def default_jobs() -> int:

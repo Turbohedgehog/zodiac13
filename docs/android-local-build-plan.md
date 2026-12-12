@@ -2,7 +2,7 @@
 
 ## Контекст
 
-APK сейчас собирает только CI (`.github/workflows/android.yml`, `docs/android-plan.md`, «Сделано `f/android-build`»): NDK и `aapt2` от Google под aarch64 Linux нет. Цель — собирать APK на самом телефоне (PRoot Debian под Termux, aarch64, 8 ядер, 11 ГБ ОЗУ, `.claude/skills/build-and-test/references/proot.md`), ставить его и запускать игру, не дожидаясь CI. Нужно для быстрых итераций сенсорного управления, которое проверяется только на устройстве.
+APK сейчас собирает только CI (`.github/workflows/android.yml`, `docs/android-plan.md`, «Сделано `f/android-build`»): NDK и `aapt2` от Google под aarch64 Linux нет. Цель — собирать APK на самом телефоне (PRoot Debian под Termux, aarch64, 8 ядер, 11 ГБ ОЗУ, `.agents/skills/build-and-test/references/proot.md`), ставить его и запускать игру, не дожидаясь CI. Нужно для быстрых итераций сенсорного управления, которое проверяется только на устройстве.
 
 Решение о сборке только в CI (2026-10-14) остаётся для PR и релизов: локальная сборка — дополнительный путь, а не замена. Протокол и код игры не меняются; план про инструменты и скрипты.
 
@@ -22,7 +22,7 @@ APK сейчас собирает только CI (`.github/workflows/android.ym
 - **Тот же результат, что у CI.** Те же триплет `arm64-android`, флаги (`-DANDROID_ABI=arm64-v8a`, `-DANDROID_PLATFORM=android-26`, `-DANDROID_STL=c++_shared`), цель `z13_android_stage` и `gradle assembleDebug` с теми же `-Pz13...`. Локальный скрипт повторяет шаги workflow, а не придумывает свои; расхождение — повод поправить оба.
 - **Только Release для vcpkg.** Триплет уже ставит `VCPKG_BUILD_TYPE release`: вдвое меньше сборок, чем на Linux.
 - **Отдельный каталог сборки** (`build-android/`), чтобы не трогать `build/` (Linux, без рендерера).
-- **Скрипты на Python**, как `make.py` и скрипты `build-and-test`; долгие шаги — отделённо от сессии (`CLAUDE.md`, «Build & test»), с логом и строкой `EXIT`.
+- **Скрипты на Python**, как `make.py` и скрипты `build-and-test`; долгие шаги — отделённо от сессии (`AGENTS.md`, «Build & test»), с логом и строкой `EXIT`.
 - **Лимиты PRoot.** `-j3` для проекта, `VCPKG_MAX_CONCURRENCY` не выше 2, сборки зависимостей — отделённо. Память: Release vcpkg с `-j2` и три компилятора проекта вместе не должны превышать ОЗУ; при `EXIT 137` — `-j2`.
 
 ## Порядок работ (одна ветка на этап)

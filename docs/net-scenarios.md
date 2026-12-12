@@ -217,7 +217,7 @@
    - Если загрузка длиннее `SessionTimeout`, сервер считает клиента пропавшим. ENet обслуживается только между кадрами, а постройка сцены идёт в одном кадре.
    - Если база в `Welcome` старше 1024 тиков от `server_tick` (сервер долго не мог снять окончательный снимок), `Welcome` непригоден.
 
-Замер: `StationLoadBench.DISABLED_LateJoin` (`src/lib_z13/modules/z13_module/tests/bench/station_load_bench_test.cpp`, перечислен в [benchmarks.md](../.claude/skills/perf-measure/references/benchmarks.md)).
+Замер: `StationLoadBench.DISABLED_LateJoin` (`src/lib_z13/modules/z13_module/tests/bench/station_load_bench_test.cpp`, перечислен в [benchmarks.md](../.agents/skills/perf-measure/references/benchmarks.md)).
 
 - **Сценарий:**
   - сервер играет `Z13_LATE_JOIN_SECONDS` секунд (по умолчанию 60) и всё это время достраивает вторую копию `spire`;
