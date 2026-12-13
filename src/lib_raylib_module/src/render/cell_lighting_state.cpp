@@ -104,15 +104,20 @@ bool LampBefore(const Lamp& a, const Lamp& b) {
   return key(a) < key(b);
 }
 
-// At most `count` of the lamps, the nearest to `focus` (a lamp stands where it shines from, in cells), in lamp order.
-std::vector<Lamp> NearestLamps(std::vector<Lamp> lamps, const Eigen::Vector3f& focus, size_t count) {
-  if (lamps.size() > count) {
-    const auto distance = [&focus](const Lamp& lamp) { return (lamp.position - focus).squaredNorm(); };
-    std::ranges::nth_element(lamps, lamps.begin() + static_cast<std::ptrdiff_t>(count), {}, distance);
-    lamps.resize(count);
+std::vector<Lamp> TakeNearestLamps(std::vector<Lamp>& pending, const Eigen::Vector3f& focus, size_t count) {
+  count = std::min(count, pending.size());
+  if (count == 0) {
+    return {};
   }
-  std::ranges::sort(lamps, LampBefore);
-  return lamps;
+  const auto first = pending.end() - static_cast<std::ptrdiff_t>(count);
+  if (count < pending.size()) {
+    const auto distance = [&focus](const Lamp& lamp) { return (lamp.position - focus).squaredNorm(); };
+    std::ranges::nth_element(pending, first, std::ranges::greater {}, distance);
+  }
+  std::vector<Lamp> batch(first, pending.end());
+  pending.resize(pending.size() - count);
+  std::ranges::sort(batch, LampBefore);
+  return batch;
 }
 
 // What `after` has that `before` lacks; both sorted by `before_order`.
@@ -144,13 +149,13 @@ bool CellLighting::State::BuiltFrom(z13::building::primitives::OptionalPalette p
 
 bool CellLighting::State::SyncedWith(z13::building::primitives::OptionalPalette palette,
                                      const EmergencyLamps& emergency) const {
-  return BuiltFrom(palette) && !lamps_pending_ && emergency_percent_ == emergency.percent &&
+  return BuiltFrom(palette) && pending_lamps_.empty() && emergency_percent_ == emergency.percent &&
          std::ranges::equal(dimmed_, emergency.dimmed);
 }
 
 bool CellLighting::State::OnlyLampsPending(z13::building::primitives::OptionalPalette palette,
                                            const EmergencyLamps& emergency) const {
-  return BuiltFrom(palette) && lamps_pending_ && emergency_percent_ == emergency.percent &&
+  return BuiltFrom(palette) && !pending_lamps_.empty() && emergency_percent_ == emergency.percent &&
          std::ranges::equal(dimmed_, emergency.dimmed);
 }
 
@@ -233,7 +238,6 @@ Status CellLighting::State::Sync(std::span<const z13::station::Block> blocks,
   std::ranges::transform(z13::building::primitives::LightsOf(blocks, palette, dimmed, emergency.percent),
                          std::back_inserter(lamps), z13::station::light::LampOf);
   std::ranges::sort(lamps, LampBefore);
-  wanted_lamps_ = lamps;
 
   dimmed_ = dimmed;
   emergency_percent_ = emergency.percent;
@@ -242,11 +246,11 @@ Status CellLighting::State::Sync(std::span<const z13::station::Block> blocks,
     std::vector<GlassBox> glass;
     BoxesOf(keyed, palette, context.parallel, opaque, glass);
     std::ranges::sort(glass, GlassBefore);
-      std::vector<Lamp> first = NearestLamps(lamps, context.focus, kFirstLampBatch);
+    pending_lamps_ = std::move(lamps);
+    std::vector<Lamp> first = TakeNearestLamps(pending_lamps_, context.focus, kFirstLampBatch);
     light_.emplace(opaque, glass, first, context.parallel);
     palette_hash_ = palette ? std::optional(palette->get().hash) : std::nullopt;
     blocks_ = std::move(keyed);
-    lamps_pending_ = first.size() < lamps.size();
     lamps_ = std::move(first);
     shining_ = light_->ShiningLamps();
     return Remake();
@@ -259,16 +263,14 @@ Status CellLighting::State::Sync(std::span<const z13::station::Block> blocks,
   LightEdits edits;
   BoxesOf(added, palette, context.parallel, edits.opaque_added, edits.glass_added);
   BoxesOf(removed, palette, context.parallel, edits.opaque_removed, edits.glass_removed);
+  std::ranges::sort(lamps_, LampBefore);
   edits.lamps_removed = Missing(lamps_, lamps, LampBefore);
-  // A lamp that changed colour comes back as it goes, whatever the batch.
-  edits.lamps_added =
-      NearestLamps(Missing(lamps, lamps_, LampBefore), context.focus, edits.lamps_removed.size() + lamp_batch_);
+  pending_lamps_ = Missing(lamps, lamps_, LampBefore);
+  // Keep room in the batch for lamps that changed colour.
+  edits.lamps_added = TakeNearestLamps(pending_lamps_, context.focus, edits.lamps_removed.size() + lamp_batch_);
   blocks_ = std::move(keyed);
-  std::vector<Lamp> lit = Missing(lamps_, edits.lamps_removed, LampBefore);
-  lit.insert(lit.end(), edits.lamps_added.begin(), edits.lamps_added.end());
-  std::ranges::sort(lit, LampBefore);
-  lamps_pending_ = lit.size() < lamps.size();
-  lamps_ = std::move(lit);
+  lamps_ = Missing(lamps_, edits.lamps_removed, LampBefore);
+  lamps_.insert(lamps_.end(), edits.lamps_added.begin(), edits.lamps_added.end());
   return Present(light_->Apply(edits), context);
 }
 
@@ -278,12 +280,8 @@ Status CellLighting::State::LightLamps(const SyncContext& context) {
   }
   const auto start = std::chrono::steady_clock::now();
   LightEdits edits;
-  edits.lamps_added = NearestLamps(Missing(wanted_lamps_, lamps_, LampBefore), context.focus, lamp_batch_);
-  std::vector<Lamp> lit = lamps_;
-  lit.insert(lit.end(), edits.lamps_added.begin(), edits.lamps_added.end());
-  std::ranges::sort(lit, LampBefore);
-  lamps_pending_ = lit.size() < wanted_lamps_.size();
-  lamps_ = std::move(lit);
+  edits.lamps_added = TakeNearestLamps(pending_lamps_, context.focus, lamp_batch_);
+  lamps_.insert(lamps_.end(), edits.lamps_added.begin(), edits.lamps_added.end());
   const Status presented = Present(light_->Apply(edits), context);
   TuneLampBatch(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
                 edits.lamps_added.size());
