@@ -99,8 +99,7 @@ class CellLighting::State {
   // The blocks the light was built from, by fingerprint, to tell which changed.
   std::vector<KeyedBlock> blocks_;
   std::vector<z13::station::light::Lamp> lamps_;
-  // Every lamp the last Sync wanted lit, in lamp order: `lamps_` is what is lit of them.
-  std::vector<z13::station::light::Lamp> wanted_lamps_;
+  std::vector<z13::station::light::Lamp> pending_lamps_;
   // The lamps a call lights until a batch has been timed (TuneLampBatch); a flood costs a few milliseconds.
   static constexpr size_t kInitialLampBatch {6};
   size_t lamp_batch_ {kInitialLampBatch};
@@ -112,8 +111,6 @@ class CellLighting::State {
   std::optional<uint64_t> palette_hash_;
   std::vector<z13::utility::DimmedLamp> dimmed_;
   int emergency_percent_ {};
-  // Whether lamps are still to be lit: a sync lights only a batch of them.
-  bool lamps_pending_ {};
   // Why the textures couldn't be made; the lamps then light nothing.
   std::optional<std::string> failure_;
 };
