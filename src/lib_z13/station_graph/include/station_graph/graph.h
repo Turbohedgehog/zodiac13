@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -31,6 +32,8 @@
 namespace z13::editor::graph {
 
 inline constexpr int kGraphVersion = 1;
+
+inline constexpr std::string_view kDefaultFrameId = "default";
 
 using PropertyValue = std::variant<bool, int, std::string>;
 using PropertyMap = std::map<std::string, PropertyValue>;
@@ -49,6 +52,7 @@ struct Node {
   RoomBox box;
   // Only what differs from the schema's defaults is stored.
   PropertyMap properties;
+  std::string frame {kDefaultFrameId};
 
   bool operator==(const Node&) const = default;
 };
@@ -62,9 +66,22 @@ struct Edge {
   bool operator==(const Edge&) const = default;
 };
 
+struct GraphFrame {
+  std::string id;
+  std::vector<std::array<double, 2>> footprint;
+  std::array<double, 3> origin {};
+  std::array<double, 4> rotation {1, 0, 0, 0};  // Quaternion in w, x, y, z order.
+  std::array<double, 3> gravity {0, 0, -9.81};
+  double height {};
+  double transition_width {};
+
+  bool operator==(const GraphFrame&) const = default;
+};
+
 struct Graph {
   std::vector<Node> nodes;
   std::vector<Edge> edges;
+  std::vector<GraphFrame> frames;
 
   bool operator==(const Graph&) const = default;
 };

@@ -68,6 +68,14 @@ z13::Status GraphEditor::AddRoom(Node room) {
     if (FindNode(graph, room.id)) {
       return std::unexpected(std::format("a room '{}' exists already", room.id));
     }
+    if (graph.frames.size() == 1 && room.frame == kDefaultFrameId) {
+      room.frame = graph.frames.front().id;
+    }
+    if (!graph.frames.empty() && std::ranges::none_of(graph.frames, [&room](const GraphFrame& frame) {
+          return frame.id == room.frame;
+        })) {
+      return std::unexpected(std::format("unknown frame '{}'", room.frame));
+    }
     if (const z13::Status box = CheckBox(room.box); !box) {
       return box;
     }

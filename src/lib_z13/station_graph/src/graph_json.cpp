@@ -17,12 +17,16 @@
 #include "station_graph/graph_json.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include <rfl.hpp>
 #include <rfl/json.hpp>
+
+#include "station_graph/property_schema.h"
 
 namespace z13::editor::graph {
 
@@ -42,6 +46,7 @@ struct NodeJson {
   std::optional<std::string> name;
   BoxJson box;
   std::optional<PropertyMap> properties;
+  std::optional<std::string> frame;
 };
 
 struct EdgeJson {
@@ -55,13 +60,15 @@ struct GraphJson {
   int version {};
   std::vector<NodeJson> nodes;
   std::vector<EdgeJson> edges;
+  std::optional<std::vector<GraphFrame>> frames;
 };
 
 Node NodeOf(const NodeJson& json) {
   return {.id = json.id,
           .name = json.name.value_or(json.id),
           .box = {.origin = {json.box.x, json.box.y, json.box.z}, .size = {json.box.w, json.box.d}},
-          .properties = json.properties.value_or(PropertyMap {})};
+          .properties = json.properties.value_or(PropertyMap {}),
+          .frame = json.frame.value_or(std::string(kDefaultFrameId))};
 }
 
 NodeJson JsonOf(const Node& node) {
@@ -72,7 +79,51 @@ NodeJson JsonOf(const Node& node) {
                   .z = node.box.origin.z(),
                   .w = node.box.size.x(),
                   .d = node.box.size.y()},
-          .properties = node.properties};
+          .properties = node.properties,
+          .frame = node.frame};
+}
+
+z13::Status Validate(const Graph& graph) {
+  auto schema = StationPropertySchema();
+  if (!schema) {
+    return std::unexpected(schema.error());
+  }
+  constexpr double kQuaternionNormTolerance = 1e-6;
+  std::set<std::string_view> frames;
+  for (const GraphFrame& frame : graph.frames) {
+    if (frame.id.empty() || !frames.insert(frame.id).second) {
+      return std::unexpected(std::format("invalid or duplicate frame ID '{}'", frame.id));
+    }
+    const auto& q = frame.rotation;
+    const double norm_squared = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if (frame.footprint.size() < 3 || !(frame.height > 0) || !(frame.transition_width >= 0) ||
+        !std::isfinite(norm_squared) || std::abs(norm_squared - 1) > kQuaternionNormTolerance) {
+      return std::unexpected(std::format("invalid geometry for frame '{}'", frame.id));
+    }
+  }
+  if (frames.empty()) {
+    frames.insert(kDefaultFrameId);
+  }
+  std::set<std::string_view> nodes;
+  for (const Node& node : graph.nodes) {
+    if (node.id.empty() || !nodes.insert(node.id).second || !frames.contains(node.frame)) {
+      return std::unexpected(std::format("invalid or duplicate room ID or unknown frame for '{}'", node.id));
+    }
+    if (auto checked = CheckProperties(schema->node, node.properties); !checked) {
+      return std::unexpected(std::format("room '{}': {}", node.id, checked.error()));
+    }
+  }
+  std::set<std::string_view> edges;
+  for (const Edge& edge : graph.edges) {
+    if (edge.id.empty() || !edges.insert(edge.id).second || edge.from == edge.to || !nodes.contains(edge.from) ||
+        !nodes.contains(edge.to)) {
+      return std::unexpected(std::format("invalid or duplicate passage ID or invalid endpoints for '{}'", edge.id));
+    }
+    if (auto checked = CheckProperties(schema->edge, edge.properties); !checked) {
+      return std::unexpected(std::format("passage '{}': {}", edge.id, checked.error()));
+    }
+  }
+  return {};
 }
 
 }  // namespace
@@ -86,6 +137,7 @@ std::expected<Graph, std::string> ParseGraph(std::string_view json) {
     return std::unexpected(std::format("graph version {}, expected {}", parsed->version, kGraphVersion));
   }
   Graph graph;
+  graph.frames = parsed->frames.value_or(std::vector<GraphFrame> {});
   std::ranges::transform(parsed->nodes, std::back_inserter(graph.nodes), NodeOf);
   std::ranges::transform(parsed->edges, std::back_inserter(graph.edges), [](const EdgeJson& edge) {
     return Edge {.id = edge.id,
@@ -93,11 +145,17 @@ std::expected<Graph, std::string> ParseGraph(std::string_view json) {
                  .to = edge.to,
                  .properties = edge.properties.value_or(PropertyMap {})};
   });
+  if (auto checked = Validate(graph); !checked) {
+    return std::unexpected(checked.error());
+  }
   return graph;
 }
 
 std::string WriteGraph(const Graph& graph) {
   GraphJson json {.version = kGraphVersion};
+  if (!graph.frames.empty()) {
+    json.frames = graph.frames;
+  }
   std::ranges::transform(graph.nodes, std::back_inserter(json.nodes), JsonOf);
   std::ranges::transform(graph.edges, std::back_inserter(json.edges), [](const Edge& edge) {
     return EdgeJson {.id = edge.id, .from = edge.from, .to = edge.to, .properties = edge.properties};
