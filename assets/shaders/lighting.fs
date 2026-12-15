@@ -74,7 +74,7 @@ uniform vec3 ambient;
 uniform vec3 ambientGround;
 uniform vec3 viewPos;
 // World-space height in meters.
-uniform float sliceHeight = 1.0e9;
+uniform float sliceHeight;
 // Station blocks: a checker of one square per grid cell, from the world position.
 uniform int checkerEnabled;
 uniform int checkerEmissive;

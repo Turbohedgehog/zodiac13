@@ -37,7 +37,12 @@
 #include "gui/game_transitions.h"
 #include "gui/pending_transition.h"
 #include "gui/profile_teleport.h"
+#include "platform/gl_profile.h"
+#include "render/block_chunks.h"
+#include "render/block_meshes.h"
 #include "render/frame_profile.h"
+#include "render/scene_meshes.h"
+#include "render/station_props.h"
 #include "render/render_components.h"
 #include "render/render_stats.h"
 #include "render/scene_models.h"
@@ -143,6 +148,20 @@ struct LeaveGameCommand {
 
 };
 
+struct ShaderStatusInfo {
+  std::string glsl_version;
+  bool lighting_active {};
+  std::string startup_error;
+  std::string last_attempt;
+  std::string last_error;
+  std::vector<std::string> active_defines;
+};
+
+struct ShaderStatusCommand {
+  using Command = z13::Command<ShaderStatusInfo, "Reports the lighting shader state and its build diagnostics.",
+                               Tags<kDebugTag>>;
+};
+
 struct ReloadShadersCommand {
   using Command = z13::Command<std::string,
                                "Recompiles the lighting shader without a restart: a #define for each name of "
@@ -150,13 +169,14 @@ struct ReloadShadersCommand {
                                "Z13_NO_PLAYER_SHADOWS, Z13_NO_CLUSTER_LIGHTS, Z13_NO_SUN, Z13_NO_FILL, "
                                "Z13_NO_BUMP), or the text of `vertex`/`fragment` instead of the files. Without "
                                "arguments it brings the shipped shader back; a shader that fails to compile is "
-                               "reported and the old one keeps drawing.",
+                               "reported and the old one keeps drawing. Set `check_only` to compile without applying.",
                                Tags<kDebugTag>>;
 
   std::string shader = "lighting";
   std::vector<std::string> defines;
   std::optional<std::string> vertex;
   std::optional<std::string> fragment;
+  bool check_only {};
 };
 
 constexpr std::string_view kLightingShaderName = "lighting";
@@ -184,7 +204,8 @@ RenderStatsInfo InfoOf(const RenderStats& stats) {
 }
 
 void RegisterComponents(flecs::world world) {
-  flecs_tools::RegisterComponents<FrameReportCommand, RenderStatsCommand, TeleportCommand, NoclipCommand, ReloadShadersCommand, ScenesCommand,
+  flecs_tools::RegisterComponents<FrameReportCommand, RenderStatsCommand, TeleportCommand, NoclipCommand, ShaderStatusCommand,
+                                  ReloadShadersCommand, ScenesCommand,
                                   StartGameCommand, LeaveGameCommand>(world);
 }
 
@@ -240,11 +261,40 @@ void RegisterSystems(flecs::world world) {
         gui::LeaveGame(it.world());
         reply.Succeed("leaving the game");
       });
+  CommandSystem<ShaderStatusCommand>(
+      world, "DebugCommands::ShaderStatus",
+      [](auto& builder) {
+        builder.template read<Lighting>();
+        builder.template read<LightingDiagnostics>();
+      },
+      [](flecs::iter& it, size_t, const ShaderStatusCommand&, ReplyOf<ShaderStatusCommand>& reply) {
+        const auto* lighting = it.world().try_get<Lighting>();
+        const auto* diagnostics = it.world().try_get<LightingDiagnostics>();
+        ShaderStatusInfo info {.glsl_version = std::string(kGlslVersion)};
+        if (lighting != nullptr && lighting->res) {
+          info.lighting_active = true;
+          info.active_defines = lighting->res->defines;
+        }
+        if (diagnostics != nullptr) {
+          info.startup_error = diagnostics->startup_error;
+          info.last_attempt = diagnostics->last_attempt;
+          info.last_error = diagnostics->last_error;
+        }
+        reply.Succeed(std::move(info));
+      });
   CommandSystem<ReloadShadersCommand>(
       world, "DebugCommands::ReloadShaders",
       [](auto& builder) {
-        builder.template read<Lighting>();
         builder.template read<z13::Assets>();
+        builder.template read<z13::RenderTuning>();
+        builder.template write<Lighting>();
+        builder.template write<LightingDiagnostics>();
+        builder.template write<AvatarModel>();
+        builder.template write<BlockMeshes>();
+        builder.template write<BlockChunks>();
+        builder.template write<SceneMeshes>();
+        builder.template write<RenderModel>();
+        builder.template write<StationProps>();
       },
       [](flecs::iter& it, size_t, const ReloadShadersCommand& command, ReplyOf<ReloadShadersCommand>& reply) {
         if (command.shader != kLightingShaderName) {
@@ -253,13 +303,18 @@ void RegisterSystems(flecs::world world) {
         }
         flecs::world world = it.world();
         const ShaderTextOverride text {.vertex = command.vertex, .fragment = command.fragment};
-        if (const auto reloaded = ReloadLighting(world.get<Lighting>(), world.get<z13::Assets>().source,
-                                                 command.defines, text);
+        if (!world.has<LightingDiagnostics>()) {
+          reply.Fail("no active renderer");
+          return;
+        }
+        if (const auto reloaded = ReloadLighting(world, world.get<z13::Assets>().source,
+                                                 command.defines, text, command.check_only);
             !reloaded) {
           reply.Fail(reloaded.error());
           return;
         }
-        reply.Succeed(std::format("lighting shader rebuilt with {} defines", command.defines.size()));
+        reply.Succeed(std::format("lighting shader {} with {} defines",
+                                  command.check_only ? "compiled" : "rebuilt", command.defines.size()));
       });
   CommandSystem<NoclipCommand>(
       world, "DebugCommands::NoClip", [](auto& builder) { builder.template write<z13::gameplay::NoClip>(); },

@@ -99,7 +99,7 @@ namespace {
 constexpr std::chrono::seconds kFrameLogInterval {1};
 
 void RegisterComponents(flecs::world world) {
-  z13::flecs_tools::RegisterComponents<RaylibCamera, Skybox, RenderModel, AvatarModel, Lighting, BlockMeshes,
+  z13::flecs_tools::RegisterComponents<RaylibCamera, Skybox, RenderModel, AvatarModel, Lighting, LightingDiagnostics, BlockMeshes,
                                          BlockChunks, ShadowMaps, CellLighting, GridCellLights, RenderStats, RenderTour, StationProps,
                                          FrameProfile, SceneTarget, z13::VisualSmoothing, z13::RenderTuning>(world);
 }
@@ -287,11 +287,10 @@ void RegisterSystems(flecs::world world) {
       .yield_existing()
       .each([](flecs::iter& it, size_t, RaylibData&, const z13::Assets& assets, const z13::RenderTuning& tuning) {
         flecs::world world = it.world();
-        Lighting lighting = LoadLighting(assets.source);
-        world.set<AvatarModel>(LoadAvatar(lighting, tuning));
-        const ::Shader shader = lighting.res ? *lighting.res->shader : ::Shader {};
-        world.set<BlockMeshes>(BlockMeshes(shader));
-        world.set<BlockChunks>(BlockChunks(shader, assets.source));
+        LightingDiagnostics diagnostics;
+        Lighting lighting = LoadLighting(assets.source, diagnostics);
+        world.set<LightingDiagnostics>(std::move(diagnostics));
+        SetLightingModels(world, lighting, assets.source, tuning);
         const ::Shader shadow_shader = LoadShadowShader(assets.source);
         if (shadow_shader.id == 0) {
           log_error("[raylib] the shadow shader didn't load: nothing casts shadows, the sun is off in a station");
@@ -299,7 +298,6 @@ void RegisterSystems(flecs::world world) {
         world.set<ShadowMaps>(ShadowMaps(shadow_shader));
         world.set<CellLighting>({});
         world.set<GridCellLights>({});
-        world.set<SceneMeshes>({});
         world.set<Lighting>(std::move(lighting));
         world.set<Skybox>(LoadSkybox(assets.source));
         const auto config = z13::GetCoreConfig(world);

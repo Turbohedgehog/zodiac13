@@ -18,14 +18,9 @@
 
 #include <string>
 
-#include <lib_core/utils/status.h>
-
 namespace z13::raylib {
 
 // What the drivers say about a pair of stages: empty when both compile and link.
 std::string ShaderBuildLog(const std::string& vertex, const std::string& fragment);
-
-// Makes the linked program `target` a copy of `source`, keeping the id that materials copied.
-z13::Status CopyProgram(unsigned int target, unsigned int source);
 
 }  // namespace z13::raylib
