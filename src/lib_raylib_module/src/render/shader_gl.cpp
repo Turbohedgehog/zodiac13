@@ -96,29 +96,4 @@ std::string ShaderBuildLog(const std::string& vertex, const std::string& fragmen
   return log;
 }
 
-z13::Status CopyProgram(unsigned int target, unsigned int source) {
-  const auto get_program_iv = GlLoad<PFNGLGETPROGRAMIVPROC>("glGetProgramiv");
-  const auto get_binary = GlLoad<PFNGLGETPROGRAMBINARYPROC>("glGetProgramBinary");
-  const auto program_binary = GlLoad<PFNGLPROGRAMBINARYPROC>("glProgramBinary");
-  if (!get_program_iv || !get_binary || !program_binary) {
-    return std::unexpected("this GL cannot copy a program binary");
-  }
-  GLint length {};
-  get_program_iv(source, GL_PROGRAM_BINARY_LENGTH, &length);
-  if (length <= 0) {
-    return std::unexpected("the new program has no binary");
-  }
-  std::vector<char> binary(static_cast<size_t>(length));
-  GLsizei written {};
-  GLenum format {};
-  get_binary(source, length, &written, &format, binary.data());
-  program_binary(target, format, binary.data(), written);
-  GLint linked {};
-  get_program_iv(target, GL_LINK_STATUS, &linked);
-  if (linked == GL_FALSE) {
-    return std::unexpected("the driver refused the program binary");
-  }
-  return {};
-}
-
 }  // namespace z13::raylib

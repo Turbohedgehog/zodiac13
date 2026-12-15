@@ -78,6 +78,13 @@ struct LightingResources {
   std::vector<std::string> defines;
 };
 
+struct LightingDiagnostics {
+  using Singleton = void;
+  std::string startup_error;
+  std::string last_attempt;
+  std::string last_error;
+};
+
 struct Lighting {
   using Singleton = void;
   std::shared_ptr<LightingResources> res;

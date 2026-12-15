@@ -19,7 +19,7 @@
 
 How to build, test and wait on builds is in the build-and-test skill; the rules:
 
-- Read build and test logs only when the user asks for status or after the build or test run finishes. Use a background waiter for long runs.
+- For builds, tests, and other background jobs, wait for completion without polling or tailing logs. Use a background waiter for long runs. When asked for status, check the expected artifact or a short status summary first. Read only the relevant log lines if the job failed or the summary cannot answer the question.
 - Requires `VCPKG_ROOT` set (vcpkg manifest mode; deps come from `vcpkg.json`). Build with `python make.py -b` and test with `python z13.py --tests` (pass `-- -LE heavy` to leave out the tests over 10 s in Debug, labelled `heavy` in `src/tests/CMakeLists.txt`: use it while iterating, the whole set before a push; a new test that runs over 10 s gets the label).
 - Inside PRoot (`uname -a` shows `PRoot-Distro`): cap parallel jobs at `-j3` — higher counts have hung the session. A full vcpkg rebuild only with `VCPKG_MAX_CONCURRENCY=2` (`-j2`), launched detached. Long builds run detached with a log, never as a long foreground call.
 - Never `pkill -f` a pattern that also appears in your own command line — it kills the calling shell.

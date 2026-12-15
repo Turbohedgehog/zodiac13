@@ -75,6 +75,7 @@ struct ConsoleState {
   // The button that opens the console, as last drawn, in fractions of the screen: a touch on it is the
   // console's, not the game's.
   std::optional<Eigen::AlignedBox2f> button_area;
+  std::optional<std::uint64_t> button_finger;
 };
 
 }  // namespace z13::raylib::gui

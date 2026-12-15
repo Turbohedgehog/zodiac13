@@ -305,23 +305,37 @@ void ReadInput(flecs::world world, SdlPlatform& platform, gui::ConsoleState* con
       }
       case SDL_EVENT_FINGER_DOWN: {
         const auto touch = ToTouchEvent(event.tfinger, platform);
-        if (console_down || (console != nullptr && OnConsoleButton(*console, event.tfinger)) ||
-            EditorGuiHasTouch(world, touch)) {
+        if (console != nullptr && OnConsoleButton(*console, event.tfinger)) {
+          if (!console->button_finger) {
+            console->button_finger = touch.finger;
+          }
+          break;
+        }
+        if (console_down || EditorGuiHasTouch(world, touch)) {
           break;
         }
         z13::input::EmitInputEvent(world, source, z13::input::TouchDownEvent {touch});
         break;
       }
-      case SDL_EVENT_FINGER_MOTION:
-        if (console_down) {
+      case SDL_EVENT_FINGER_MOTION: {
+        const auto touch = ToTouchEvent(event.tfinger, platform);
+        if (console_down || (console != nullptr && console->button_finger == touch.finger)) {
           break;
         }
-        z13::input::EmitInputEvent(world, source, z13::input::TouchMoveEvent {ToTouchEvent(event.tfinger, platform)});
+        z13::input::EmitInputEvent(world, source, z13::input::TouchMoveEvent {touch});
         break;
+      }
       case SDL_EVENT_FINGER_UP:
         [[fallthrough]];
       case SDL_EVENT_FINGER_CANCELED: {
         const auto touch = ToTouchEvent(event.tfinger, platform);
+        if (console != nullptr && console->button_finger == touch.finger) {
+          console->button_finger.reset();
+          if (event.type == SDL_EVENT_FINGER_UP && OnConsoleButton(*console, event.tfinger)) {
+            gui::ToggleConsole(*console, touch_screen);
+          }
+          break;
+        }
         const bool cancelled = event.type == SDL_EVENT_FINGER_CANCELED || console_down || EditorGuiHasTouch(world, touch);
         z13::input::EmitInputEvent(world, source, z13::input::TouchUpEvent {touch, cancelled});
         break;

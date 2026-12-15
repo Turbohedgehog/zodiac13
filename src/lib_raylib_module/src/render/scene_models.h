@@ -29,13 +29,12 @@
 
 namespace z13::raylib {
 
-// The lighting shader and the models drawn with it: the avatar, the ordinary scene's spaceship, a station's props.
-Lighting LoadLighting(const AssetSource& assets);
+Lighting LoadLighting(const AssetSource& assets, LightingDiagnostics& diagnostics);
+void SetLightingModels(flecs::world world, const Lighting& lighting, const AssetSource& assets,
+                       const z13::RenderTuning& tuning);
 
-// Rebuilds the lighting shader in place with `defines` (or the overriding text) and finds its uniforms again.
-// On failure the old shader keeps drawing.
-z13::Status ReloadLighting(const Lighting& lighting, const AssetSource& assets, std::vector<std::string> defines,
-                           const ShaderTextOverride& text);
+z13::Status ReloadLighting(flecs::world world, const AssetSource& assets, std::vector<std::string> defines,
+                           const ShaderTextOverride& text, bool check_only);
 
 AvatarModel LoadAvatar(const Lighting& lighting, const z13::RenderTuning& tuning);
 

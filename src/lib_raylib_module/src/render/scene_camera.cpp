@@ -30,14 +30,6 @@
 
 namespace z13::raylib {
 
-namespace {
-
-constexpr std::string_view kSliceUniform = "sliceHeight";
-// Keep in sync with the default in lighting.fs.
-constexpr float kNoSliceMeters = 1.0e9f;
-
-}  // namespace
-
 void EnsureRaylibCamera(flecs::entity e, const RaylibData&, const gameplay::Camera& camera) {
   ::Camera3D cam{};
   cam.fovy = camera.fov;
@@ -109,9 +101,10 @@ void ApplySlice(const Lighting& lighting, const z13::editor::EditorCamera& edito
   if (!lighting.res || !lighting.res->shader) {
     return;
   }
-  const float height = editor.active && editor.slice_cells ? *editor.slice_cells * z13::station::kCellSize : kNoSliceMeters;
-  SetShaderValue(*lighting.res->shader, GetShaderLocation(*lighting.res->shader, kSliceUniform.data()), &height,
-                 SHADER_UNIFORM_FLOAT);
+  const auto height = editor.active ? editor.slice_cells.transform([](float cells) {
+    return cells * z13::station::kCellSize;
+  }) : std::nullopt;
+  SetSliceHeight(*lighting.res->shader, height);
 }
 
 }  // namespace z13::raylib

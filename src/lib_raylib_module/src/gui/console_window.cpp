@@ -500,7 +500,8 @@ void DrawToggleButton(ConsoleState& console, bool touch_screen) {
                                       ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
   if (ImGui::Begin("##console_button", nullptr, kFlags)) {
     KeepOnTop();
-    if (ImGui::Button(console.open ? "x" : ">_", {size, size})) {
+    const bool clicked = ImGui::Button(console.open ? "x###toggle" : ">_###toggle", {size, size});
+    if (clicked && ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen) {
       ToggleConsole(console, touch_screen);
     }
     const ImVec2 position = ImGui::GetWindowPos();
@@ -539,6 +540,7 @@ bool IsTouchScreen(const z13::input::TouchControls* touch) {
 }
 
 void ToggleConsole(ConsoleState& console, bool touch_screen) {
+  console.button_finger.reset();
   console.open = !console.open;
   if (console.open) {
     console.focus_input = true;
@@ -552,7 +554,7 @@ void DrawConsole(flecs::world world, ConsoleState& console, SDL_Window* window, 
     if (console.suggestions) {
       console.suggestions.reset();
     } else {
-      console.open = false;
+      ToggleConsole(console, touch_screen);
     }
   }
   const float step = io.DeltaTime / kSlideSeconds;

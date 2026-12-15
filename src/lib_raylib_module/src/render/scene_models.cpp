@@ -39,7 +39,11 @@
 
 #include "../tools/assimp_loader.h"
 #include "../tools/math_convert.h"
+#include "../platform/sdl_platform.h"
 #include "block_checker.h"
+#include "block_chunks.h"
+#include "block_meshes.h"
+#include "scene_meshes.h"
 #include "render_resources.h"
 #include "station_props.h"
 
@@ -124,14 +128,7 @@ RenderModel LoadSpaceship(const Lighting& lighting, const AssetSource& assets, c
   return mesh;
 }
 
-}  // namespace
-
-Lighting LoadLighting(const AssetSource& assets) {
-  ::Shader shader = LoadLightingShader(assets);
-  if (shader.id == 0) {
-    return Lighting{};
-  }
-
+Lighting MakeLighting(::Shader shader) {
   auto res = std::make_shared<LightingResources>();
   res->shader = MakeManagedShader(shader);
   res->checker = SetupCheckerUniforms(shader);
@@ -139,18 +136,51 @@ Lighting LoadLighting(const AssetSource& assets) {
   return Lighting{.res = std::move(res)};
 }
 
-z13::Status ReloadLighting(const Lighting& lighting, const AssetSource& assets, std::vector<std::string> defines,
-                           const ShaderTextOverride& text) {
-  if (!lighting.res) {
-    return std::unexpected("there is no lighting shader (no window, or it failed to load)");
+}  // namespace
+
+Lighting LoadLighting(const AssetSource& assets, LightingDiagnostics& diagnostics) {
+  const auto shader = CompileLightingShader(assets, {}, {});
+  if (!shader) {
+    diagnostics.startup_error = shader.error();
+    log_error("[raylib] lighting shader failed to load: {}", diagnostics.startup_error);
+    return {};
   }
-  LightingResources& res = *lighting.res;
-  if (const z13::Status replaced = ReplaceLightingShader(*res.shader, assets, defines, text); !replaced) {
-    return replaced;
+  return MakeLighting(*shader);
+}
+
+void SetLightingModels(flecs::world world, const Lighting& lighting, const AssetSource& assets,
+                       const z13::RenderTuning& tuning) {
+  const ::Shader shader = lighting.res ? *lighting.res->shader : ::Shader {};
+  world.set<AvatarModel>(LoadAvatar(lighting, tuning));
+  world.set<BlockMeshes>(BlockMeshes(shader));
+  world.set<BlockChunks>(BlockChunks(shader, assets));
+  world.set<SceneMeshes>({});
+}
+
+z13::Status ReloadLighting(flecs::world world, const AssetSource& assets, std::vector<std::string> defines,
+                           const ShaderTextOverride& text, bool check_only) {
+  auto& diagnostics = world.get_mut<LightingDiagnostics>();
+  diagnostics.last_attempt = check_only ? "check" : "reload";
+  if (!IsGlContextAlive()) {
+    diagnostics.last_error = "no active GL context";
+    return std::unexpected(diagnostics.last_error);
   }
-  res.checker = SetupCheckerUniforms(*res.shader);
-  res.lights = FindLightUniforms(*res.shader);
-  res.defines = std::move(defines);
+  auto shader = CompileLightingShader(assets, defines, text);
+  if (!shader) {
+    diagnostics.last_error = shader.error();
+    return std::unexpected(diagnostics.last_error);
+  }
+  diagnostics.last_error.clear();
+  if (check_only) {
+    SafeUnloadShader(*shader);
+    return {};
+  }
+  Lighting lighting = MakeLighting(*shader);
+  lighting.res->defines = std::move(defines);
+  SetLightingModels(world, lighting, assets, world.get<z13::RenderTuning>());
+  world.remove<RenderModel>();
+  world.remove<StationProps>();
+  world.set<Lighting>(std::move(lighting));
   return {};
 }
 

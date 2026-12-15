@@ -24,7 +24,6 @@
 #include <vector>
 
 #include <rlgl.h>
-#include <spdlog/spdlog.h>
 
 #include "../tools/shader_asset.h"
 #include "../tools/math_convert.h"
@@ -146,33 +145,14 @@ std::expected<::Shader, std::string> CompileLightingShader(const AssetSource& as
     return std::unexpected(log.empty() ? std::string("the shader did not build") : std::move(log));
   }
   InitLightingShader(shader);
+  SetSliceHeight(shader);
   return shader;
 }
-
-::Shader LoadLightingShader(const AssetSource& assets) {
-  auto shader = CompileLightingShader(assets, {}, {});
-  if (!shader) {
-    spdlog::error("[raylib] lighting shader failed to compile: {}", shader.error());
-    return {};
-  }
-  return *shader;
-}
-
-z13::Status ReplaceLightingShader(::Shader& shader, const AssetSource& assets, std::span<const std::string> defines,
-                                  const ShaderTextOverride& text) {
-  auto fresh = CompileLightingShader(assets, defines, text);
-  if (!fresh) {
-    return std::unexpected(fresh.error());
-  }
-  const z13::Status copied = CopyProgram(shader.id, fresh->id);
-  if (copied) {
-    std::copy_n(fresh->locs, RL_MAX_SHADER_LOCATIONS, shader.locs);
-  }
-  SafeUnloadShader(*fresh);
-  if (copied) {
-    InitLightingShader(shader);
-  }
-  return copied;
+void SetSliceHeight(const ::Shader& shader, std::optional<float> height) {
+  constexpr std::string_view kSliceUniform = "sliceHeight";
+  constexpr float kNoSliceMeters = 1.0e9f;
+  const float meters = height.value_or(kNoSliceMeters);
+  SetShaderValue(shader, Location(shader, kSliceUniform), &meters, SHADER_UNIFORM_FLOAT);
 }
 
 LightUniforms FindLightUniforms(const ::Shader& shader) {
