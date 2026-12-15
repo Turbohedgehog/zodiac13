@@ -394,10 +394,18 @@ TEST(RoomSystemTest, ReplayingTheSameBuildsFromASnapshotCountsTheSameVersion) {
 }
 
 // Every blueprint in the source assets: a new one is tested without touching the code.
-class ShippedRoomsTest : public ::testing::TestWithParam<std::string> {};
+const std::vector<std::string>& StationScenes() {
+  static const auto scenes = z13::testing::ShippedScenes();
+  return scenes;
+}
+
+class ShippedRoomsTest : public ::testing::TestWithParam<std::size_t> {
+ protected:
+  const std::string& Scene() const { return StationScenes()[GetParam()]; }
+};
 
 TEST_P(ShippedRoomsTest, TheStationHasRoomsAndEveryPortalJoinsTwoOfThem) {
-  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), GetParam()});
+  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), Scene()});
   world.Tick();
 
   bool built_topology = false;
@@ -420,7 +428,7 @@ TEST_P(ShippedRoomsTest, TheStationHasRoomsAndEveryPortalJoinsTwoOfThem) {
 }
 
 TEST_P(ShippedRoomsTest, EverySpawnPointIsInARoomOfItsOwn) {
-  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), GetParam()});
+  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), Scene()});
   world.Tick();
   const RoomGraph& graph = Graph(world);
   if (graph.rooms.size() < 2) {
@@ -436,7 +444,7 @@ TEST_P(ShippedRoomsTest, EverySpawnPointIsInARoomOfItsOwn) {
 }
 
 TEST_P(ShippedRoomsTest, TheOverlayBoxesOfTheRoomCoverExactlyItsCells) {
-  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), GetParam()});
+  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), Scene()});
   world.Tick();
   if (Graph(world).rooms.size() < 2) {
     GTEST_SKIP() << "no rooms";
@@ -469,7 +477,7 @@ TEST_P(ShippedRoomsTest, TheOverlayBoxesOfTheRoomCoverExactlyItsCells) {
 }
 
 TEST_P(ShippedRoomsTest, TheOverlayOfAllRoomsHoldsTheirWholeVolume) {
-  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), GetParam()});
+  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), Scene()});
   world.Tick();
 
   ShowRooms(world, RoomOverlayMode::kAll);
@@ -484,9 +492,9 @@ TEST_P(ShippedRoomsTest, TheOverlayOfAllRoomsHoldsTheirWholeVolume) {
 
 INSTANTIATE_TEST_SUITE_P(
     Scenes, ShippedRoomsTest,
-    ::testing::ValuesIn(z13::testing::ShippedScenes()),
-    [](const ::testing::TestParamInfo<std::string>& info) {
-      return z13::testing::ShippedSceneTestName(info.param, info.index);
+    ::testing::Range(std::size_t{0}, StationScenes().size()),
+    [](const ::testing::TestParamInfo<std::size_t>& info) {
+      return z13::testing::ShippedSceneTestName(StationScenes()[info.param], info.index);
     });
 
 using z13::testing::kHubScene;

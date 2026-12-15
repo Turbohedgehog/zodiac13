@@ -15,6 +15,7 @@ z13_add_library(
   ${PROJECT_NAME} STATIC
   SOURCES
   src/graph.cpp
+  src/graph_blueprint.cpp
   src/graph_assets.cpp
   src/graph_diagnosis.cpp
   src/graph_editor.cpp
@@ -27,6 +28,7 @@ z13_add_library(
   PUBLIC
   Eigen3::Eigen
   zodiac13::core
+  zodiac13::primitives
   PRIVATE
   zodiac13::fbs_schemas
 )

@@ -16,8 +16,11 @@
 
 #include <gtest/gtest.h>
 
+#include <set>
 #include <string>
+#include <tuple>
 
+#include <station_graph/graph_blueprint.h>
 #include <station_graph/graph_json.h>
 #include <z13_tests/shipped_station.h>
 
@@ -50,6 +53,75 @@ TEST(GraphJsonTest, ReadsTheBoxAndThePropertiesOfARoom) {
   EXPECT_EQ(node.box.origin, Eigen::Vector3i::Zero());
   EXPECT_GT(node.box.size.x(), 0);
   EXPECT_TRUE(std::get<bool>(node.properties.at("spawn")));
+}
+
+TEST(GraphJsonTest, ReadsAnExplicitFrameAndPreservesRoomOwnership) {
+  const auto graph = ParseGraph(R"({
+    "version": 1,
+    "frames": [{"id": "deck", "footprint": [[0, 0], [2, 0], [0, 2]], "height": 3,
+                "transition_width": 0, "origin": [0, 0, 0], "rotation": [1, 0, 0, 0], "gravity": [0, 0, -9.81]}],
+    "nodes": [{"id": "room", "frame": "deck", "box": {"x": 0, "y": 0, "z": 0, "w": 8, "d": 8}}],
+    "edges": []
+  })");
+  ASSERT_TRUE(graph) << graph.error();
+  ASSERT_EQ(graph->frames.size(), 1U);
+  EXPECT_EQ(graph->nodes.front().frame, "deck");
+  const auto again = ParseGraph(WriteGraph(*graph));
+  ASSERT_TRUE(again) << again.error();
+  EXPECT_EQ(*again, *graph);
+}
+
+TEST(GraphJsonTest, RejectsInvalidReferencesAndProperties) {
+  EXPECT_FALSE(ParseGraph(R"({
+    "version": 1, "nodes": [], "edges": [{"id": "door", "from": "a", "to": "b"}]
+  })"));
+  EXPECT_FALSE(ParseGraph(R"({
+    "version": 1, "edges": [],
+    "nodes": [{"id": "room", "box": {"x": 0, "y": 0, "z": 0, "w": 8, "d": 8},
+               "properties": {"height": 1}}]
+  })"));
+}
+
+TEST(GraphBlueprintTest, PrototypeMatchesThePythonBlueprint) {
+  const auto graph = z13::testing::ShippedGraph(z13::testing::kPrototypeGraph);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(graph) << graph.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+
+  const auto built = BuildGraphBlueprint(*graph, *schema, *palette);
+  const auto blocks = z13::testing::ShippedBlueprint(z13::testing::kPrototypeGraph, *palette);
+  const auto walls = z13::testing::ShippedBlueprintWalls(z13::testing::kPrototypeGraph);
+  const auto openings = z13::testing::ShippedBlueprintOpenings(z13::testing::kPrototypeGraph);
+  ASSERT_TRUE(built) << built.error();
+  ASSERT_TRUE(blocks) << blocks.error();
+  ASSERT_TRUE(walls) << walls.error();
+  ASSERT_TRUE(openings) << openings.error();
+
+  const auto occupied = [](const std::vector<station::Block>& blueprint) {
+    std::set<std::tuple<uint32_t, int, int, int>> cells;
+    for (const auto& [spec, cell, grid] : blueprint) {
+      for (int z = 0; z < spec.size.z(); ++z) {
+        for (int y = 0; y < spec.size.y(); ++y) {
+          for (int x = 0; x < spec.size.x(); ++x) {
+            cells.emplace(spec.type_id, cell.x() + x, cell.y() + y, cell.z() + z);
+          }
+        }
+      }
+    }
+    return cells;
+  };
+  EXPECT_EQ(occupied(built->blocks), occupied(*blocks));
+  ASSERT_EQ(built->walls.size(), walls->size());
+  for (std::size_t i = 0; i < walls->size(); ++i) {
+    EXPECT_EQ(built->walls[i].node_a, (*walls)[i].node_a);
+    EXPECT_EQ(built->walls[i].node_b, (*walls)[i].node_b);
+    EXPECT_EQ(built->walls[i].stick_a, (*walls)[i].stick_a);
+    EXPECT_EQ(built->walls[i].stick_b, (*walls)[i].stick_b);
+    EXPECT_EQ(built->walls[i].thickness, (*walls)[i].thickness);
+  }
+  EXPECT_EQ(built->openings, *openings);
 }
 
 TEST(GraphJsonTest, AFileOfAnotherVersionOrOutOfShapeIsRefused) {

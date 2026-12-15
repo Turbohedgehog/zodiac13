@@ -24,6 +24,7 @@ ALLOWED = [
     (r"^(__|_DYNAMIC$|_GLOBAL_OFFSET_TABLE_$|DW\.ref\.|completed\.\d+$|_TLS_MODULE_BASE_$|_end$|_edata$)",
      "toolchain bookkeeping in every ELF object (_end and _edata: lld's segment ends)"),
     (r"^rfl::Field<", "reflect-cpp field-name constants"),
+    (r"^enchantum::(enum_to_index|to_string)$", "enchantum stateless callable constants"),
     (r"^flatbuffers::(kHashFunctions\d+$|data<|\(anonymous namespace\)::TokenToString\(int\)::tokens$|Parser::)",
      "FlatBuffers constants and parser scratch; each binary parses its own schemas"),
     (r"^flatbuffers::(\(anonymous namespace\)::g_(load_file|file_exists)_function$|ClassicLocale::instance_$|"

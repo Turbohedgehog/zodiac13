@@ -28,10 +28,13 @@
 
 #include <graph_frames/gravity_field.h>
 
+#include <lib_core/commands/command_registry.h>
 #include <lib_core/state/world_state.h>
 #include <lib_core/utils/math.h>
 #include <lib_core/world/lifecycle.h>
 
+#include <player/gameplay_entities.h>
+#include <z13/components/gameplay/player.h>
 #include <z13/components/utility/gravity.h>
 #include <z13/components/station/dock.h>
 #include <z13/components/station/gravity_zone.h>
@@ -64,8 +67,49 @@ using z13::station::StationTopologyPhase;
 namespace rooms = z13::station::rooms;
 using rooms::RoomCache;
 
+struct WorldCoordinates {
+  float x {};
+  float y {};
+  float z {};
+};
+
+struct PlayerGravityReading {
+  WorldCoordinates position;
+  WorldCoordinates acceleration;
+  float magnitude {};
+};
+
+struct PlayerGravityCommand {
+  using Command = z13::Command<PlayerGravityReading,
+                               "Reports the local player's world position in meters and applied gravity in m/s².",
+                               Tags<kDebugTag>>;
+};
+
+WorldCoordinates CoordinatesOf(const Eigen::Vector3f& vector) {
+  return {.x = vector.x(), .y = vector.y(), .z = vector.z()};
+}
+
+void ReadPlayerGravity(flecs::iter& it, size_t, const PlayerGravityCommand&, ReplyOf<PlayerGravityCommand>& reply) {
+  const auto world = it.world();
+  const auto* local = world.try_get<gameplay::LocalPlayer>();
+  if (local == nullptr || !local->id) {
+    reply.Fail("no local player");
+    return;
+  }
+  const auto player = gameplay::FindPlayer(world, *local->id);
+  if (!player || !player->has<Eigen::Matrix4f>() || !player->has<Gravity>()) {
+    reply.Fail("the local player has no position or gravity");
+    return;
+  }
+  const auto& acceleration = player->get<Gravity>().acceleration;
+  reply.Succeed(PlayerGravityReading {
+      .position = CoordinatesOf(math::ExtractTranslation<float>(player->get<Eigen::Matrix4f>())),
+      .acceleration = CoordinatesOf(acceleration),
+      .magnitude = acceleration.norm()});
+}
+
 void RegisterComponents(flecs::world world) {
-  z13::flecs_tools::RegisterComponents<RoomGravity, GravitySources>(world);
+  z13::flecs_tools::RegisterComponents<RoomGravity, GravitySources, PlayerGravityCommand>(world);
 }
 
 void RegisterPipeline(flecs::world world) {
@@ -346,6 +390,7 @@ void ApplyGravity(flecs::iter& it, const GridQuery& grids, const SourceQuery& so
 }
 
 void RegisterSystems(flecs::world world) {
+  CommandSystem<PlayerGravityCommand>(world, "GravitySystem::ReadPlayerGravity", ReadPlayerGravity);
   world.set(RoomGravity {});
 
   world.set(GravitySources {});

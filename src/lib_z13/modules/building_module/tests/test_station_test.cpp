@@ -107,9 +107,14 @@ std::vector<std::string> StationArgs(std::string_view scene) {
 }
 
 // Every blueprint in the source assets: a new one is tested without touching the code.
-class TestStationTest : public ::testing::TestWithParam<std::string> {
+const std::vector<std::string>& StationScenes() {
+  static const auto scenes = z13::testing::ShippedScenes();
+  return scenes;
+}
+
+class TestStationTest : public ::testing::TestWithParam<std::size_t> {
  protected:
-  std::string_view Scene() const { return GetParam(); }
+  std::string_view Scene() const { return StationScenes()[GetParam()]; }
 };
 
 int64_t SpawnPoints(const std::vector<Block>& blocks, const Palette& palette) {
@@ -283,9 +288,9 @@ TEST(StationBlueprintTest, ASlantedPanelSurvivesSaveAndLoad) {
 
 INSTANTIATE_TEST_SUITE_P(
     Scenes, TestStationTest,
-    ::testing::ValuesIn(z13::testing::ShippedScenes()),
-    [](const ::testing::TestParamInfo<std::string>& info) {
-      return z13::testing::ShippedSceneTestName(info.param, info.index);
+    ::testing::Range(std::size_t{0}, StationScenes().size()),
+    [](const ::testing::TestParamInfo<std::size_t>& info) {
+      return z13::testing::ShippedSceneTestName(StationScenes()[info.param], info.index);
     });
 
 }  // namespace

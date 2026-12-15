@@ -27,10 +27,13 @@
 #include <Eigen/Dense>
 
 #include <z13/components/station/grid.h>
+#include <rooms/room_builder.h>
 #include <rooms/room_cache.h>
 #include <station_graph/graph.h>
+#include <station_graph/graph_blueprint.h>
 #include <z13_tests/shipped_station.h>
 
+#include "../../building_module/src/blueprint_walls.h"
 #include "../../z13_module/tests/support/z13_test_world.h"
 
 // The graph pipeline's output (docs/station-editor-plan.md): the game's rooms are the graph's nodes, its portals the edges.
@@ -85,6 +88,43 @@ class PrototypeRoomsTest : public ::testing::Test {
   Z13TestWorld world_;
   editor::graph::Graph graph_;
 };
+
+TEST(GeneratedPrototypeRoomsTest, GraphBuildsDistinctSealedRoomsAndTheirPortals) {
+  const auto graph = z13::testing::ShippedGraph(z13::testing::kPrototypeGraph);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(graph) << graph.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+
+  auto blueprint = editor::graph::BuildGraphBlueprint(*graph, *schema, *palette);
+  ASSERT_TRUE(blueprint) << blueprint.error();
+  const auto panels = building::BlueprintPanels(blueprint->walls, *palette, BuildingTuning {}, blueprint->openings);
+  ASSERT_TRUE(panels) << panels.error();
+  blueprint->blocks.insert(blueprint->blocks.end(), panels->begin(), panels->end());
+  const auto built = rooms::BuildRooms(z13::testing::RoomSourcesOf(blueprint->blocks, *palette));
+  ASSERT_TRUE(built) << built.error();
+
+  std::vector<rooms::RoomId> room_ids;
+  for (const auto& node : graph->nodes) {
+    const auto& box = node.box;
+    const auto room = built->RoomAt(box.origin + Eigen::Vector3i{box.size.x() / 2, box.size.y() / 2, kAboveFloor});
+    ASSERT_TRUE(room) << node.id;
+    EXPECT_NE(*room, rooms::kVacuumRoom) << node.id;
+    EXPECT_EQ(std::ranges::find(room_ids, *room), room_ids.end()) << node.id;
+    room_ids.push_back(*room);
+  }
+  EXPECT_EQ(std::ranges::count_if(built->rooms, [](const auto& entry) { return entry.first != rooms::kVacuumRoom; }),
+            static_cast<std::ptrdiff_t>(graph->nodes.size()));
+  EXPECT_EQ(built->portals.size(), graph->edges.size());
+  for (const auto& edge : graph->edges) {
+    const auto a = room_ids[*editor::graph::FindNode(*graph, edge.from)];
+    const auto b = room_ids[*editor::graph::FindNode(*graph, edge.to)];
+    EXPECT_TRUE(std::ranges::any_of(built->portals, [a, b](const rooms::Portal& portal) {
+      return std::minmax(portal.a, portal.b) == std::minmax(a, b);
+    })) << edge.id;
+  }
+}
 
 TEST_F(PrototypeRoomsTest, EveryNodeIsARoomOfItsOwnAndThereAreNoOthers) {
   std::vector<rooms::RoomId> found;
