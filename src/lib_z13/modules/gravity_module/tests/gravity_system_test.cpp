@@ -33,7 +33,9 @@
 #include <z13/components/station/gravity_zone.h>
 #include <z13/components/station/grid_pose.h>
 #include <player/camera_look.h>
+#include <rooms/room_cache.h>
 #include <z13_settings/physics_tuning.h>
+#include <z13_tests/shipped_station.h>
 
 #include "../../building_module/tests/support/station_builders.h"
 #include "../../z13_module/tests/support/building_test_helpers.h"
@@ -116,6 +118,55 @@ class GravitySystemTest : public ::testing::Test {
 
   Z13TestWorld world_ = StationWorld();
 };
+
+TEST(DiscoveryRingTest, TheGalleryIsSealedAtSpawn) {
+  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), std::string(z13::testing::kDiscoveryScene)});
+  world.Tick(kTick);
+  const Eigen::Vector3f spawn = PositionOf(world.Player());
+  bool sealed = false;
+  world.World().each([&](const Grid& grid, const rooms::RoomCache& cache) {
+    if (grid.id == kMainGrid) {
+      return;
+    }
+    const auto graph = cache.Current();
+    ASSERT_TRUE(graph.has_value());
+    const Eigen::Vector3f local = (GridToWorld(grid).inverse() * spawn) / kCellSize;
+    const auto room = graph->get().RoomAt(local.array().floor().cast<int>());
+    sealed |= room.has_value() && *room != rooms::kVacuumRoom;
+  });
+  EXPECT_TRUE(sealed);
+}
+
+TEST(DiscoveryRingTest, WalkingForwardFollowsTheOuterRimBackToSpawn) {
+  Z13TestWorld world({std::string(z13::testing::kStationSceneArg), std::string(z13::testing::kDiscoveryScene)});
+  for (int i = 0; i < kFallTicks; ++i) {
+    world.Tick(kTick);
+  }
+  const auto player = world.Player();
+  const Eigen::Vector3f start = PositionOf(player);
+  ASSERT_TRUE(player.get<z13::gameplay::PlayerMotion>().grounded);
+  world.EmitInput(z13::testing::KeyDown(z13::fbs::input::Keycode::KEY_W));
+
+  constexpr int kLapTimeoutTicks = 30 * 60;
+  constexpr float kAligned = 0.99f;
+  constexpr float kFinishRadius = 0.25f;
+  const std::array<Eigen::Vector3f, 4> directions {
+      Eigen::Vector3f::UnitX(), Eigen::Vector3f::UnitZ(), -Eigen::Vector3f::UnitX(), -Eigen::Vector3f::UnitZ()};
+  auto next = directions.begin();
+  for (int i = 0; i < kLapTimeoutTicks; ++i) {
+    world.Tick(kTick);
+    const auto& gravity = player.get<Gravity>();
+    ASSERT_TRUE(gravity.Pulls()) << PositionOf(player).transpose();
+    if (next != directions.end() && gravity.acceleration.normalized().dot(*next) > kAligned &&
+        player.get<z13::gravity::PlayerUp>().up.dot(*next) < -kAligned) {
+      ++next;
+    }
+    if (next == directions.end() && (PositionOf(player) - start).norm() < kFinishRadius) {
+      return;
+    }
+  }
+  FAIL() << "Reached " << (next - directions.begin()) << " quarters, ended at " << PositionOf(player).transpose();
+}
 
 TEST_F(GravitySystemTest, APlayerInARoomFallsToItsFloorAndStands) {
   const flecs::entity player = world_.Player();

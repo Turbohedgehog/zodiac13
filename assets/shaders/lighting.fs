@@ -3,7 +3,8 @@
 // Parts the reload_shaders debug command can leave out by defining them (docs/debug-server-plan.md): Z13_NO_LIGHTING,
 // Z13_NO_CELL_LIGHT, Z13_NO_PLAYER_SHADOWS, Z13_NO_CLUSTER_LIGHTS, Z13_NO_SUN, Z13_NO_FILL, Z13_NO_BUMP;
 // inside them: Z13_CLUSTER_INDEX_ONLY, Z13_CLUSTER_HEADER_ONLY (the loop left out), Z13_NO_SUN_SHADOW, Z13_NO_FILL_SHADOW, Z13_FILL_CONST;
-// inside the baked light: Z13_NO_BORROW, Z13_NO_SURFACE_STEPS, Z13_NO_GATEWAY, Z13_NO_DIRECTION, Z13_NO_SOFT_PIECES.
+// inside the baked light: Z13_NO_BORROW, Z13_NO_SURFACE_STEPS, Z13_NO_GATEWAY, Z13_NO_DIRECTION.
+// Enable Z13_SOFT_PIECES to compare boundary smoothing against the default (docs/frame-time-plan.md).
 
 in vec3 fragPosition;
 in vec2 fragTexCoord;
@@ -306,7 +307,7 @@ vec3 CellLight(vec3 point, vec3 normal, vec3 shineNormal, vec3 toView, out vec3 
     }
     vec3 direction;
     vec3 light = NodeLight(point, cell, ownPiece, direction);
-#ifndef Z13_NO_SOFT_PIECES
+#ifdef Z13_SOFT_PIECES
     // Where the cell's neighbour belongs to another piece of the cube (a wall between them cuts the nodes' reach),
     // the light jumps along the border: within kSoftCells of it the neighbour's light is mixed in, to half at it.
     if (ownPiece < uint(kPieces))
