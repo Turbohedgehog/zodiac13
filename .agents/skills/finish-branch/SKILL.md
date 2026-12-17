@@ -1,6 +1,6 @@
 ---
 name: finish-branch
-description: Use only when the work is finished and ready for its final push. Reviews the completed branch, trims comments, checks CRLF and diff size, verifies the change set, commits, pushes and returns the PR link.
+description: Use only for the final push of completed code changes. For changes limited to documentation or repository rules, review the diff, commit and push. This skill covers the final review, comment trimming, CRLF and size checks, verification, commit, push and PR link.
 ---
 
 # Finish a branch
