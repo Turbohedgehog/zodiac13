@@ -5,7 +5,7 @@ description: Use only for the final push of completed code changes. For changes 
 
 # Finish a branch
 
-The rules a review checks against are in AGENTS.md ("Code style", "Comments", "Flecs components", "Branch size", "Code review"); this skill is the procedure.
+Review against [AGENTS.md](../../../AGENTS.md), the [review checklist](references/review-checklist.md) and the [C++ and Flecs reference](../../../docs/cpp-and-flecs.md).
 
 ## Code review
 
@@ -13,7 +13,7 @@ Run all of it on every review, before any build (a wide rebuild takes about an h
 
 1. `git diff main --stat` — size against the ~1000-line rule; flag an overrun (station-plan branches may exceed it: mention, don't treat as a defect). Look for unexpected whole-file diffs: usually a CRLF file rewritten with LF (step 4).
 2. Read the whole diff for bugs and AGENTS.md rule violations. Common findings in this repo are listed in references/review-checklist.md — go through it.
-3. Comments — **always fixed in the same pass, without being asked** (user decision 2026-10-13): `git diff main -U0 | grep -E '^(\+\+\+ |\+\s*//)'` lists every comment line the branch adds under its file. Delete each one that restates a name or the code, repeats another comment or a AGENTS.md convention, or is commented-out code; shorten each one longer than the "Comments" section allows. Moved code counts as added: review moved comments too. Keep the ones that say why, or what the code can't.
+3. Comments — **always fixed in the same pass, without being asked** (user decision 2026-10-13): `git diff main -U0 | grep -E '^(\+\+\+ |\+\s*//)'` lists every comment line the branch adds under its file. Delete each one that restates a name or the code, repeats another comment or a AGENTS.md convention, or is commented-out code. Shorten comments that exceed the [comment rules](../../../AGENTS.md#comments). Moved code counts as added: review moved comments too. Keep the ones that say why, or what the code can't.
 4. `python3 .agents/skills/finish-branch/scripts/crlf_restore.py --check [BASE]` lists files whose CRLF line endings the branch lost; run it without `--check` to restore them.
 5. Fix what the review found, then report the findings and what was changed.
 

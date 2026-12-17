@@ -2,6 +2,15 @@
 
 Findings that came up in this repo's reviews, beyond AGENTS.md's rules themselves.
 
+## Diff size and comments
+
+- A branch's total diff should average no more than 1000 lines of code. Exceeding this is acceptable only in exceptional cases.
+- If a branch exceeds this limit, flag it immediately during code review. Branches of the station plans (`docs/station-primitives-plan.md`, `docs/station-systems-plan.md`) may exceed it when a stage can't be split meaningfully (user decision 2026-10-05): mention the size, don't treat it as a defect. The hub's grid chain (`docs/multi-grid-plan.md`, "Наклонный модуль": filter, body, mesh, blueprint, docking) is one branch by the same kind of decision (user, 2026-11-01).
+
+- Every review also checks the comments the branch adds (`git diff main -U0 | grep '^+\s*//'`), moved ones included: each one that restates a name or the code, repeats another comment or a documented convention, or exceeds the repository's comment length guidance is deleted or shortened in the same review, without being asked.
+
+See the [repository comment rules](../../../../AGENTS.md#comments) for when to keep a comment.
+
 ## Behaviour
 
 - Player input: a new mechanism that can drop, delay or collapse an action (rate limits, queues, sampling once per frame) breaks AGENTS.md's "every action reaches the simulation". Check the stall and long-frame cases.
@@ -20,12 +29,12 @@ Findings that came up in this repo's reviews, beyond AGENTS.md's rules themselve
 - New headers: include what the file uses, and no more — a wide header pulled in for one type (measure with perf-measure's `header_width.py`).
 - New `.cpp`/`.fbs` listed in its `CMakeLists.txt`.
 - A helper the code already has, written again: grep `lib_core/utils` and the file's own anonymous namespace before adding a conversion, a sign, a clamp or a near-equality (`Sign` in `wall_seam.cpp` for `x < 0 ? -1 : 1` branches; `z13::math::ToRadians`/`ToDegrees` for degrees; `z13::math::kEpsilon`).
-- A division whose divisor can be 0 or NaN (a setting, a size, a norm, a count, `1.f / x`, `tan`): guarded at the division, not trusted to the schema's `min` (AGENTS.md, "Code style").
+- A division whose divisor can be 0 or NaN (a setting, a size, a norm, a count, `1.f / x`, `tan`): guarded at the division, not trusted to the schema's `min` ([numeric code](../../../../docs/cpp-and-flecs.md#numeric-code)).
 - A floating-point value compared with zero or another float by `==`: test the integers it comes from (`isZero()` on an integer vector), or compare within a tolerance named once.
 - A `switch` that only maps one enum to a value or a list (a panel per layer, a layout field per button): a `constexpr std::array` indexed by the enumerator (with a `static_assert` on its size) or a table of member pointers reads shorter and can't lose a case to `[[fallthrough]]`. Keep the `switch` when each case does different work.
 - A list of every enumerator kept next to the enum (the layers to scan, the modes to cycle): derive it from the table instead, so a new enumerator is added in one place.
 
-- Code that runs every frame for hundreds of objects (culling, picking, per-portal or per-prop math) is written with plain structs and arrays of `float`, not Eigen expressions: a Debug build (the one we develop and measure in) keeps every temporary, and the same loop costs 3-5 times as much (`Frustum::Intersects`, `Through`). Keep Eigen at the edges of such code, and leave a comment on each such place saying why it is not Eigen (AGENTS.md, "Code style"); a loop of this kind without one gets one.
+- Code that runs every frame for hundreds of objects (culling, picking, per-portal or per-prop math) is written with plain structs and arrays of `float`, not Eigen expressions: a Debug build (the one we develop and measure in) keeps every temporary, and the same loop costs 3-5 times as much (`Frustum::Intersects`, `Through`). Keep Eigen at the edges of such code, and leave a comment on each such place saying why it is not Eigen ([data and containers](../../../../docs/cpp-and-flecs.md#data-containers-and-names)).
 
 ## Tests
 
@@ -35,4 +44,4 @@ Findings that came up in this repo's reviews, beyond AGENTS.md's rules themselve
 ## Docs
 
 - The plan the branch implements says what was done and how it differs, with measurements (plan-and-debt skill).
-- AGENTS.md's codebase map still names the right files after moves and splits.
+- The [codebase map](../../../../docs/codebase-map.md) still names the right files after moves and splits.
