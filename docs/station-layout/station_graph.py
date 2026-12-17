@@ -16,7 +16,7 @@ import re
 import sys
 
 from station_blueprint import (
-    DOOR_HEIGHT_CELLS, DOOR_WIDTH_CELLS, FLOOR, LAMP, LAMP_CELLS, SPAWN_CELLS, SPAWN_POINT, block, rectangles,
+    DOOR_HEIGHT_CELLS, FLOOR, LAMP, LAMP_CELLS, SPAWN_CELLS, SPAWN_POINT, block, rectangles,
     wall_opening, wall_segment, write_blueprint,
 )
 
@@ -198,14 +198,28 @@ def _wall_of(room, side):
 def _opening_for(edge, stretch):
     """(start along the wall, width, sill, height, kind) of the edge's opening, or an error text."""
     kind, width = edge["props"]["kind"], edge["props"]["width"]
-    if kind == "Door":
-        width = DOOR_WIDTH_CELLS
     low, high = stretch
     if width + 2 * OPENING_MARGIN_CELLS > high - low:
         return f"edge '{edge['id']}': an opening {width} wide does not fit the {high - low}-cell shared wall"
     start = low + (high - low - width) // 2
     sill, height = (WINDOW_SILL_CELLS, WINDOW_HEIGHT_CELLS) if kind == "Window" else (0, DOOR_HEIGHT_CELLS)
     return start, width, sill, height, kind
+
+
+def _lamps_of(room, height):
+    count = room.props["lamp_count"]
+    axis = 0 if room.w >= room.d else 1
+    spans = room.inner("x"), room.inner("y")
+    low, high = spans[axis]
+    length = high - low
+    if count * LAMP_CELLS > length:
+        raise GraphError([f"room '{room.id}' has no space for {count} lamps"])
+    cell = [(lo + hi) // 2 - LAMP_CELLS // 2 for lo, hi in spans]
+    lamps = []
+    for i in range(count):
+        cell[axis] = low + (2 * i + 1) * length // (2 * count) - LAMP_CELLS // 2
+        lamps.append(block(LAMP, (*cell, room.z + height), (LAMP_CELLS, LAMP_CELLS, SLAB_CELLS)))
+    return lamps
 
 
 def _contains(outer, inner):
@@ -317,8 +331,7 @@ def build(graph, schema=None):
         if room.props["ceiling"]:
             ceilings.setdefault(room.z + SLAB_CELLS + height, set()).update(footprint)
         if room.props["lamp"]:
-            centre = (room.x + room.w // 2 - LAMP_CELLS // 2, room.y + room.d // 2 - LAMP_CELLS // 2)
-            blocks.append(block(LAMP, (*centre, room.z + height), (LAMP_CELLS, LAMP_CELLS, SLAB_CELLS)))
+            blocks.extend(_lamps_of(room, height))
         if room.props["spawn"]:
             centre = (room.x + room.w // 2 - SPAWN_CELLS // 2, room.y + room.d // 2 - SPAWN_CELLS // 2)
             blocks.append(block(SPAWN_POINT, (*centre, room.z + SLAB_CELLS), (SPAWN_CELLS, SPAWN_CELLS, SLAB_CELLS)))

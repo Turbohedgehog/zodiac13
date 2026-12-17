@@ -25,6 +25,7 @@
 
 #include <lib_core/utils/math.h>
 #include <primitives/palette.h>
+#include <primitives/wall_opening.h>
 
 #include "station_graph/graph_diagnosis.h"
 #include "station_graph/graph_editor.h"
@@ -74,6 +75,25 @@ bool Contains(Span outer, Span inner) {
 
 void AddBlock(BlueprintGridPart& result, uint32_t type, Eigen::Vector3i cell, Eigen::Vector3i size) {
   result.blocks.push_back({.spec = {.type_id = type, .size = size}, .cell = cell});
+}
+
+Status AddLamps(BlueprintGridPart& result, const Node& room, int height, int count,
+                const building::primitives::Primitive& lamp) {
+  const int along = room.box.size.x() >= room.box.size.y() ? 0 : 1;
+  const Span run = Inner(room.box, along);
+  const Span across = Inner(room.box, 1 - along);
+  const Eigen::Vector3i size = lamp.min_size;
+  if (count <= 0 || count * size[along] > run.Length() || size[1 - along] > across.Length() || size.z() > height) {
+    return std::unexpected(std::format("room '{}' has no space for {} lamps", room.id, count));
+  }
+  Eigen::Vector3i cell = room.box.origin;
+  cell[1 - along] = across.low + across.Length() / 2 - size[1 - along] / 2;
+  cell.z() += height + 1 - size.z();
+  for (int i = 0; i < count; ++i) {
+    cell[along] = run.low + ((2 * i + 1) * run.Length()) / (2 * count) - size[along] / 2;
+    AddBlock(result, lamp.id, cell, size);
+  }
+  return {};
 }
 
 void AddWall(BlueprintGridPart& result, Side& side) {
@@ -243,9 +263,11 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
     const auto values = WithDefaults(schema.edge, edge.properties);
     const auto& kind = std::get<std::string>(values.at("kind"));
     const Span stretch = *Overlap(Inner(graph.nodes[*from].box, side.along), Inner(graph.nodes[*to].box, side.along));
-    const int width = kind == "Door" ? 6 : std::get<int>(values.at("width"));
-    if (width + 2 > stretch.Length()) {
-      return std::unexpected(std::format("passage '{}' does not fit its shared wall", edge.id));
+    const int width = std::get<int>(values.at("width"));
+    constexpr int kSideMargin = building::primitives::kMinSideSteps;
+    if (width + 2 * kSideMargin > stretch.Length()) {
+      return std::unexpected(std::format("opening '{}' is {} cells wide and needs {} cells of shared wall", edge.id,
+                                         width, width + 2 * kSideMargin));
     }
     const int offset = stretch.low + (stretch.Length() - width) / 2 - side.wall.node_a[side.along];
     const WallOpening opening {.kind = kind == "Window" ? OpeningKind::kWindow :
@@ -253,8 +275,8 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
                                .offset = offset, .width = width, .sill = kind == "Window" ? 4 : 0,
                                .height = kind == "Window" ? 5 : 10};
     for (const auto& other : side.openings) {
-      if (Overlap({opening.offset - 1, opening.offset + opening.width + 1},
-                  {other.offset - 1, other.offset + other.width + 1})) {
+      if (Overlap({opening.offset - kSideMargin, opening.offset + opening.width + kSideMargin},
+                  {other.offset - kSideMargin, other.offset + other.width + kSideMargin})) {
         return std::unexpected(std::format("passage '{}' overlaps another opening", edge.id));
       }
     }
@@ -278,11 +300,14 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
         }
       }
     }
-    const Eigen::Vector2i center = node.box.origin.head<2>() + node.box.size / 2;
     if (std::get<bool>(values.at("lamp"))) {
-      AddBlock(result, lamp->get().id, {center.x() - 1, center.y() - 1, z + height}, {2, 2, 1});
+      const auto lamps = AddLamps(result, node, height, std::get<int>(values.at("lamp_count")), lamp->get());
+      if (!lamps) {
+        return std::unexpected(lamps.error());
+      }
     }
     if (std::get<bool>(values.at("spawn"))) {
+      const Eigen::Vector2i center = node.box.origin.head<2>() + node.box.size / 2;
       AddBlock(result, spawn->get().id, {center.x() - 2, center.y() - 2, z + 1}, {4, 4, 1});
     }
   }

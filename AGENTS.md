@@ -20,7 +20,8 @@
 How to build, test and wait on builds is in the build-and-test skill; the rules:
 
 - For builds, tests, and other background jobs, wait for completion without polling or tailing logs. Use a background waiter for long runs. When asked for status, check the expected artifact or a short status summary first. Read only the relevant log lines if the job failed or the summary cannot answer the question.
-- Requires `VCPKG_ROOT` set (vcpkg manifest mode; deps come from `vcpkg.json`). Build with `python make.py -b` and test with `python z13.py --tests` (pass `-- -LE heavy` to leave out the tests over 10 s in Debug, labelled `heavy` in `src/tests/CMakeLists.txt`: use it while iterating, the whole set before a push; a new test that runs over 10 s gets the label).
+- Requires `VCPKG_ROOT` set (vcpkg manifest mode; deps come from `vcpkg.json`). Build with `python make.py -b`.
+- Run tests only on request. Limit the run to newly added tests or tests involved in the problem being investigated, unless the user requests broader coverage. A build, code review or push does not trigger a test run. Use `python z13.py --tests` with the appropriate filter. Label in `src/tests/CMakeLists.txt` as `heavy` any new test that takes over 10 s in Debug.
 - Inside PRoot (`uname -a` shows `PRoot-Distro`): cap parallel jobs at `-j3` — higher counts have hung the session. A full vcpkg rebuild only with `VCPKG_MAX_CONCURRENCY=2` (`-j2`), launched detached. Long builds run detached with a log, never as a long foreground call.
 - Never `pkill -f` a pattern that also appears in your own command line — it kills the calling shell.
 - Debug builds compile the math libraries and the plugins that tick them (`rooms`, `primitives`, `grid`, `cell_light`, `touch`, `outline`, `bullet_module`, `atmos_module`, `net_module`: `OPTIMIZE_IN_DEBUG` in `z13_add_library` and `z13_add_plugin`) with `-O1` on GCC and Clang and `/O2` without runtime checks on MSVC, since Eigen (and Boost.Graph, which `rooms` no longer uses) run 8-70 times as slowly at `-O0`; `-DZ13_DEBUG_OPTIMIZE=OFF` turns it off for debugging one of them. A new library of heavy math gets the same flag.
@@ -132,7 +133,7 @@ Each gameplay/render module (`building_module`, `bullet_module`, `station_module
 Open the relevant skill before starting its task. The links below also work in agents that require manual skill loading.
 
 - [`build-and-test`](.agents/skills/build-and-test/SKILL.md) — building and testing, detached builds and their status in PRoot, stopping a stale build, CI checks before a push.
-- [`finish-branch`](.agents/skills/finish-branch/SKILL.md) — code review (with comment trimming), commit, push, conflicts after a squash merge, updating main after a merge.
+- [`finish-branch`](.agents/skills/finish-branch/SKILL.md) — use only for the final push of completed code changes. It covers the final review, comment trimming, checks, commit, push and PR link. For changes limited to documentation or repository rules, review the diff, commit and push. Use ordinary Git operations to update main after a merge.
 - [`perf-measure`](.agents/skills/perf-measure/SKILL.md) — benchmarks, trustworthy measurements on the dev box, prototyping in a benchmark, header width.
 - [`plan-and-debt`](.agents/skills/plan-and-debt/SKILL.md) — where plans and debts are, what's next, recording a finished stage or resolved debt.
 - [`station-geometry`](.agents/skills/station-geometry/SKILL.md) — drawing walls, floors and ceilings in station blueprints (generate_hub.py): joints, panel limits, the wall-joint checker, what to do about chamfers, burrs and teeth.

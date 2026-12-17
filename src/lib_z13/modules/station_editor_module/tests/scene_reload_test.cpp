@@ -18,6 +18,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <Eigen/Dense>
 
@@ -25,9 +26,13 @@
 #include <lib_core/state/world_state.h>
 #include <lib_core/utils/math.h>
 #include <player/gameplay_entities.h>
+#include <primitives/lights.h>
+#include <primitives/palette.h>
+#include <primitives/placement.h>
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/gameplay/player.h>
 #include <z13/components/station/block.h>
+#include <z13/components/station/door.h>
 #include <z13_tests/shipped_station.h>
 
 #include "../../z13_module/tests/support/z13_test_world.h"
@@ -131,6 +136,49 @@ TEST(SceneReloadTest, LiveEditsRelocatePlayersAndRejectAnEditWithNoFloor) {
   const auto undone = RunCommand(test_world, "editor_undo");
   ASSERT_TRUE(undone) << undone.error();
   EXPECT_GT(test_world.World().count<z13::station::Block>(), blocks);
+}
+
+TEST(SceneReloadTest, LiveGraphPropertiesResizeTheDoorAndPlaceRoomLights) {
+  namespace primitives = z13::building::primitives;
+  Z13TestWorld test_world({std::string(z13::testing::kStationSceneArg), std::string(kScene)});
+  test_world.Tick();
+  ASSERT_TRUE(RunCommand(test_world, "editor_load", {{"name", rfl::Generic(std::string(kScene))}}));
+  const auto applied = RunCommand(test_world, "editor_apply_graph");
+  ASSERT_TRUE(applied) << applied.error();
+
+  const auto set_property = [&](std::string target, std::string id, std::string name, std::string value) {
+    return RunCommand(test_world, "editor_set_property",
+                      {{"target", rfl::Generic(std::move(target))}, {"id", rfl::Generic(std::move(id))},
+                       {"name", rfl::Generic(std::move(name))}, {"value", rfl::Generic(std::move(value))}});
+  };
+  const auto wider = set_property("edge", "hall-corridor", "width", "8");
+  ASSERT_TRUE(wider) << wider.error();
+  EXPECT_FALSE(set_property("edge", "hall-corridor", "width", "9"));
+  std::vector<int> door_widths;
+  auto world = test_world.World();
+  world.query<const station::Block, const station::DoorState>().each(
+      [&](const station::Block& block, const station::DoorState&) {
+        door_widths.push_back(primitives::OccupiedCells(block).extent.head<2>().maxCoeff());
+      });
+  constexpr int kWiderDoorCells = 8;
+  EXPECT_EQ(door_widths, std::vector {kWiderDoorCells});
+
+  const auto lights = [&] {
+    std::vector<station::Block> blocks;
+    world.query<const station::Block>().each([&](const station::Block& block) { blocks.push_back(block); });
+    const auto& palette = world.get<primitives::BlockPalette>().palette;
+    return primitives::LightsOf(blocks, std::cref(palette));
+  };
+  const auto original = lights().size();
+  const auto added = set_property("node", "hall", "lamp_count", "3");
+  ASSERT_TRUE(added) << added.error();
+  constexpr std::size_t kExtraHallLamps = 2;
+  EXPECT_EQ(lights().size(), original + kExtraHallLamps);
+  EXPECT_FALSE(set_property("node", "hall", "lamp_count", "32"));
+  EXPECT_EQ(lights().size(), original + kExtraHallLamps);
+  const auto disabled = set_property("node", "hall", "lamp", "false");
+  ASSERT_TRUE(disabled) << disabled.error();
+  EXPECT_EQ(lights().size(), original - 1);
 }
 
 }  // namespace
