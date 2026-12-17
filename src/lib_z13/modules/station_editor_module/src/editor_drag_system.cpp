@@ -50,9 +50,10 @@ using z13::fbs::input::Keycode;
 constexpr std::string_view kSetRoomName = "editor_set_room";
 
 std::optional<Eigen::Vector2f> GroundPoint(const EditorCamera& view, const z13::EditorCameraTuning& tuning,
-                                           const Eigen::Vector2f& pixel, float floor_cells) {
+                                           const Eigen::Vector2f& pixel, float floor_cells,
+                                           const Eigen::Isometry3f& pose) {
   const auto ray = PixelRay(view, tuning, pixel);
-  const auto hit = ray ? z13::editor::camera::GroundHit(*ray, floor_cells) : std::nullopt;
+  const auto hit = ray ? z13::editor::camera::GroundHit(GraphLocalRay(pose, *ray), floor_cells) : std::nullopt;
   return hit ? std::optional<Eigen::Vector2f>(hit->head<2>()) : std::nullopt;
 }
 
@@ -63,8 +64,10 @@ const graph::Node* PressedRoom(flecs::world world, const EditorCamera& view, con
   if (!editor || !ray || !editor_view.selected || editor_view.selected->target != z13::editor::EditorTarget::kRoom) {
     return nullptr;
   }
-  const auto pick =
-      graph::PickAlong(editor->get().graph(), editor->get().schema(), ray->origin, ray->direction, view.slice_cells);
+  const auto pose = GraphToWorldCells(editor->get().graph());
+  const auto local = GraphLocalRay(pose, *ray);
+  const auto pick = graph::PickAlong(editor->get().graph(), editor->get().schema(), local.origin, local.direction,
+                                     GraphSlice(pose, view.slice_cells));
   const auto node = graph::FindNode(editor->get().graph(), editor_view.selected->id);
   const bool on_room = pick && pick->kind == graph::PickKind::kRoom && pick->id == editor_view.selected->id;
   return on_room && node ? &editor->get().graph().nodes[*node] : nullptr;
@@ -82,10 +85,15 @@ void OnPointer(flecs::iter& it, size_t, const z13::input::MousePos& pointer, Edi
   if (!drag.pressed || !view.active) {
     return;
   }
+  const auto editor = LoadedEditor(it.world());
+  if (!editor) {
+    return;
+  }
+  const auto pose = GraphToWorldCells(editor->get().graph());
   const Eigen::Vector2f pixel(static_cast<float>(pointer.x), static_cast<float>(pointer.y));
   if (!drag.active) {
     const graph::Node* room = PressedRoom(it.world(), view, tuning, editor_view, drag.press_pixel);
-    const auto grab = room ? GroundPoint(view, tuning, drag.press_pixel, static_cast<float>(room->box.origin.z()))
+    const auto grab = room ? GroundPoint(view, tuning, drag.press_pixel, static_cast<float>(room->box.origin.z()), pose)
                            : std::nullopt;
     if (!grab) {
       return;
@@ -97,12 +105,12 @@ void OnPointer(flecs::iter& it, size_t, const z13::input::MousePos& pointer, Edi
     drag.high_follows = grip.high;
     drag.grab_cells = *grab;
   }
-  const auto editor = LoadedEditor(it.world());
-  const auto node = editor ? graph::FindNode(editor->get().graph(), drag.room) : std::nullopt;
+  const auto node = graph::FindNode(editor->get().graph(), drag.room);
   if (!node) {
     return;
   }
-  const auto now = GroundPoint(view, tuning, pixel, static_cast<float>(editor->get().graph().nodes[*node].box.origin.z()));
+  const auto now = GroundPoint(view, tuning, pixel, static_cast<float>(editor->get().graph().nodes[*node].box.origin.z()),
+                               pose);
   if (now) {
     drag.offset_cells = (*now - drag.grab_cells).array().round().matrix().cast<int>();
   }
@@ -128,7 +136,11 @@ void OnUp(flecs::iter& it, size_t, const z13::input::MouseButtonUpEvent& event, 
   arguments["w"] = rfl::Generic(box.size.x());
   arguments["d"] = rfl::Generic(box.size.y());
   const auto submitted = SubmitCommand(it.world(), {.tags = {std::string(z13::editor::kEditorTagName)}}, kSetRoomName,
-                                       rfl::Generic(std::move(arguments)), [](CommandResult) {});
+                                       rfl::Generic(std::move(arguments)), [](CommandResult result) {
+                                         if (!result) {
+                                           log_error("{}", result.error());
+                                         }
+                                       });
   if (!submitted) {
     log_error("{}", submitted.error());
   }

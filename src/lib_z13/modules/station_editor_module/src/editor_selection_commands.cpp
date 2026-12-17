@@ -115,7 +115,10 @@ void SelectByName(flecs::world world, const EditorSelectCommand& request, ReplyO
 template <class Reply>
 void PickAlongRay(flecs::world world, const graph::GraphEditor& editor, const Eigen::Vector3f& origin,
                   const Eigen::Vector3f& direction, Reply& reply, std::optional<float> ceiling_cells = std::nullopt) {
-  const auto pick = graph::PickAlong(editor.graph(), editor.schema(), origin, direction, ceiling_cells);
+  const auto pose = GraphToWorldCells(editor.graph());
+  const auto ray = GraphLocalRay(pose, {.origin = origin, .direction = direction});
+  const auto pick = graph::PickAlong(editor.graph(), editor.schema(), ray.origin, ray.direction,
+                                     GraphSlice(pose, ceiling_cells));
   if (!pick) {
     reply.Fail(std::string(kNothingAimedAt));
     return;

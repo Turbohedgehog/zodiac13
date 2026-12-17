@@ -25,6 +25,8 @@ z13_add_plugin(
   src/build_commands.cpp
   src/build_grids.cpp
   src/build_validation.cpp
+  src/graph_scene_placement.cpp
+  src/graph_scene_system.cpp
   src/building_input_system.cpp
   src/building_module.cpp
   src/building_module_factory.cpp
@@ -52,7 +54,9 @@ z13_add_plugin(
   zodiac13::settings
   zodiac13::primitives
   zodiac13::grid
+  zodiac13::graph_frames
   zodiac13::sectors
+  zodiac13::station_graph
   Boost::dll
 )
 

@@ -25,6 +25,7 @@
 #include "build_commands.h"
 #include "brush_system.h"
 #include "building_input_system.h"
+#include "graph_scene_system.h"
 #include "scanner_system.h"
 #include "building_system.h"
 #include "palette_system.h"
@@ -40,6 +41,7 @@ BuildingModule::BuildingModule(flecs::world& world) {
   PaletteSystem::Register(world);
   BlockSnapshotSystem::Register(world);
   StationSceneSystem::Register(world);
+  RegisterGraphSceneSystem(world);
   // Before BlockBuildingSystem: same phase, so the brush is picked before it builds.
   BrushSystem::Register(world);
   BlockBuildingSystem::Register(world);

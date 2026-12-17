@@ -28,14 +28,17 @@
 #include <lib_core/commands/command_registry.h>
 #include <lib_core/state/world_state.h>
 #include <lib_core/utils/asset_source.h>
+#include <lib_core/utils/flecs_utils.h>
 #include <lib_core/utils/status.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/gameplay/gameplay.h>
+#include <z13/components/station/grid.h>
 #include <z13/components/station/station_mode.h>
 #include <station_graph/graph_assets.h>
 #include <station_graph/graph_diagnosis.h>
 #include <station_graph/graph_editor.h>
 #include <station_graph/graph_json.h>
+#include <station_graph/graph_scene_edit.h>
 #include <station_graph/property_schema.h>
 
 #include "editor_graph.h"
@@ -127,6 +130,13 @@ struct EditorReloadSceneCommand {
   std::string scene;
 };
 
+struct EditorApplyGraphCommand {
+  using Command = z13::Command<std::string,
+                               "Replaces the current offline station's geometry with the loaded graph and applies "
+                               "subsequent edits to that scene.",
+                               Tags<kDebugTag, kEditorTag>>;
+};
+
 struct EditorWindowCommand {
   using Command = z13::Command<std::string, "Opens the editor's window, or closes it when it is open.",
                                Tags<kDebugTag, kEditorTag>>;
@@ -151,6 +161,17 @@ std::string SummaryOf(const graph::Graph& graph) {
   return std::format("{} rooms, {} edges", graph.nodes.size(), graph.edges.size());
 }
 
+z13::Status ApplyGraph(flecs::world world, const graph::GraphEditor& editor,
+                       std::optional<graph::Graph> previous = std::nullopt) {
+  const z13::ImmediateScope immediate(world);
+  const auto request = world.entity().set(graph::GraphSceneEdit {
+      .graph = editor.graph(), .previous = std::move(previous), .schema = editor.schema()});
+  world.event<graph::GraphSceneEdit>().id<graph::GraphSceneEdit>().entity(request).emit();
+  z13::Status result = request.get<graph::GraphSceneEdit>().result;
+  request.destruct();
+  return result;
+}
+
 // Runs `edit` on the loaded editor and answers the graph's size, or the reason the edit was refused.
 template <class Reply, class Edit>
 void Edited(flecs::world world, Reply& reply, Edit&& edit) {
@@ -159,7 +180,23 @@ void Edited(flecs::world world, Reply& reply, Edit&& edit) {
     reply.Fail(editor.error());
     return;
   }
-  if (const z13::Status done = edit(editor->get()); !done) {
+  auto& current = editor->get();
+  const auto grid = z13::station::MainGridEntity(world);
+  const auto applied_grid = world.get<EditorGraph>().applied_grid;
+  if (grid.is_valid() && grid.id() == applied_grid) {
+    auto candidate = current;
+    if (const auto done = edit(candidate); !done) {
+      reply.Fail(done.error());
+      return;
+    }
+    if (candidate.graph() != current.graph()) {
+      if (const auto applied = ApplyGraph(world, candidate, current.graph()); !applied) {
+        reply.Fail(applied.error());
+        return;
+      }
+    }
+    current = std::move(candidate);
+  } else if (const z13::Status done = edit(current); !done) {
     reply.Fail(done.error());
     return;
   }
@@ -192,7 +229,9 @@ z13::Status SetRoom(graph::GraphEditor& editor, const EditorSetRoomCommand& requ
   if (graph::FindNode(editor.graph(), request.id)) {
     return editor.SetRoomBox(request.id, box);
   }
-  return editor.AddRoom({.id = request.id, .box = box});
+  const auto& frames = editor.graph().frames;
+  return editor.AddRoom({.id = request.id, .box = box,
+                         .frame = frames.size() == 1 ? frames.front().id : std::string(graph::kDefaultFrameId)});
 }
 
 void Load(flecs::world world, const EditorLoadCommand& request, ReplyOf<EditorLoadCommand>& reply) {
@@ -210,7 +249,9 @@ void Load(flecs::world world, const EditorLoadCommand& request, ReplyOf<EditorLo
     return;
   }
   const std::string summary = SummaryOf(*loaded);
-  world.get_mut<EditorGraph>().editor.emplace(std::move(*loaded), std::move(*schema));
+  auto& state = world.get_mut<EditorGraph>();
+  state.editor.emplace(std::move(*loaded), std::move(*schema));
+  state.applied_grid = 0;
   reply.Succeed(summary);
 }
 
@@ -254,13 +295,18 @@ void ReloadScene(flecs::world world, const EditorReloadSceneCommand& request, Re
 void RegisterEditorCommandComponents(flecs::world world) {
   flecs_tools::RegisterComponents<EditorLoadCommand, EditorShowCommand, EditorSaveCommand, EditorSetRoomCommand,
                                   EditorRemoveRoomCommand, EditorAddEdgeCommand, EditorRemoveEdgeCommand,
-                                  EditorSetPropertyCommand, EditorReloadSceneCommand, EditorWindowCommand,
+                                  EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
+                                  EditorWindowCommand,
                                   EditorUndoCommand,
                                   EditorRedoCommand, EditorDiagnoseCommand>(world);
 }
 
 void RegisterEditorCommandSystems(flecs::world world) {
   const auto writes = [](auto& builder) { builder.template write<EditorGraph>(); };
+  const auto applies = [](auto& builder) {
+    builder.immediate();
+    builder.template write<EditorGraph>();
+  };
   CommandSystem<EditorLoadCommand>(world, "EditorCommands::Load", writes,
                                    [](flecs::iter& it, size_t, const EditorLoadCommand& request,
                                       ReplyOf<EditorLoadCommand>& reply) { Load(it.world(), request, reply); });
@@ -278,29 +324,29 @@ void RegisterEditorCommandSystems(flecs::world world) {
                                    [](flecs::iter& it, size_t, const EditorSaveCommand& request,
                                       ReplyOf<EditorSaveCommand>& reply) { Save(it.world(), request, reply); });
   CommandSystem<EditorSetRoomCommand>(
-      world, "EditorCommands::SetRoom", writes,
+      world, "EditorCommands::SetRoom", applies,
       [](flecs::iter& it, size_t, const EditorSetRoomCommand& request, ReplyOf<EditorSetRoomCommand>& reply) {
         Edited(it.world(), reply, [&](graph::GraphEditor& editor) { return SetRoom(editor, request); });
       });
   CommandSystem<EditorRemoveRoomCommand>(
-      world, "EditorCommands::RemoveRoom", writes,
+      world, "EditorCommands::RemoveRoom", applies,
       [](flecs::iter& it, size_t, const EditorRemoveRoomCommand& request, ReplyOf<EditorRemoveRoomCommand>& reply) {
         Edited(it.world(), reply, [&](graph::GraphEditor& editor) { return editor.RemoveNode(request.id); });
       });
   CommandSystem<EditorAddEdgeCommand>(
-      world, "EditorCommands::AddEdge", writes,
+      world, "EditorCommands::AddEdge", applies,
       [](flecs::iter& it, size_t, const EditorAddEdgeCommand& request, ReplyOf<EditorAddEdgeCommand>& reply) {
         Edited(it.world(), reply, [&](graph::GraphEditor& editor) {
           return editor.AddEdge({.id = request.id, .from = request.from, .to = request.to});
         });
       });
   CommandSystem<EditorRemoveEdgeCommand>(
-      world, "EditorCommands::RemoveEdge", writes,
+      world, "EditorCommands::RemoveEdge", applies,
       [](flecs::iter& it, size_t, const EditorRemoveEdgeCommand& request, ReplyOf<EditorRemoveEdgeCommand>& reply) {
         Edited(it.world(), reply, [&](graph::GraphEditor& editor) { return editor.RemoveEdge(request.id); });
       });
   CommandSystem<EditorSetPropertyCommand>(
-      world, "EditorCommands::SetProperty", writes,
+      world, "EditorCommands::SetProperty", applies,
       [](flecs::iter& it, size_t, const EditorSetPropertyCommand& request, ReplyOf<EditorSetPropertyCommand>& reply) {
         SetProperty(it.world(), request, reply);
       });
@@ -310,6 +356,21 @@ void RegisterEditorCommandSystems(flecs::world world) {
       [](flecs::iter& it, size_t, const EditorReloadSceneCommand& request, ReplyOf<EditorReloadSceneCommand>& reply) {
         ReloadScene(it.world(), request, reply);
       });
+  CommandSystem<EditorApplyGraphCommand>(
+      world, "EditorCommands::ApplyGraph", applies,
+      [](flecs::iter& it, size_t, const EditorApplyGraphCommand&, ReplyOf<EditorApplyGraphCommand>& reply) {
+        const auto editor = LoadedEditor(it.world());
+        if (!editor) {
+          reply.Fail(editor.error());
+          return;
+        }
+        if (const auto applied = ApplyGraph(it.world(), editor->get()); !applied) {
+          reply.Fail(applied.error());
+          return;
+        }
+        it.world().get_mut<EditorGraph>().applied_grid = z13::station::MainGridEntity(it.world()).id();
+        reply.Succeed(SummaryOf(editor->get().graph()));
+      });
   CommandSystem<EditorWindowCommand>(
       world, "EditorCommands::Window",
       [](flecs::iter& it, size_t, const EditorWindowCommand&, ReplyOf<EditorWindowCommand>& reply) {
@@ -318,12 +379,12 @@ void RegisterEditorCommandSystems(flecs::world world) {
         reply.Succeed(view.open ? "the editor's window is open" : "the editor's window is closed");
       });
   CommandSystem<EditorUndoCommand>(
-      world, "EditorCommands::Undo", writes,
+      world, "EditorCommands::Undo", applies,
       [](flecs::iter& it, size_t, const EditorUndoCommand&, ReplyOf<EditorUndoCommand>& reply) {
         Edited(it.world(), reply, [](graph::GraphEditor& editor) { return editor.Undo(); });
       });
   CommandSystem<EditorRedoCommand>(
-      world, "EditorCommands::Redo", writes,
+      world, "EditorCommands::Redo", applies,
       [](flecs::iter& it, size_t, const EditorRedoCommand&, ReplyOf<EditorRedoCommand>& reply) {
         Edited(it.world(), reply, [](graph::GraphEditor& editor) { return editor.Redo(); });
       });

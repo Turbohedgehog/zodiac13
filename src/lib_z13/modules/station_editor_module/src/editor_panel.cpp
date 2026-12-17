@@ -25,6 +25,8 @@
 
 #include <z13/components/editor/editor_view.h>
 
+#include "editor_tag.h"
+
 namespace z13::station_editor {
 
 namespace {
@@ -176,6 +178,7 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view) {
   panel.widgets.push_back(Button(view.camera_on ? "Camera: on" : "Camera: off", "editor_camera", true));
   panel.widgets.push_back(SliceButton("Deck down", -1, false));
   panel.widgets.push_back(SliceButton("Deck up", 1, true));
+  panel.widgets.push_back(Button("Apply graph to current scene", std::string(kEditorApplyCommand), true));
   for (const std::string& problem : view.problems) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = problem, .label = problem});
   }

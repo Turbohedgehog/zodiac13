@@ -1,0 +1,196 @@
+/*
+ * Copyright 2026 Ivan Kulenko / Zodiac13
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://apache.org
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "graph_scene_system.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <optional>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <lib_core/state/world_state.h>
+#include <lib_core/utils/flecs_utils.h>
+#include <lib_core/world/lifecycle.h>
+#include <primitives/palette.h>
+#include <station_graph/graph_blueprint.h>
+#include <z13/components/gameplay/access.h>
+#include <z13/components/gameplay/gameplay.h>
+#include <z13/components/gameplay/kinematic_body.h>
+#include <z13/components/gameplay/net.h>
+#include <z13/components/gameplay/player_parts.h>
+#include <z13/components/station/block_changes.h>
+#include <z13/components/station/grid_pose.h>
+#include <z13/components/station/spawn_point.h>
+#include <z13/components/station/station_mode.h>
+#include <z13_settings/building_tuning.h>
+
+#include "block_entities.h"
+#include "blueprint_walls.h"
+#include "build_validation.h"
+#include "graph_scene_placement.h"
+
+namespace z13::building {
+namespace {
+
+namespace graph = editor::graph;
+
+template <class T>
+void DestroyEntities(flecs::world world) {
+  std::vector<flecs::entity> found;
+  world.query<const T>().each([&](flecs::entity entity, const T&) { found.push_back(entity); });
+  for (const auto& entity : found) {
+    entity.destruct();
+  }
+}
+
+void ReplaceGeometry(flecs::world world, flecs::entity grid, const primitives::BlueprintGridPart& blueprint,
+                     const primitives::Palette& palette, const BuildingTuning& tuning,
+                     const std::optional<graph_frames::Frame>& frame) {
+  std::vector<std::pair<flecs::entity, station::Block>> blocks;
+  world.query<const station::Block>().each([&](flecs::entity entity, const station::Block& block) {
+    blocks.emplace_back(entity, block);
+  });
+  for (const auto& [entity, block] : blocks) {
+    station::DestroyBlock(entity, block);
+  }
+  DestroyEntities<station::WallOpening>(world);
+  DestroyEntities<station::WallSegment>(world);
+  DestroyEntities<station::WallNode>(world);
+  DestroyEntities<station::GravityZoneVertex>(world);
+  DestroyEntities<station::GravityZone>(world);
+  DestroyEntities<station::SpawnPoint>(world);
+
+  grid.set(blueprint.grid);
+  const Eigen::Isometry3f pose = station::GridToWorld(blueprint.grid);
+  for (size_t i = 0; i < blueprint.blocks.size(); ++i) {
+    const auto entity = CreateBlock(world, std::format("Station_{}", i), blueprint.blocks[i], palette, tuning);
+    if (const auto* spawn = entity.try_get<station::SpawnPoint>()) {
+      entity.set(station::SpawnPoint {.transform = pose.matrix() * spawn->transform});
+    }
+  }
+  gameplay::SpawnNamer namer(StampNow(world, gameplay::kSceneSpawner));
+  SpawnBlueprintWalls(world, namer, blueprint.walls, blueprint.openings);
+  if (frame) {
+    constexpr uint32_t kGraphGravityZone = 1;
+    constexpr std::string_view kGraphGravityName = "GraphGravity";
+    world.entity(kGraphGravityName.data())
+        .add<flecs_tools::StateEntity>()
+        .set(station::GravityZone {.id = kGraphGravityZone,
+                                  .origin = frame->pose.translation(),
+                                  .angles = {blueprint.grid.yaw_degrees, blueprint.grid.pitch_degrees,
+                                             blueprint.grid.roll_degrees},
+                                  .gravity = frame->gravity,
+                                  .height = frame->height,
+                                  .transition_width = frame->transition_width});
+    for (uint32_t i = 0; i < frame->footprint.size(); ++i) {
+      world.entity(std::format("{}_{}", kGraphGravityName, i).c_str())
+          .add<flecs_tools::StateEntity>()
+          .set(station::GravityZoneVertex {.zone = kGraphGravityZone, .index = i, .point = frame->footprint[i]});
+    }
+  }
+}
+
+std::expected<std::optional<graph_frames::Frame>, std::string> GravityFrame(
+    const graph::Graph& graph, const station::Grid& grid) {
+  if (graph.frames.empty()) {
+    return std::nullopt;
+  }
+  const auto& source = graph.frames.front();
+  graph_frames::Frame frame {.gravity = Eigen::Map<const Eigen::Vector3d>(source.gravity.data())};
+  frame.pose.translation() = grid.origin.cast<double>() * station::kCellSize;
+  frame.pose.linear() = station::GridRotation<double>(grid.yaw_degrees, grid.pitch_degrees, grid.roll_degrees);
+  frame.height = source.height;
+  frame.transition_width = source.transition_width;
+  for (const auto& point : source.footprint) {
+    frame.footprint.emplace_back(point.front(), point.back());
+  }
+  if (frame.footprint.size() < 3 || !std::isfinite(frame.height) || frame.height <= 0. ||
+      !std::isfinite(frame.transition_width) || frame.transition_width < 0. || !frame.gravity.allFinite() ||
+      std::ranges::any_of(frame.footprint, [](const auto& point) { return !point.allFinite(); })) {
+    return std::unexpected("invalid gravity frame");
+  }
+  return frame;
+}
+
+Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const primitives::Palette& palette,
+                  const BuildingTuning& building, const PhysicsTuning& physics) {
+  if (world.has<net::ClientRole>() || world.has<net::ServerRole>()) {
+    return std::unexpected("station graph changes require an offline game");
+  }
+  const auto grid = station::MainGridEntity(world);
+  if (!world.has<gameplay::Gameplay>() || !world.has<station::StationMode>() || !grid.is_valid()) {
+    return std::unexpected("start an offline station scene before applying a graph");
+  }
+  if (world.count<station::Grid>() != 1 || world.count<station::Dock>() != 0 ||
+      world.count<conduit::Conduit>() != 0 || world.count<inventory::AccessLock>() != 0 ||
+      world.count<kinematic::KinematicBody>() != 0) {
+    return std::unexpected("the graph can replace a single-grid scene without docks, conduits, locks or moving bodies");
+  }
+  if (!std::isfinite(physics.eye_height) || physics.eye_height <= 0.f) {
+    return std::unexpected("the player needs a positive eye height");
+  }
+  const auto blueprint = graph::BuildGraphBlueprint(edit.graph, edit.schema, palette);
+  if (!blueprint) {
+    return std::unexpected(blueprint.error());
+  }
+  if (const auto refused = BlueprintJointRefusals(blueprint->walls, building); !refused.empty()) {
+    return std::unexpected(refused.front());
+  }
+  const auto panels = BlueprintPanels(blueprint->walls, palette, building, blueprint->openings);
+  if (!panels) {
+    return std::unexpected(panels.error());
+  }
+  if (const auto valid = ValidateBlueprint(blueprint->blocks, palette, building, *panels); !valid) {
+    return valid;
+  }
+  const auto frame = GravityFrame(edit.graph, blueprint->grid);
+  if (!frame) {
+    return std::unexpected(frame.error());
+  }
+  const auto placements = PlanGraphPlayerPlacements(world, edit, *blueprint, *panels, palette, physics, *frame);
+  if (!placements) {
+    return std::unexpected(placements.error());
+  }
+
+  ReplaceGeometry(world, grid, *blueprint, palette, building, *frame);
+  for (const auto& [player, transform] : *placements) {
+    player.set(transform);
+    player.set(gameplay::PlayerMotion {});
+  }
+  return {};
+}
+
+}  // namespace
+
+void RegisterGraphSceneSystem(flecs::world& world) {
+  OnRegisterComponents(world, [](flecs::world& w) { flecs_tools::RegisterComponent<graph::GraphSceneEdit>(w); });
+  OnInitSystems(world, [](flecs::world& w) {
+    w.observer<graph::GraphSceneEdit, const primitives::BlockPalette, const BuildingTuning, const PhysicsTuning>(
+         "GraphSceneSystem::Apply")
+        .event<graph::GraphSceneEdit>()
+        .each([](flecs::entity entity, graph::GraphSceneEdit& edit, const primitives::BlockPalette& palette,
+                 const BuildingTuning& building, const PhysicsTuning& physics) {
+          auto world = entity.world();
+          const z13::ImmediateScope immediate(world);
+          edit.result = ApplyGraph(world, edit, palette.palette, building, physics);
+        });
+  });
+}
+
+}  // namespace z13::building

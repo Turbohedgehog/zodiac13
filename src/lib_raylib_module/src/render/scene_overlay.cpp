@@ -153,7 +153,7 @@ void DrawLayerOverlay(const flecs::world& world) {
   const auto* layers = world.try_get<z13::station::OverlayLayers>();
   const z13::station::OverlayLayer* layer = layers != nullptr && layers->shown ? layers->Find(*layers->shown) : nullptr;
   if (layer != nullptr) {
-    DrawOverlayLines(layer->boxes, {});
+    DrawOverlayLines(layer->boxes, layer->segments);
   }
 }
 

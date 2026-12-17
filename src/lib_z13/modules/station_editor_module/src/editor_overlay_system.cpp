@@ -37,6 +37,7 @@
 #include <z13/components/station/overlay_layers.h>
 
 #include "editor_graph.h"
+#include "editor_world.h"
 
 namespace z13::station_editor {
 
@@ -44,7 +45,6 @@ namespace {
 
 namespace graph = z13::editor::graph;
 using z13::editor::EditorTarget;
-using z13::station::OverlayBox;
 using z13::station::OverlayLayers;
 
 constexpr std::string_view kLayerName = "graph";
@@ -68,8 +68,24 @@ struct KindColor {
 constexpr std::array kKindColors {KindColor {"Door", kDoorColor}, KindColor {"Window", kWindowColor},
                                   KindColor {"Passage", kPassageColor}};
 
-OverlayBox BoxOf(const graph::CellBox& cells, const z13::Rgba& color) {
-  return {.min = cells.min, .extent = cells.extent, .color = color};
+void AddBox(z13::station::OverlayLayer& layer, const graph::CellBox& cells, const z13::Rgba& color,
+            const Eigen::Isometry3f& pose) {
+  if (pose.linear().isIdentity()) {
+    layer.boxes.push_back({.min = cells.min + pose.translation().cast<int>(), .extent = cells.extent, .color = color});
+    return;
+  }
+  const Eigen::AlignedBox3f box(cells.min.cast<float>(), (cells.min + cells.extent).cast<float>());
+  constexpr std::array kAxisBits {1, 2, 4};
+  constexpr int kBoxCorners = 8;
+  for (int corner = 0; corner < kBoxCorners; ++corner) {
+    for (const int axis : kAxisBits) {
+      if ((corner & axis) == 0) {
+        layer.segments.push_back({.a = pose * box.corner(static_cast<Eigen::AlignedBox3f::CornerType>(corner)),
+                                  .b = pose * box.corner(static_cast<Eigen::AlignedBox3f::CornerType>(corner | axis)),
+                                  .color = color});
+      }
+    }
+  }
 }
 
 z13::Rgba ColorOfKind(const graph::Edge& edge, const graph::PropertySchema& schema) {
@@ -87,6 +103,8 @@ void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
   const graph::Graph& graph = editor.graph();
   const graph::PropertySchema& schema = editor.schema();
   layer.boxes.clear();
+  layer.segments.clear();
+  const auto pose = GraphToWorldCells(graph);
   const std::vector<graph::Problem> problems = graph::Problems(graph, schema);
   const auto has_problem = [&problems](const std::string& room) {
     return std::ranges::any_of(problems, [&room](const graph::Problem& problem) {
@@ -96,7 +114,7 @@ void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
   for (const graph::Node& node : graph.nodes) {
     const bool picked = selected && selected->target == EditorTarget::kRoom && selected->id == node.id;
     const z13::Rgba& color = picked ? kSelectedColor : has_problem(node.id) ? kProblemColor : kRoomColor;
-    layer.boxes.push_back(BoxOf(graph::CellsOfRoom(node, schema), color));
+    AddBox(layer, graph::CellsOfRoom(node, schema), color, pose);
   }
   for (const graph::Edge& edge : graph.edges) {
     const auto from = graph::FindNode(graph, edge.from);
@@ -104,13 +122,13 @@ void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
     const auto wall = from && to ? graph::SharedWall(graph.nodes[*from], graph.nodes[*to], schema) : std::nullopt;
     if (wall) {
       const bool picked = selected && selected->target == EditorTarget::kEdge && selected->id == edge.id;
-      layer.boxes.push_back(BoxOf(*wall, picked ? kSelectedColor : ColorOfKind(edge, schema)));
+      AddBox(layer, *wall, picked ? kSelectedColor : ColorOfKind(edge, schema), pose);
     }
   }
   if (const auto moved = drag.active ? graph::FindNode(graph, drag.room) : std::nullopt) {
     graph::Node preview = graph.nodes[*moved];
     preview.box = graph::Dragged(preview.box, {drag.low_follows, drag.high_follows}, drag.offset_cells);
-    layer.boxes.push_back(BoxOf(graph::CellsOfRoom(preview, schema), kDragColor));
+    AddBox(layer, graph::CellsOfRoom(preview, schema), kDragColor, pose);
   }
   layer.label = std::format("Station graph: {} rooms, {} edges, {} problems", graph.nodes.size(), graph.edges.size(),
                             problems.size());
