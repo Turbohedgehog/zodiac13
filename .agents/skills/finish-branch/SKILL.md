@@ -1,6 +1,6 @@
 ---
 name: finish-branch
-description: Reviews a branch and closes it out — a code review that always deletes or shortens redundant comments itself, CRLF and size checks, the single build and test run, commit, push and PR link — and handles what follows: conflicts after the previous branch was squash-merged, updating main once a PR is merged. Use when asked for a code review, to trim redundant comments, to commit or push, when a PR has conflicts, or when told a PR was merged ("код ревью", "проведи ревью", "удали избыточные комментарии", "закоммить", "запушь", "у PR конфликт", "смержил", "обнови main").
+description: Use only when the work is finished and ready for its final push. Reviews the completed branch, trims comments, checks CRLF and diff size, verifies the change set, commits, pushes and returns the PR link.
 ---
 
 # Finish a branch
@@ -25,19 +25,6 @@ A review of an already-built branch whose fixes touch only comments needs no reb
 2. Commit with a short message (a subject plus a sentence or two of why) ending in the attribution lines the session gives. Never put session or tooling ids in it.
 3. `git push -u origin <branch>`; give the user the `https://github.com/Turbohedgehog/zodiac13/pull/new/<branch>` link — the user opens PRs and merges them.
 4. Update the plan the branch implements (plan-and-debt skill) in the same branch, before the build.
-
-## When the previous branch was squash-merged
-
-A branch stacked on another keeps the other's original commits, so after the user squash-merges the first, the second conflicts with main:
-
-1. `git fetch origin && git merge --no-edit origin/main` on the branch (merge, not rebase: no force push needed).
-2. Code conflicts: the branch's side is usually the newer one (it already contains the first branch plus later fixes) — `git checkout --ours <files>`, then check that main's other changes survived. Docs conflicts: combine both sides by hand.
-3. `git diff --cached HEAD --stat -- src` empty means the code didn't change and no rebuild is needed; otherwise run the tests once.
-4. `git merge-tree --write-tree origin/main HEAD` confirms the branch now merges cleanly; commit and push.
-
-## After the user merges
-
-`git checkout main && git pull`, delete the local branch (`git branch -d`), record any remaining plan updates, and offer the next step (plan-and-debt skill).
 
 ## Edits across many files
 

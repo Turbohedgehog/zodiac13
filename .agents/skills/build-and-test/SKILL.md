@@ -27,7 +27,7 @@ A foreground build hung the session before. The scripts below are Python and wor
 
 ## One build per change set
 
-- Finish every edit, the review and the comment trimming (finish-branch skill) before starting the build: a build that touches a wide header takes about an hour in PRoot, and the user objected to running it twice.
+- Finish every edit, the review and the comment trimming required by AGENTS.md before starting the build: a build that touches a wide header takes about an hour in PRoot, and the user objected to running it twice.
 - If new edits make a running build stale, stop it rather than let it finish: `python3 .agents/skills/build-and-test/scripts/stop_build.py` (stops the whole process group build.py recorded, never by matching command lines).
 - A refactor that touches many files (header splits, renames): build with `--keep-going` (`ninja -k 0`) so all errors arrive in one pass, fix them together, then one incremental build with `--tests`.
 - Comment-only edits after a green run need no rebuild.

@@ -33,6 +33,7 @@ table NodeProperties {
   height: int = 14 (min: 12, max: 40, title: "Room height", unit: "cells");
   ceiling: bool = true (title: "Ceiling");
   lamp: bool = true (title: "Lamp");
+  lamp_count: int = 1 (min: 1, max: 32, title: "Lamp count");
   spawn: bool = false (title: "Spawn points");
 }
 

@@ -132,7 +132,7 @@ Each gameplay/render module (`building_module`, `bullet_module`, `station_module
 Open the relevant skill before starting its task. The links below also work in agents that require manual skill loading.
 
 - [`build-and-test`](.agents/skills/build-and-test/SKILL.md) — building and testing, detached builds and their status in PRoot, stopping a stale build, CI checks before a push.
-- [`finish-branch`](.agents/skills/finish-branch/SKILL.md) — code review (with comment trimming), commit, push, conflicts after a squash merge, updating main after a merge.
+- [`finish-branch`](.agents/skills/finish-branch/SKILL.md) — use only once the work is finished and ready for its final push. It covers the final review, comment trimming, checks, commit, push and PR link. Use ordinary Git operations to update main after a merge.
 - [`perf-measure`](.agents/skills/perf-measure/SKILL.md) — benchmarks, trustworthy measurements on the dev box, prototyping in a benchmark, header width.
 - [`plan-and-debt`](.agents/skills/plan-and-debt/SKILL.md) — where plans and debts are, what's next, recording a finished stage or resolved debt.
 - [`station-geometry`](.agents/skills/station-geometry/SKILL.md) — drawing walls, floors and ceilings in station blueprints (generate_hub.py): joints, panel limits, the wall-joint checker, what to do about chamfers, burrs and teeth.
