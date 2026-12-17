@@ -5,7 +5,7 @@ description: Builds zodiac13 and runs its tests, including the detached build-an
 
 # Build and test
 
-Safety rules (job caps in PRoot, `pkill -f`, vcpkg concurrency) are in AGENTS.md, "Build & test"; this skill is how to work within them.
+Follow the build, checkout and test-on-request rules in [AGENTS.md](../../../AGENTS.md#build--test).
 
 ## Commands
 
@@ -15,9 +15,20 @@ Safety rules (job caps in PRoot, `pkill -f`, vcpkg concurrency) are in AGENTS.md
 
 - Run tests only on request, following the scope rules in AGENTS.md. Use `python z13.py --tests --filter 'Suite.*'` for selected Google Tests or pass CTest filters after `--`.
 
+## Test conventions
+
+- Label in `src/tests/CMakeLists.txt` as `heavy` any new test that takes over 10 s in Debug.
+- For GoogleTest suites parameterized over shipped scenes, use indices from `testing::Range(std::size_t{0}, scenes.size())` and resolve them against one cached scene list in both the fixture and the parameter name callback. In `test_station_test.cpp`, `ValuesIn` with a vector of strings triggered an internal compiler error in GCC 14.2 on ARM64. Use that file as the example.
+
+## Build configuration
+
+- Debug builds compile the math libraries and the plugins that tick them (`rooms`, `primitives`, `grid`, `cell_light`, `touch`, `outline`, `bullet_module`, `atmos_module`, `net_module`: `OPTIMIZE_IN_DEBUG` in `z13_add_library` and `z13_add_plugin`) with `-O1` on GCC and Clang and `/O2` without runtime checks on MSVC, since Eigen (and Boost.Graph, which `rooms` no longer uses) run 8-70 times as slowly at `-O0`; `-DZ13_DEBUG_OPTIMIZE=OFF` turns it off for debugging one of them. A new library of heavy math gets the same flag.
+- Sources and schemas are listed explicitly in each `CMakeLists.txt` (no globs): add a new `.cpp`/`.fbs` there; CI's `.github/scripts/check_listed_sources.py` fails on an unlisted one.
+- See [shared libraries and plugin state](references/triplets.md) when changing dependency linkage.
+
 ## Detached builds (PRoot, or any build longer than a few minutes)
 
-Read build and test logs only when the user asks for status or after the build or test run finishes. Let the background waiter handle progress between those points.
+Let the background waiter report completion. For a status request, check the expected artifact or short status summary first. Read only the relevant log lines after a failure or if the summary cannot answer the question.
 
 A foreground build hung the session before. The scripts below are Python and work on Linux and Windows; logs go to `<temp>/z13-build` unless `--log-dir` says otherwise. Always:
 
