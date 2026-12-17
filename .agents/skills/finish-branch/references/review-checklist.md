@@ -29,7 +29,7 @@ Findings that came up in this repo's reviews, beyond AGENTS.md's rules themselve
 
 ## Tests
 
-- New behaviour has a test that fails without the change (run it once against the old code when in doubt).
+- New behaviour has a test that fails without the change (follow the test-on-request rule in AGENTS.md for any execution).
 - Tests reach shipped assets through `z13_tests/shipped_station.h` and reuse the registration helpers.
 
 ## Docs

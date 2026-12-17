@@ -21,7 +21,7 @@ A review of an already-built branch whose fixes touch only comments needs no reb
 
 ## Verify, commit, push
 
-1. One build and test run for the whole change set, then the CI checks (build-and-test skill).
+1. Verify the build for the whole change set, then run the CI checks (build-and-test skill). Follow the test-on-request rule in AGENTS.md.
 2. Commit with a short message (a subject plus a sentence or two of why) ending in the attribution lines the session gives. Never put session or tooling ids in it.
 3. `git push -u origin <branch>`; give the user the `https://github.com/Turbohedgehog/zodiac13/pull/new/<branch>` link — the user opens PRs and merges them.
 4. Update the plan the branch implements (plan-and-debt skill) in the same branch, before the build.
