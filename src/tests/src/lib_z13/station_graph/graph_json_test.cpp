@@ -82,6 +82,18 @@ TEST(GraphJsonTest, RejectsInvalidReferencesAndProperties) {
   })"));
 }
 
+TEST(GraphBlueprintTest, ConvertsAFramePoseToGridAxes) {
+  constexpr double kQuarterTurn = 90.;
+  constexpr double kHalfSqrtTwo = 0.7071067811865476;
+  const Graph graph {.frames = {{.id = "frame", .origin = {1., 2., 3.},
+                                  .rotation = {kHalfSqrtTwo, 0., -kHalfSqrtTwo, 0.}}}};
+  const auto grid = GraphGrid(graph);
+  ASSERT_TRUE(grid) << grid.error();
+  EXPECT_EQ(grid->origin, Eigen::Vector3i(4, 8, 12));
+  EXPECT_FLOAT_EQ(grid->pitch_degrees, kQuarterTurn);
+  EXPECT_FLOAT_EQ(grid->roll_degrees, 0.f);
+}
+
 TEST(GraphBlueprintTest, PrototypeMatchesThePythonBlueprint) {
   const auto graph = z13::testing::ShippedGraph(z13::testing::kPrototypeGraph);
   const auto schema = z13::testing::ShippedPropertySchema();

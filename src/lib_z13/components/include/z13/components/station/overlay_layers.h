@@ -33,6 +33,7 @@ struct OverlayLayer {
   std::string name;
   std::vector<OverlayBox> boxes;
   std::string label;
+  std::vector<OverlaySegment> segments;
 };
 
 // Every layer registered, in registration order, and the one on. A module fills its layer only while it is shown.

@@ -28,8 +28,10 @@
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/gameplay/player.h>
 #include <z13/components/station/block.h>
+#include <z13_tests/shipped_station.h>
 
 #include "../../z13_module/tests/support/z13_test_world.h"
+#include "editor_test_support.h"
 
 namespace z13::station_editor {
 namespace {
@@ -37,7 +39,7 @@ namespace {
 using z13::testing::Z13TestWorld;
 
 constexpr std::string_view kEditorTagName = "editor";
-constexpr std::string_view kScene = "prototype";
+constexpr std::string_view kScene = z13::testing::kPrototypeGraph;
 constexpr std::string_view kMarkerName = "ReloadMarker";
 constexpr float kMovedBy = 3.F;
 constexpr float kPoseTolerance = 1e-4F;  // a position is copied, not computed: only float noise
@@ -94,6 +96,41 @@ TEST(SceneReloadTest, NothingIsReloadedWithoutAStationGame) {
   const CommandResult reply = Reload(test_world, kScene);
 
   EXPECT_FALSE(reply);
+}
+
+TEST(SceneReloadTest, LiveEditsRelocatePlayersAndRejectAnEditWithNoFloor) {
+  Z13TestWorld test_world({std::string(z13::testing::kStationSceneArg), std::string(kScene)});
+  test_world.Tick();
+  ASSERT_TRUE(RunCommand(test_world, "editor_load", {{"name", rfl::Generic(std::string(kScene))}}));
+  const auto applied = RunCommand(test_world, "editor_apply_graph");
+  ASSERT_TRUE(applied) << applied.error();
+  const auto player = LocalPlayerEntity(test_world);
+  const float hall_x = player.get<Eigen::Matrix4f>()(0, 3);
+
+  const auto remove = [&](std::string id) {
+    return RunCommand(test_world, "editor_remove_room", {{"id", rfl::Generic(std::move(id))}});
+  };
+  const auto removed_hall = remove("hall");
+  ASSERT_TRUE(removed_hall) << removed_hall.error();
+  ASSERT_TRUE(player.is_valid());
+  EXPECT_GT(player.get<Eigen::Matrix4f>()(0, 3), hall_x);
+  const auto removed_lab = remove("lab");
+  ASSERT_TRUE(removed_lab) << removed_lab.error();
+  const int blocks = test_world.World().count<z13::station::Block>();
+  const auto before = RunCommand(test_world, "editor_show");
+  ASSERT_TRUE(before);
+
+  const auto removed_corridor = remove("corridor");
+  ASSERT_FALSE(removed_corridor);
+  EXPECT_NE(removed_corridor.error().find("no safe floor position"), std::string::npos);
+  EXPECT_EQ(test_world.World().count<z13::station::Block>(), blocks);
+  const auto after = RunCommand(test_world, "editor_show");
+  ASSERT_TRUE(after);
+  EXPECT_EQ(after->to_string().value_or(""), before->to_string().value_or(""));
+
+  const auto undone = RunCommand(test_world, "editor_undo");
+  ASSERT_TRUE(undone) << undone.error();
+  EXPECT_GT(test_world.World().count<z13::station::Block>(), blocks);
 }
 
 }  // namespace

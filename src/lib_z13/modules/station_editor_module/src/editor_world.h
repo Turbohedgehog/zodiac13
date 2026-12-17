@@ -38,6 +38,11 @@ std::expected<std::reference_wrapper<z13::editor::graph::GraphEditor>, std::stri
 
 std::optional<Eigen::Matrix4f> LocalPlayerPose(flecs::world world);
 
+Eigen::Isometry3f GraphToWorldCells(const z13::editor::graph::Graph& graph);
+z13::editor::camera::Ray GraphLocalRay(const Eigen::Isometry3f& graph_to_world,
+                                       const z13::editor::camera::Ray& ray);
+std::optional<float> GraphSlice(const Eigen::Isometry3f& graph_to_world, std::optional<float> world_slice);
+
 // The ray of the orbit camera through a pixel of the window; none while the camera is off or has not drawn.
 std::optional<z13::editor::camera::Ray> PixelRay(const z13::editor::EditorCamera& view,
                                                  const z13::EditorCameraTuning& tuning, const Eigen::Vector2f& pixel);

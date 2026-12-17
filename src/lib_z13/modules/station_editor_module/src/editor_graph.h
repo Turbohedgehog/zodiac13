@@ -18,6 +18,7 @@
 
 #include <optional>
 
+#include <flecs.h>
 #include <station_graph/graph_editor.h>
 
 namespace z13::station_editor {
@@ -27,6 +28,7 @@ struct EditorGraph {
   using Singleton = void;
 
   std::optional<z13::editor::graph::GraphEditor> editor;
+  flecs::entity_t applied_grid {};
 };
 
 }  // namespace z13::station_editor

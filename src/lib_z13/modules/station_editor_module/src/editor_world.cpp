@@ -16,7 +16,10 @@
 
 #include "editor_world.h"
 
+#include <lib_core/utils/math.h>
+#include <station_graph/graph_blueprint.h>
 #include <z13/components/gameplay/player.h>
+#include <z13/components/station/grid_pose.h>
 #include <player/gameplay_entities.h>
 
 #include "editor_graph.h"
@@ -35,6 +38,25 @@ std::expected<std::reference_wrapper<z13::editor::graph::GraphEditor>, std::stri
     return std::unexpected(std::string(kNoGraph));
   }
   return std::ref(*loaded);
+}
+
+Eigen::Isometry3f GraphToWorldCells(const z13::editor::graph::Graph& graph) {
+  const auto grid = z13::editor::graph::GraphGrid(graph).value_or(z13::station::Grid {});
+  auto pose = z13::station::GridToWorld(grid);
+  pose.translation() = grid.origin.cast<float>();
+  return pose;
+}
+
+z13::editor::camera::Ray GraphLocalRay(const Eigen::Isometry3f& graph_to_world, const z13::editor::camera::Ray& ray) {
+  return {.origin = graph_to_world.inverse() * ray.origin,
+          .direction = graph_to_world.linear().transpose() * ray.direction};
+}
+
+std::optional<float> GraphSlice(const Eigen::Isometry3f& graph_to_world, std::optional<float> world_slice) {
+  if (!world_slice || !graph_to_world.linear().col(2).isApprox(Eigen::Vector3f::UnitZ(), z13::math::kEpsilon)) {
+    return std::nullopt;
+  }
+  return *world_slice - graph_to_world.translation().z();
 }
 
 std::optional<z13::editor::camera::Ray> PixelRay(const z13::editor::EditorCamera& view,

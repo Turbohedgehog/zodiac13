@@ -23,6 +23,7 @@ namespace z13::station_editor {
 
 // The commands that edit the station graph (docs/station-editor-plan.md).
 inline constexpr z13::FixedText kEditorTag("editor");
+inline constexpr std::string_view kEditorApplyCommand = "editor_apply_graph";
 static_assert(kEditorTag.View() == z13::editor::kEditorTagName);
 
 }  // namespace z13::station_editor
