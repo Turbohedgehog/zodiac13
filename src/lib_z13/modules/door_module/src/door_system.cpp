@@ -161,9 +161,12 @@ void MoveDoor(flecs::entity door, DoorState& state, const Interactions& interact
       if (contact.presence && (state.open_wanted || (supplied && !contact.flipped))) {
         state.open_wanted = true;
         state.hold_ticks = static_cast<int>(tuning.close_delay_ticks);
-      } else if (state.open_wanted) {
+      } else if (state.open_wanted && (supplied || state.hold_ticks > 0)) {
         state.open_wanted = state.hold_ticks > 0;
         state.hold_ticks = std::max(state.hold_ticks - 1, 0);
+        if (!supplied && state.hold_ticks == 0) {
+          state.open_wanted = false;
+        }
       }
     }
   }
