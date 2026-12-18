@@ -19,10 +19,12 @@
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include <lib_core/utils/flecs_utils.h>
 
+#include <atmos/port_names.h>
 #include <primitives/placement.h>
 #include <z13/components/station/block.h>
 #include <z13/components/station/door.h>
@@ -45,6 +47,7 @@ using z13::station::DoorInterlock;
 using z13::station::InterlockReason;
 namespace atmos = z13::utility::atmos;
 using Methods = z13::fbs::station::InteractionMethods;
+constexpr std::string_view kEqualizePressureValue = "equalize_pressure";
 
 bool IsShut(flecs::entity door) {
   const auto* state = door.try_get<DoorState>();
@@ -88,7 +91,8 @@ std::optional<size_t> CyclingSide(const Airlock& airlock) {
 }
 
 std::optional<Airlock> AirlockOf(flecs::entity controller, const Block& block, const RoomGraph& graph,
-                                 const RoomIndex& index, std::span<const DoorAt> doors) {
+                                 const RoomIndex& index, std::span<const DoorAt> doors,
+                                 const z13::building::primitives::Palette& palette) {
   std::vector<size_t> around = ChambersAround(graph, index, z13::building::primitives::OccupiedCells(block));
   std::ranges::sort(around);
   around.erase(std::ranges::unique(around).begin(), around.end());
@@ -112,7 +116,10 @@ std::optional<Airlock> AirlockOf(flecs::entity controller, const Block& block, c
     return std::nullopt;
   }
   std::ranges::sort(sides, z13::station::rooms::AnchorBefore, &AirlockSide::cell);
-  return Airlock {.controller = controller, .chamber = around.front(), .sides = {sides[0], sides[1]}};
+  const auto primitive = palette.Find(block.spec.type_id);
+  const auto port = primitive ? atmos::GasPortOf(primitive->get()) : std::nullopt;
+  return Airlock {.controller = controller, .chamber = around.front(), .sides = {sides[0], sides[1]},
+                  .equalize_pressure = !port || port->get().Value(kEqualizePressureValue).value_or(1) != 0};
 }
 
 AirlockDoors DoorsOfAirlock(const Airlock& airlock) {
@@ -124,11 +131,12 @@ AirlockDoors DoorsOfAirlock(const Airlock& airlock) {
 }  // namespace
 
 std::vector<Airlock> FindAirlocks(const AirlockQuery& controllers, flecs::world& world, const RoomGraph& graph,
-                                  const RoomIndex& index, std::span<const DoorAt> doors) {
+                                  const RoomIndex& index, std::span<const DoorAt> doors,
+                                 const z13::building::primitives::Palette& palette) {
   std::vector<Airlock> found;
   std::vector<flecs::entity> without;
   controllers.each([&](flecs::entity controller, const AirlockCycle&, const Block& block) {
-    if (auto airlock = AirlockOf(controller, block, graph, index, doors)) {
+    if (auto airlock = AirlockOf(controller, block, graph, index, doors, palette)) {
       found.push_back(std::move(*airlock));
     } else {
       without.push_back(controller);
@@ -199,6 +207,9 @@ std::unordered_set<flecs::entity_t> TendAirlocks(const AirlockQuery& controllers
 void AddPumpLinks(std::vector<atmos::Link>& links, std::span<const Airlock> airlocks,
                   const z13::AtmosTuning& tuning) {
   for (const Airlock& airlock : airlocks) {
+    if (!airlock.equalize_pressure) {
+      continue;
+    }
     if (const auto side = CyclingSide(airlock)) {
       links.push_back({.a = airlock.chamber,
                        .b = airlock.sides[*side].far_chamber,
@@ -215,10 +226,12 @@ void FinishCycles(std::span<const Airlock> airlocks, std::span<const atmos::Cham
       continue;
     }
     const AirlockSide& target = airlock.sides[*side];
-    const int64_t difference =
-        atmos::PressureOf(chambers, airlock.chamber) - atmos::PressureOf(chambers, target.far_chamber);
-    if (std::abs(difference) > tuning.interlock_pascals) {
-      continue;
+    if (airlock.equalize_pressure) {
+      const int64_t difference =
+          atmos::PressureOf(chambers, airlock.chamber) - atmos::PressureOf(chambers, target.far_chamber);
+      if (std::abs(difference) > tuning.interlock_pascals) {
+        continue;
+      }
     }
     auto& state = target.door.get_mut<DoorState>();
     state.open_wanted = true;

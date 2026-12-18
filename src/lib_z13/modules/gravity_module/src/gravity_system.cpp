@@ -337,22 +337,14 @@ void ApplyGravity(flecs::iter& it, const GridQuery& grids, const SourceQuery& so
                   const VertexQuery& vertices) {
   const auto& tuning = it.world().get<z13::PhysicsTuning>();
   const auto frames = FramesOf(zones, vertices);
-  if (!frames.empty()) {
-    const auto world_sources = WorldSourcesOf(grids, sources);
-    while (it.next()) {
-      const auto transforms = it.field<const Eigen::Matrix4f>(0);
-      const auto bodies = it.field<Gravity>(1);
-      for (const size_t i : it) {
-        const Eigen::Vector3f position = math::ExtractTranslation<float>(transforms[i]);
-        const auto sample = graph_frames::Sample(frames, position.cast<double>());
-        const float share = ShareAt(world_sources, position, tuning.generator_radius_cells);
-        SetAcceleration(bodies[i], sample.gravity.cast<float>() * share);
-      }
-    }
-    return;
-  }
+  const auto world_sources = frames.empty() ? std::vector<WorldSource> {} : WorldSourcesOf(grids, sources);
   const auto main_cache = MainGridData<RoomCache>(it.world());
   const auto graph = main_cache ? main_cache->get().Current() : std::nullopt;
+  const auto main_grid = MainGridData<Grid>(it.world());
+  Eigen::Matrix3f main_rotation = Eigen::Matrix3f::Identity();
+  if (main_grid) {
+    main_rotation = GridToWorld(main_grid->get()).linear();
+  }
   std::vector<DistrictRooms> districts = DistrictsOf(grids);
   bool shared = false;
   while (it.next()) {
@@ -367,13 +359,22 @@ void ApplyGravity(flecs::iter& it, const GridQuery& grids, const SourceQuery& so
     const bool main_known = graph && rooms_gravity.source;
     for (const size_t i : it) {
       const Eigen::Vector3f position = z13::math::ExtractTranslation<float>(transforms[i]);
+      if (!frames.empty()) {
+        const auto sample = graph_frames::Sample(frames, position.cast<double>());
+        // A zone can explicitly set zero gravity, including where two fields cancel.
+        if (std::ranges::any_of(sample.weights, [](double weight) { return weight > 0.; })) {
+          const float share = ShareAt(world_sources, position, tuning.generator_radius_cells);
+          SetAcceleration(bodies[i], sample.gravity.cast<float>() * share);
+          continue;
+        }
+      }
       std::optional<rooms::RoomId> room;
       if (main_known) {
         room = graph->get().RoomAt((position / kCellSize).array().floor().cast<int>());
       }
       if (room && *room != rooms::kVacuumRoom) {
         if (const auto pull = rooms_gravity.by_room.find(*room); pull != rooms_gravity.by_room.end()) {
-          SetAcceleration(bodies[i], pull->second);
+          SetAcceleration(bodies[i], main_rotation * pull->second);
         }
         continue;
       }

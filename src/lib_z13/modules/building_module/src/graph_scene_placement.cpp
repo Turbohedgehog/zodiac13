@@ -61,7 +61,8 @@ bool Fits(const PlacementSpace& space, const Eigen::Vector3f& head, float radius
     constexpr double kFloorAlignmentTolerance = 1e-5;
     const auto sample = graph_frames::Sample(std::span(&*space.frame, 1), (space.pose * head).cast<double>());
     const auto up = graph_frames::Up(sample);
-    if (!up || up->dot(space.frame->pose.linear().col(2)) < 1. - kFloorAlignmentTolerance) {
+    if (sample.weights.front() > 0. &&
+        (!up || up->dot(space.frame->pose.linear().col(2)) < 1. - kFloorAlignmentTolerance)) {
       return false;
     }
   }

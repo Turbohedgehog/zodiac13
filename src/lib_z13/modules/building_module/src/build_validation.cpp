@@ -95,14 +95,21 @@ Status ValidateBlueprint(
     std::span<const Block> wall_panels) {
   grid::BlockIndex index(tuning.index_chunk_cells);
   std::vector<CellBox> spawn_clearances;
+  std::vector<grid::BlockId> outlined_panels;
   for (size_t i = 0; i < blocks.size(); ++i) {
     const Block& block = blocks[i];
+    // Like walls built from shared nodes, outlined panels can share cells along an oblique seam.
+    const auto seams = block.spec.HasCorners() ? std::span<const grid::BlockId>(outlined_panels)
+                                               : std::span<const grid::BlockId> {};
     const BuildView view {
         .palette = palette, .index = index, .tuning = tuning, .players = {}, .spawn_clearances = spawn_clearances};
-    if (const Status valid = ValidateBuild(block, view); !valid) {
+    if (const Status valid = ValidateBuild(block, view, z13::station::BrushPreview::Kind::kBuild, seams); !valid) {
       return std::unexpected(std::format("block {}: {}", i, valid.error()));
     }
     index.Insert(i, z13::building::primitives::ShapeOfBlock(block, palette));
+    if (block.spec.HasCorners()) {
+      outlined_panels.push_back(i);
+    }
     if (palette.Find(block.spec.type_id)->get().Has(z13::building::primitives::PrimitiveFlags::Spawn)) {
       spawn_clearances.push_back(SpawnClearance(block, tuning));
     }

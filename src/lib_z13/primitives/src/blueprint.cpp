@@ -17,15 +17,21 @@
 #include <primitives/blueprint.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
+#include <span>
 
 #include <flatbuffers/idl.h>
 #include <flatbuffers/reflection.h>
 
 #include <blueprint_generated.h>
 #include <primitives/palette.h>
+#include <primitives/panel_prism.h>
+#include <primitives/triangle_panel.h>
 
 namespace z13::building::primitives {
 
@@ -58,12 +64,90 @@ std::expected<fbs_station::BlueprintT, std::string> ParseSource(std::string_view
 using BlockEntries = std::vector<std::unique_ptr<fbs_station::BlueprintBlockT>>;
 using WallEntries = std::vector<std::unique_ptr<fbs_station::BlueprintWallT>>;
 
+std::expected<z13::station::Block, std::string> OutlinePanel(
+    std::span<const fbs_station::Cell> outline, const Palette& palette) {
+  if (outline.size() < kTriangleCorners || outline.size() > kSectionCorners) {
+    return std::unexpected("a panel outline needs three or four corners");
+  }
+  const int z = outline.front().z();
+  if (z == std::numeric_limits<int>::max()) {
+    return std::unexpected("the panel thickness extends beyond the grid");
+  }
+  std::array<PrismCorner, kSectionCorners> prism;
+  int winding = 0;
+  for (size_t i = 0; i < outline.size(); ++i) {
+    const auto& a = outline[i];
+    const auto& b = outline[(i + 1) % outline.size()];
+    const auto& c = outline[(i + 2) % outline.size()];
+    constexpr int64_t kMaxPanelSpan = std::numeric_limits<uint16_t>::max();
+    const int64_t dx = int64_t{b.x()} - a.x();
+    const int64_t dy = int64_t{b.y()} - a.y();
+    const int64_t next_x = int64_t{c.x()} - b.x();
+    const int64_t next_y = int64_t{c.y()} - b.y();
+    if (a.z() != z || std::max({std::abs(dx), std::abs(dy), std::abs(next_x), std::abs(next_y)}) > kMaxPanelSpan) {
+      return std::unexpected("panel outline must be horizontal and fit within the panel size limits");
+    }
+    const int64_t cross = dx * next_y - dy * next_x;
+    const int turn = (cross > 0) - (cross < 0);
+    if (turn == 0 || (winding != 0 && winding != turn)) {
+      return std::unexpected("panel outline must be strictly convex");
+    }
+    winding = turn;
+    prism[i] = {.plan = {a.x(), a.y()}, .from = z, .to = z + 1};
+  }
+  return PrismBlock({.x_axis = 0, .y_axis = 2, .z_axis = 1}, std::span(prism).first(outline.size()), palette);
+}
+
+std::expected<z13::station::Block, std::string> OutwardPanel(
+    std::span<const fbs_station::Cell> outline, const Palette& palette) {
+  if (outline.size() != kTriangleCorners) {
+    return std::unexpected("an outward panel needs three corners");
+  }
+  Triangle triangle;
+  for (size_t i = 0; i < outline.size(); ++i) {
+    triangle[i] = {outline[i].x(), outline[i].y(), outline[i].z()};
+    const auto offset = triangle[i].cast<int64_t>() - triangle.front().cast<int64_t>();
+    if (offset.cwiseAbs().maxCoeff() > palette.max_size_cells ||
+        triangle[i].minCoeff() < std::numeric_limits<int>::min() + palette.max_size_cells ||
+        triangle[i].maxCoeff() > std::numeric_limits<int>::max() - palette.max_size_cells) {
+      return std::unexpected("the panel triangle exceeds grid or panel limits");
+    }
+  }
+  const auto axis = ThickeningAxisOf(triangle);
+  if (!axis) {
+    return std::unexpected("the panel triangle has no area");
+  }
+  const int sign = TriangleNormal(triangle)[*axis] > 0 ? 1 : -1;
+  const int x_axis = *axis == 0 ? 1 : 0;
+  const int z_axis = *axis == 2 ? 1 : 2;
+  std::array<PrismCorner, kTriangleCorners> prism;
+  for (size_t i = 0; i < triangle.size(); ++i) {
+    const auto& point = triangle[i];
+    prism[i] = {.plan = {point[x_axis], point[z_axis]}, .from = point[*axis], .to = point[*axis] + sign};
+  }
+  return PrismBlock({.x_axis = x_axis, .y_axis = *axis, .z_axis = z_axis}, prism, palette);
+}
+
 std::expected<std::vector<z13::station::Block>, std::string> BlocksOf(
     const BlockEntries& entries, const Palette& palette, z13::station::GridId grid) {
   std::vector<z13::station::Block> blocks;
   blocks.reserve(entries.size());
   for (size_t i = 0; i < entries.size(); ++i) {
     const fbs_station::BlueprintBlockT& entry = *entries[i];
+    if (!entry.panel_outline.empty() || entry.panel_outward) {
+      if (!entry.primitive.empty() || entry.cell || entry.size || entry.slant != 0 ||
+          entry.orientation != fbs_station::Orientation::FacePosXUpPosZ) {
+        return std::unexpected(std::format("blueprint: block {}: panel outline cannot be combined with block fields", i));
+      }
+      auto panel = entry.panel_outward ? OutwardPanel(entry.panel_outline, palette)
+                                      : OutlinePanel(entry.panel_outline, palette);
+      if (!panel) {
+        return std::unexpected(std::format("blueprint: block {}: {}", i, panel.error()));
+      }
+      panel->grid = grid;
+      blocks.push_back(*panel);
+      continue;
+    }
     const auto primitive = palette.Find(entry.primitive);
     if (!primitive) {
       return std::unexpected(std::format("blueprint: block {}: no primitive '{}' in the palette", i, entry.primitive));

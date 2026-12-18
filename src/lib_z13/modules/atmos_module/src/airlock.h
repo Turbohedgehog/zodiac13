@@ -25,6 +25,7 @@
 #include <flecs.h>
 
 #include <atmos/exchange.h>
+#include <primitives/palette.h>
 #include <rooms/room_graph.h>
 #include <z13/components/utility/atmosphere.h>
 #include <z13/components/station/door.h>
@@ -53,12 +54,14 @@ struct Airlock {
   flecs::entity controller;
   size_t chamber {};
   std::array<AirlockSide, 2> sides;
+  bool equalize_pressure {true};
 };
 
 // The controllers that have exactly two doors on their chamber; the others lose their AirlockDoors.
 std::vector<Airlock> FindAirlocks(const AirlockQuery& controllers, flecs::world& world,
                                   const z13::station::rooms::RoomGraph& graph, const RoomIndex& index,
-                                  std::span<const DoorAt> doors);
+                                  std::span<const DoorAt> doors,
+                                 const z13::building::primitives::Palette& palette);
 
 // Every tick: a use of a shut door starts (or redirects) a cycle, and each door of a powered airlock is interlocked
 // while it is shut. Returns the doors the airlocks hold, which the pressure interlock leaves alone.
