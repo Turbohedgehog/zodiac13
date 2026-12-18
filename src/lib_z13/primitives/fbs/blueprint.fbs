@@ -65,6 +65,11 @@ table BlueprintBlock {
   orientation: Orientation;
   // A panel's rise along its size's X; zero for other primitives.
   slant: ushort;
+  // A convex horizontal panel in grid cells, with vertices in perimeter order at its lower face.
+  // When present, it describes a one-cell-thick Panel in place of primitive, cell and size.
+  panel_outline: [Cell];
+  // For a triangular outline, thicken it along the dominant axis of its outward normal.
+  panel_outward: bool;
 }
 
 // z13::station::WallAxis, in the same order.

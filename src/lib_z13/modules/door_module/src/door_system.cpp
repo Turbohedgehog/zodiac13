@@ -156,9 +156,9 @@ void MoveDoor(flecs::entity door, DoorState& state, const Interactions& interact
       state.open_wanted = !state.open_wanted;
       state.hold_ticks = state.open_wanted ? static_cast<int>(tuning.close_delay_ticks) : 0;
     }
-    if (state.mode == DoorMode::kAuto && !by_hand) {
-      // A body in the sensor does not open a door the air would rush through.
-      if (contact.presence && interlock == nullptr) {
+    if (state.mode == DoorMode::kAuto && interlock == nullptr) {
+      // An unpowered door still needs a push to open, then stays open while someone is in the sensor.
+      if (contact.presence && (state.open_wanted || (supplied && !contact.flipped))) {
         state.open_wanted = true;
         state.hold_ticks = static_cast<int>(tuning.close_delay_ticks);
       } else if (state.open_wanted) {

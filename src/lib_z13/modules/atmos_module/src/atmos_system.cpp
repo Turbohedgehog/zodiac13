@@ -425,7 +425,7 @@ RoomsNow RoomsNowOf(const std::vector<RoomsOfAGrid>& grids, const AtmosQueries& 
     now.grids.push_back(std::move(grid));
   }
   const GridAir& main = now.Main();
-  now.airlocks = FindAirlocks(queries.airlocks, world, main.graph, main.index, main.doors);
+  now.airlocks = FindAirlocks(queries.airlocks, world, main.graph, main.index, main.doors, palette.palette);
   return now;
 }
 

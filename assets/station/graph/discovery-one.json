@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id": "bridge", "name": "Bridge", "box": {"x": -83, "y": -12, "z": 0, "w": 24, "d": 25}, "properties": {"spawn": true}},
+    {"id": "command", "name": "Command module", "box": {"x": -60, "y": -30, "z": 0, "w": 32, "d": 61}, "properties": {"lamp_count": 3}},
+    {"id": "pod-bay", "name": "EVA pod bay", "box": {"x": -60, "y": -58, "z": 0, "w": 32, "d": 29}, "properties": {"height": 22, "lamp_count": 3}},
+    {"id": "robot-airlock", "name": "Service robot airlock", "box": {"x": -80, "y": -55, "z": 0, "w": 21, "d": 23}},
+    {"id": "eva-airlock", "name": "EVA airlock", "box": {"x": -60, "y": -72, "z": 0, "w": 16, "d": 15}},
+    {"id": "hal", "name": "HAL computer core", "box": {"x": -60, "y": 30, "z": 0, "w": 32, "d": 22}, "properties": {"lamp_count": 2}},
+    {"id": "junction", "name": "Service junction", "box": {"x": -29, "y": -30, "z": 0, "w": 17, "d": 61}, "properties": {"lamp_count": 3}},
+    {"id": "transfer", "name": "Centrifuge transfer passage", "box": {"x": -29, "y": 30, "z": 0, "w": 17, "d": 20}},
+    {"id": "centrifuge-airlock", "name": "Gravity transition chamber", "box": {"x": -13, "y": 33, "z": 0, "w": 14, "d": 17}},
+    {"id": "port-transfer", "name": "Port centrifuge transfer passage", "box": {"x": -29, "y": -50, "z": 0, "w": 17, "d": 21}},
+    {"id": "port-centrifuge", "name": "Port gravity transition chamber", "box": {"x": -13, "y": -50, "z": 0, "w": 14, "d": 18}},
+    {"id": "spine-forward", "name": "Forward truss access", "box": {"x": -13, "y": -8, "z": 0, "w": 64, "d": 17}, "properties": {"lamp_count": 3}},
+    {"id": "spine-helix", "name": "Helical truss passage", "box": {"x": 50, "y": -8, "z": 0, "w": 253, "d": 17}, "properties": {"lamp_count": 12}},
+    {"id": "spine-aft", "name": "Aft truss access", "box": {"x": 302, "y": -8, "z": 0, "w": 58, "d": 17}, "properties": {"lamp_count": 3}},
+    {"id": "engineering", "name": "Engineering control", "box": {"x": 359, "y": -24, "z": 0, "w": 25, "d": 49}, "properties": {"lamp_count": 3}},
+    {"id": "reactor", "name": "Reactor compartment", "box": {"x": 383, "y": -24, "z": 0, "w": 33, "d": 49}, "properties": {"lamp_count": 3}},
+    {"id": "drive", "name": "Drive compartment", "box": {"x": 415, "y": -24, "z": 0, "w": 29, "d": 49}, "properties": {"lamp_count": 3}},
+    {"id": "aft-eva-airlock", "name": "Aft EVA airlock", "box": {"x": 443, "y": -8, "z": 0, "w": 16, "d": 17}}
+  ],
+  "edges": [
+    {"id": "bridge-command", "from": "bridge", "to": "command", "properties": {"kind": "Passage", "width": 12}},
+    {"id": "command-pods", "from": "command", "to": "pod-bay", "properties": {"width": 10}},
+    {"id": "pods-robots", "from": "pod-bay", "to": "robot-airlock", "properties": {"width": 12}},
+    {"id": "pods-eva", "from": "pod-bay", "to": "eva-airlock"},
+    {"id": "command-hal", "from": "command", "to": "hal"},
+    {"id": "command-junction", "from": "command", "to": "junction", "properties": {"kind": "Passage", "width": 16}},
+    {"id": "junction-transfer", "from": "junction", "to": "transfer", "properties": {"kind": "Passage", "width": 8}},
+    {"id": "transfer-centrifuge", "from": "transfer", "to": "centrifuge-airlock"},
+    {"id": "junction-port-transfer", "from": "junction", "to": "port-transfer", "properties": {"kind": "Passage", "width": 8}},
+    {"id": "port-transfer-centrifuge", "from": "port-transfer", "to": "port-centrifuge"},
+    {"id": "junction-spine", "from": "junction", "to": "spine-forward"},
+    {"id": "spine-forward-helix", "from": "spine-forward", "to": "spine-helix", "properties": {"kind": "Passage", "width": 12}},
+    {"id": "spine-helix-aft", "from": "spine-helix", "to": "spine-aft", "properties": {"kind": "Passage", "width": 12}},
+    {"id": "spine-engineering", "from": "spine-aft", "to": "engineering"},
+    {"id": "engineering-reactor", "from": "engineering", "to": "reactor"},
+    {"id": "reactor-drive", "from": "reactor", "to": "drive"},
+    {"id": "drive-eva", "from": "drive", "to": "aft-eva-airlock"}
+  ]
+}

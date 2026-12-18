@@ -688,6 +688,8 @@ MAX_BLOCK_CELLS = 64
 def split_long(entry):
     """The block cut along each of its axes into pieces no longer than MAX_BLOCK_CELLS. Its box starts at its cell
     whatever the orientation (occupied_box), so a piece moves along the world axis its own axis turns into."""
+    if "panel_outline" in entry:
+        return [entry]
     pieces = [entry]
     for axis, world in zip("xyz", world_axes(entry)):
         length = entry["size"][axis]

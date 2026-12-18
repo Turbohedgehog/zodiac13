@@ -47,7 +47,7 @@ inline constexpr std::string_view kSpireScene = z13::building::primitives::kFeat
 // assets/station/blueprints/shard.json, from docs/station-layout/generate_shard.py.
 inline constexpr std::string_view kShardScene = "shard";
 inline constexpr std::string_view kHubScene = "hub";
-inline constexpr std::string_view kDiscoveryScene = "Discovery One";
+inline constexpr std::string_view kDiscoveryScene = "discovery-one";
 // assets/station/blueprints/octant.json, from docs/station-layout/generate_octant.py.
 inline constexpr std::string_view kOctantScene = z13::building::primitives::kOctantScene;
 // assets/station/graph/prototype.json, the graph the editor's first stage builds (docs/station-editor-plan.md).

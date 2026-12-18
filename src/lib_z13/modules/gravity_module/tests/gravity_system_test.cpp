@@ -119,10 +119,18 @@ class GravitySystemTest : public ::testing::Test {
   Z13TestWorld world_ = StationWorld();
 };
 
-TEST(DiscoveryRingTest, TheGalleryIsSealedAtSpawn) {
+Eigen::Vector3f RingStart(Z13TestWorld& world) {
+  constexpr float kRingCenter = 12.5f;
+  constexpr float kRingFloor = 0.5f;
+  constexpr float kRingMidDepth = 2.f;
+  const auto& grid = world.World().lookup("Grid_1").get<Grid>();
+  return GridToWorld(grid) * Eigen::Vector3f(kRingCenter, kRingFloor + kTuning.eye_height, kRingMidDepth);
+}
+
+TEST(DiscoveryRingTest, TheGalleryIsSealedAndTheBridgeHasDefaultGravity) {
   Z13TestWorld world({std::string(z13::testing::kStationSceneArg), std::string(z13::testing::kDiscoveryScene)});
   world.Tick(kTick);
-  const Eigen::Vector3f spawn = PositionOf(world.Player());
+  const Eigen::Vector3f ring_start = RingStart(world);
   bool sealed = false;
   world.World().each([&](const Grid& grid, const rooms::RoomCache& cache) {
     if (grid.id == kMainGrid) {
@@ -130,19 +138,22 @@ TEST(DiscoveryRingTest, TheGalleryIsSealedAtSpawn) {
     }
     const auto graph = cache.Current();
     ASSERT_TRUE(graph.has_value());
-    const Eigen::Vector3f local = (GridToWorld(grid).inverse() * spawn) / kCellSize;
+    const Eigen::Vector3f local = (GridToWorld(grid).inverse() * ring_start) / kCellSize;
     const auto room = graph->get().RoomAt(local.array().floor().cast<int>());
     sealed |= room.has_value() && *room != rooms::kVacuumRoom;
   });
   EXPECT_TRUE(sealed);
+  EXPECT_TRUE(world.Player().get<Gravity>().acceleration.isApprox(-kTuning.gravity * Eigen::Vector3f::UnitZ()));
 }
 
 TEST(DiscoveryRingTest, WalkingForwardFollowsTheOuterRimBackToSpawn) {
   Z13TestWorld world({std::string(z13::testing::kStationSceneArg), std::string(z13::testing::kDiscoveryScene)});
+  world.Tick(kTick);
+  const auto player = world.Player();
+  player.set(At(RingStart(world))).set(z13::LookAngles {.yaw_deg = 90.f});
   for (int i = 0; i < kFallTicks; ++i) {
     world.Tick(kTick);
   }
-  const auto player = world.Player();
   const Eigen::Vector3f start = PositionOf(player);
   ASSERT_TRUE(player.get<z13::gameplay::PlayerMotion>().grounded);
   world.EmitInput(z13::testing::KeyDown(z13::fbs::input::Keycode::KEY_W));
@@ -151,7 +162,7 @@ TEST(DiscoveryRingTest, WalkingForwardFollowsTheOuterRimBackToSpawn) {
   constexpr float kAligned = 0.99f;
   constexpr float kFinishRadius = 0.25f;
   const std::array<Eigen::Vector3f, 4> directions {
-      Eigen::Vector3f::UnitX(), Eigen::Vector3f::UnitZ(), -Eigen::Vector3f::UnitX(), -Eigen::Vector3f::UnitZ()};
+      Eigen::Vector3f::UnitY(), Eigen::Vector3f::UnitZ(), -Eigen::Vector3f::UnitY(), -Eigen::Vector3f::UnitZ()};
   auto next = directions.begin();
   for (int i = 0; i < kLapTimeoutTicks; ++i) {
     world.Tick(kTick);
