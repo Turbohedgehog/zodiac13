@@ -33,6 +33,7 @@
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/station/grid.h>
+#include <z13/components/station/overlay_layers.h>
 #include <z13/components/station/station_mode.h>
 #include <station_graph/graph_assets.h>
 #include <station_graph/graph_diagnosis.h>
@@ -135,6 +136,10 @@ struct EditorApplyGraphCommand {
                                "Replaces the current offline station's geometry with the loaded graph and applies "
                                "subsequent edits to that scene.",
                                Tags<kDebugTag, kEditorTag>>;
+};
+
+struct EditorGraphOverlayCommand {
+  using Command = z13::Command<std::string, "Shows or hides the station graph overlay.", Tags<kDebugTag, kEditorTag>>;
 };
 
 struct EditorWindowCommand {
@@ -296,7 +301,7 @@ void RegisterEditorCommandComponents(flecs::world world) {
   flecs_tools::RegisterComponents<EditorLoadCommand, EditorShowCommand, EditorSaveCommand, EditorSetRoomCommand,
                                   EditorRemoveRoomCommand, EditorAddEdgeCommand, EditorRemoveEdgeCommand,
                                   EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
-                                  EditorWindowCommand,
+                                  EditorWindowCommand, EditorGraphOverlayCommand,
                                   EditorUndoCommand,
                                   EditorRedoCommand, EditorDiagnoseCommand>(world);
 }
@@ -370,6 +375,23 @@ void RegisterEditorCommandSystems(flecs::world world) {
         }
         it.world().get_mut<EditorGraph>().applied_grid = z13::station::MainGridEntity(it.world()).id();
         reply.Succeed(SummaryOf(editor->get().graph()));
+      });
+  CommandSystem<EditorGraphOverlayCommand>(
+      world, "EditorCommands::GraphOverlay",
+      [](auto& builder) { builder.template write<z13::station::OverlayLayers>(); },
+      [](flecs::iter& it, size_t, const EditorGraphOverlayCommand&, ReplyOf<EditorGraphOverlayCommand>& reply) {
+        auto* layers = it.world().try_get_mut<z13::station::OverlayLayers>();
+        if (layers == nullptr || layers->Find(std::string(kGraphLayerName)) == nullptr) {
+          reply.Fail("the station graph overlay is unavailable");
+          return;
+        }
+        if (layers->IsShown(std::string(kGraphLayerName))) {
+          layers->shown.reset();
+          reply.Succeed("the station graph overlay is hidden");
+        } else {
+          layers->shown = std::string(kGraphLayerName);
+          reply.Succeed("the station graph overlay is shown");
+        }
       });
   CommandSystem<EditorWindowCommand>(
       world, "EditorCommands::Window",

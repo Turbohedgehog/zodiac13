@@ -10,6 +10,7 @@
 
 - Run tests only on request. Limit the run to newly added tests or tests involved in the problem being investigated, unless the user requests broader coverage. A build, code review or push does not trigger a test run.
 - Run long builds detached. Wait for builds, tests and other background jobs to finish using a background waiter. For a status request, check the expected artifact or short status summary first. Read relevant log lines only after a failure or if the summary cannot answer the question.
+- Delegate raw build-log reading to the lightest available model, preferring `gpt-6-luna` at `low` when available. Have it return a short summary. Wait for completion and use the exit code or status summary first. Read only relevant lines after completion when the build fails or the summary is insufficient, or on an explicit status request when the short status cannot answer it. Avoid periodic log reads.
 - In PRoot, cap builds at `-j3`. Run a full vcpkg rebuild detached with `VCPKG_MAX_CONCURRENCY=2` and `-j2`. Stop stale builds by their recorded process group, using the procedure in the build-and-test skill.
 - List each new `.cpp` or `.fbs` explicitly in `CMakeLists.txt`. Keep dependencies with process-wide state shared across plugins.
 

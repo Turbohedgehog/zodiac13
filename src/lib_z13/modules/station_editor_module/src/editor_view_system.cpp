@@ -31,9 +31,11 @@
 #include <z13/components/editor/editor_camera.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/gui/gui_panels.h>
+#include <z13/components/station/overlay_layers.h>
 
 #include "editor_graph.h"
 #include "editor_panel.h"
+#include "editor_tag.h"
 
 namespace z13::station_editor {
 
@@ -112,11 +114,11 @@ void PublishPanel(z13::gui::GuiPanels& panels, z13::gui::Panel panel) {
 }
 
 void RegisterSystems(flecs::world world) {
-  world.system<EditorView, const EditorGraph, z13::gui::GuiPanels*, const z13::editor::EditorCamera*>(
+  world.system<EditorView, const EditorGraph, z13::gui::GuiPanels*, const z13::editor::EditorCamera*, const z13::station::OverlayLayers*>(
            "EditorViewSystem::Update")
       .kind(flecs::PreFrame)
       .each([](EditorView& view, const EditorGraph& graph, z13::gui::GuiPanels* panels,
-               const z13::editor::EditorCamera* camera) {
+               const z13::editor::EditorCamera* camera, const z13::station::OverlayLayers* layers) {
         const bool was_open = view.open;
         if (was_open) {
           auto selected = std::move(view.selected);
@@ -128,7 +130,7 @@ void RegisterSystems(flecs::world world) {
           return;
         }
         if (was_open) {
-          PublishPanel(*panels, BuildEditorPanel(view));
+          PublishPanel(*panels, BuildEditorPanel(view, layers != nullptr && layers->IsShown(std::string(kGraphLayerName))));
         } else if (const auto shown = std::ranges::find(panels->panels, kEditorPanelId, &z13::gui::Panel::id);
                    shown != panels->panels.end()) {
           shown->open = false;

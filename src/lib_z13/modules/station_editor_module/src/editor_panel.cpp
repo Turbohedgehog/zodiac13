@@ -163,7 +163,7 @@ void AddSelected(z13::gui::Panel& panel, const z13::editor::EditorView& view) {
 
 }  // namespace
 
-z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view) {
+z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph_shown) {
   z13::gui::Panel panel {.id = std::string(kEditorPanelId),
                          .title = "Station editor",
                          .open = view.open,
@@ -172,6 +172,8 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "no_graph", .label = std::string(kNoGraphText)});
     return panel;
   }
+  panel.widgets.push_back(Button(graph_shown ? "Hide station graph" : "Show station graph",
+                                 std::string(kEditorGraphOverlayCommand), false));
   panel.widgets.push_back(Button("Undo", "editor_undo", false));
   panel.widgets.push_back(Button("Redo", "editor_redo", true));
   panel.widgets.push_back(Button("Pick aimed", "editor_pick", true));
