@@ -37,6 +37,7 @@
 #include <z13/components/station/overlay_layers.h>
 
 #include "editor_graph.h"
+#include "editor_tag.h"
 #include "editor_world.h"
 
 namespace z13::station_editor {
@@ -47,7 +48,6 @@ namespace graph = z13::editor::graph;
 using z13::editor::EditorTarget;
 using z13::station::OverlayLayers;
 
-constexpr std::string_view kLayerName = "graph";
 constexpr std::string_view kKindProperty = "kind";
 
 constexpr z13::Rgba kRoomColor {120, 170, 255, 255};
@@ -137,14 +137,14 @@ void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
 void RegisterSystems(flecs::world world) {
   // station_module makes the layers; without it (a headless world of the editor alone) there is nothing to fill.
   if (auto* layers = world.try_get_mut<OverlayLayers>()) {
-    layers->layers.push_back({.name = std::string(kLayerName)});
+    layers->layers.push_back({.name = std::string(kGraphLayerName)});
   }
   world.system<OverlayLayers, const EditorGraph, const z13::editor::EditorView, const z13::editor::EditorDrag>(
            "EditorOverlaySystem::Update")
       .kind(flecs::PreFrame)  // a frame phase: the editor works in the menu and on pause as well
       .each([](flecs::iter&, size_t, OverlayLayers& layers, const EditorGraph& graph, const z13::editor::EditorView& view,
                const z13::editor::EditorDrag& drag) {
-        z13::station::OverlayLayer* layer = layers.Find(std::string(kLayerName));
+        z13::station::OverlayLayer* layer = layers.Find(std::string(kGraphLayerName));
         if (layer == nullptr) {
           return;
         }

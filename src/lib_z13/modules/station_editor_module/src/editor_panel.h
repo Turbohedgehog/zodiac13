@@ -25,6 +25,6 @@ inline constexpr std::string_view kEditorPanelId = "station_editor";
 
 // The editor's window as a panel: undo and pick, the rooms and edges to pick from, and for the one picked its box and
 // its properties by the schema. Every widget asks one editor command.
-z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view);
+z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph_shown);
 
 }  // namespace z13::station_editor
