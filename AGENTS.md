@@ -52,6 +52,13 @@ Follow the [Google C++ Style Guide](https://google.github.io/styleguide/cppguide
 - Tests reuse the project's registration helpers (`RegisterComponent`, `RegisterComponentMeta`) and say why when they can't.
 - The user opens and merges pull requests; push the branch and give the link.
 
+## Model delegation
+
+- Use `gpt-6.2-sol` with `medium` reasoning as the lead model for task analysis, specification writing, and final review. Select the lead model when starting the session.
+- Once a spec is ready, delegate its implementation to a `gpt-6-luna` subagent with `medium` reasoning when the session supports it. Include the relevant repository context, expected behavior, scope, acceptance criteria, and project verification commands.
+- Run independent specs in parallel when their file ownership is disjoint. The lead resolves scope changes and reviews the combined diff against the specs and verification results.
+- If the implementation model or delegation is unavailable, the lead implements the spec directly. Follow any model or delegation override the user requests for the task.
+
 ## Comments
 
 Write self-documenting code. Comments explain non-obvious decisions, usually in one or two sentences. For a non-obvious formula, name it when it has a standard name and explain the property used. Refer to existing explanations for shared conventions. Keep commit messages short and omit session IDs and tooling metadata.
