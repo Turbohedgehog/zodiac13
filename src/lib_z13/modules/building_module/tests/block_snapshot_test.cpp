@@ -260,7 +260,14 @@ TEST(BlockSnapshotTest, QuietWallsKeepTheirRecords) {
   const ft::WorldSnapshot first = ft::CaptureState(world).value();
 
   const ft::WorldSnapshot quiet = ft::CaptureState(world).value();
-  EXPECT_EQ(quiet.entities, first.entities);
+  EXPECT_EQ(Flatten(quiet), Flatten(first));
+  for (const std::string_view name : {"TestWallNode", "TestWallSegment"}) {
+    const auto before = std::ranges::find(first.entities, name, [](const auto& entry) { return entry->name; });
+    const auto after = std::ranges::find(quiet.entities, name, [](const auto& entry) { return entry->name; });
+    ASSERT_NE(before, first.entities.end()) << name;
+    ASSERT_NE(after, quiet.entities.end()) << name;
+    EXPECT_EQ(*after, *before) << name;
+  }
 
   node.set(z13::station::WallNode {.id = 1, .cell = Eigen::Vector3i(1, 0, 0)});
   EXPECT_NE(Flatten(ft::CaptureState(world).value()), Flatten(first));
