@@ -35,4 +35,14 @@ struct StationSceneChoice {
   std::optional<std::string> scene;
 };
 
+// The shipped graph corresponding to the populated station, empty when none exists.
+// Unlike the host's blueprint choice, this travels with snapshots to joining clients.
+struct StationGraphIdentity {
+  using State = void;
+  using Singleton = void;
+  using SessionScoped = void;
+
+  std::string name;
+};
+
 }  // namespace z13::station

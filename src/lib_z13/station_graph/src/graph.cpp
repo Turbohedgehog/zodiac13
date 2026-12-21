@@ -20,6 +20,11 @@
 
 namespace z13::editor::graph {
 
+bool IsSectionPreset(std::string_view section) {
+  return section == "rectangle" || section == "triangle" || section == "octagon";
+}
+
+
 namespace {
 
 template <typename Items>

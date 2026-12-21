@@ -156,6 +156,27 @@ void AddSelected(z13::gui::Panel& panel, const z13::editor::EditorView& view) {
   if (item->box) {
     AddBox(panel, *item);
   }
+  if (!item->section.empty()) {
+    PanelAction action = ActionOf("editor_set_section", {{"id", item->id}});
+    action.value_argument = "section";
+    panel.widgets.push_back({.kind = PanelWidgetKind::kPicker, .id = "section",
+                             .label = "Draft cross-section (geometry planned)",
+                             .options = {"rectangle", "triangle", "octagon"}, .current = item->section,
+                             .action = std::move(action)});
+  }
+  if (item->gravity) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kHeading, .id = "frame_gravity",
+                             .label = std::format("Frame gravity ({})", item->frame)});
+    for (int axis = 0; axis < 3; ++axis) {
+      PanelAction action = ActionOf("editor_set_gravity", {{"id", item->id}, {"axis", std::int64_t{axis}}});
+      action.value_argument = "value";
+      panel.widgets.push_back({.kind = PanelWidgetKind::kNumber,
+                               .id = std::format("gravity_{}", axis),
+                               .label = std::format("{} (0.01 m/s²)", "XYZ"[axis]),
+                               .value = (*item->gravity)[axis], .min = -10000, .max = 10000,
+                               .action = std::move(action)});
+    }
+  }
   for (const EditorPropertyView& property : item->properties) {
     AddProperty(panel, *item, target, property);
   }
@@ -168,6 +189,7 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph
                          .title = "Station editor",
                          .open = view.open,
                          .on_close = ActionOf("editor_window")};
+  panel.widgets.push_back(Button("Return to game", "editor_return", false));
   if (!view.loaded) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "no_graph", .label = std::string(kNoGraphText)});
     return panel;
@@ -178,6 +200,8 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph
   panel.widgets.push_back(Button("Redo", "editor_redo", true));
   panel.widgets.push_back(Button("Pick aimed", "editor_pick", true));
   panel.widgets.push_back(Button(view.camera_on ? "Camera: on" : "Camera: off", "editor_camera", true));
+  panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "camera_hint",
+                           .label = "Orbit with middle drag, pan with right drag, zoom with the wheel."});
   panel.widgets.push_back(SliceButton("Deck down", -1, false));
   panel.widgets.push_back(SliceButton("Deck up", 1, true));
   panel.widgets.push_back(Button("Apply graph to current scene", std::string(kEditorApplyCommand), true));

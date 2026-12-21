@@ -26,4 +26,8 @@ class EditorCameraSystem {
   static void Register(flecs::world& world);
 };
 
+// Closes the orbit view and restores the cursor state from before it opened.
+// When tool_only is set, a manually opened camera is left alone.
+void CloseEditorCamera(flecs::world world, bool tool_only);
+
 }  // namespace z13::station_editor

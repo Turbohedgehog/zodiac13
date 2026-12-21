@@ -205,7 +205,7 @@ GridDrawHook LightOfGrid(const flecs::world& world, const Lighting& lighting, co
 // Players and opaque chunks first; then glass from the farthest and previews, blended over
 // them and without writing depth, so nothing behind them is hidden.
 void DrawScene(const flecs::world& world, const BrushQuery& brushes, const RemotePlayerQuery& remote_players,
-               const GhostQuery& ghosts, const z13::DrawnPoses& drawn, const SceneView& view,
+               const GhostQuery& ghosts, const z13::DrawnPoses& drawn, const SceneView& view, int viewport_height,
                const z13::RenderTuning& tuning, const z13::station::GridPoses& grid_poses, RenderStats& stats) {
   stats = {};
   stats.times.players_ms = MsOf([&] { DrawRemotePlayers(world, remote_players, ghosts, drawn, view.culling, tuning.avatar_radius_m); });
@@ -245,7 +245,7 @@ void DrawScene(const flecs::world& world, const BrushQuery& brushes, const Remot
   stats.times.overlay_ms = MsOf([&] {
     StopChecker(lighting);
     DrawRoomOverlay(world);
-    DrawLayerOverlay(world);
+    DrawLayerOverlay(world, viewport_height);
     DrawBrushLines(brushes);
   });
   stats.times.release_ms = MsOf([&] { drawing.meshes.get().ReleaseUnused(); });
@@ -609,7 +609,7 @@ void RegisterSystems(flecs::world world) {
           DrawBackground(world);
         });
 
-        DrawScene(world, brush_query, remote_player_query, ghost_query, drawing->poses, view, tuning, z13::station::PosesOf(grid_query), stats);
+        DrawScene(world, brush_query, remote_player_query, ghost_query, drawing->poses, view, view_size.y(), tuning, z13::station::PosesOf(grid_query), stats);
         LogRemotePlayers(world, remote_player_query, *drawing, view, tuning.avatar_radius_m);
         stats.culling_us = culling_us;
         stats.times.background_ms = background_ms;

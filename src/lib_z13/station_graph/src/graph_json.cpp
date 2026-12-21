@@ -47,6 +47,7 @@ struct NodeJson {
   BoxJson box;
   std::optional<PropertyMap> properties;
   std::optional<std::string> frame;
+  std::optional<std::string> section;
 };
 
 struct EdgeJson {
@@ -61,6 +62,8 @@ struct GraphJson {
   std::vector<NodeJson> nodes;
   std::vector<EdgeJson> edges;
   std::optional<std::vector<GraphFrame>> frames;
+  std::optional<std::vector<DisplayNode>> display_nodes;
+  std::optional<std::vector<DisplayEdge>> display_edges;
 };
 
 Node NodeOf(const NodeJson& json) {
@@ -68,7 +71,8 @@ Node NodeOf(const NodeJson& json) {
           .name = json.name.value_or(json.id),
           .box = {.origin = {json.box.x, json.box.y, json.box.z}, .size = {json.box.w, json.box.d}},
           .properties = json.properties.value_or(PropertyMap {}),
-          .frame = json.frame.value_or(std::string(kDefaultFrameId))};
+          .frame = json.frame.value_or(std::string(kDefaultFrameId)),
+          .section = json.section.value_or("rectangle")};
 }
 
 NodeJson JsonOf(const Node& node) {
@@ -80,7 +84,8 @@ NodeJson JsonOf(const Node& node) {
                   .w = node.box.size.x(),
                   .d = node.box.size.y()},
           .properties = node.properties,
-          .frame = node.frame};
+          .frame = node.frame,
+          .section = node.section};
 }
 
 z13::Status Validate(const Graph& graph) {
@@ -96,7 +101,8 @@ z13::Status Validate(const Graph& graph) {
     }
     const auto& q = frame.rotation;
     const double norm_squared = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-    if (frame.footprint.size() < 3 || !(frame.height > 0) || !(frame.transition_width >= 0) ||
+    if (!std::ranges::all_of(frame.gravity, [](double x) { return std::isfinite(x) && std::abs(x) <= 100.; }) ||
+        frame.footprint.size() < 3 || !(frame.height > 0) || !(frame.transition_width >= 0) ||
         !std::isfinite(norm_squared) || std::abs(norm_squared - 1) > kQuaternionNormTolerance) {
       return std::unexpected(std::format("invalid geometry for frame '{}'", frame.id));
     }
@@ -108,6 +114,9 @@ z13::Status Validate(const Graph& graph) {
   for (const Node& node : graph.nodes) {
     if (node.id.empty() || !nodes.insert(node.id).second || !frames.contains(node.frame)) {
       return std::unexpected(std::format("invalid or duplicate room ID or unknown frame for '{}'", node.id));
+    }
+    if (!IsSectionPreset(node.section)) {
+      return std::unexpected(std::format("unknown section preset for room '{}'", node.id));
     }
     if (auto checked = CheckProperties(schema->node, node.properties); !checked) {
       return std::unexpected(std::format("room '{}': {}", node.id, checked.error()));
@@ -137,6 +146,8 @@ std::expected<Graph, std::string> ParseGraph(std::string_view json) {
     return std::unexpected(std::format("graph version {}, expected {}", parsed->version, kGraphVersion));
   }
   Graph graph;
+  graph.display_nodes = parsed->display_nodes.value_or(std::vector<DisplayNode> {});
+  graph.display_edges = parsed->display_edges.value_or(std::vector<DisplayEdge> {});
   graph.frames = parsed->frames.value_or(std::vector<GraphFrame> {});
   std::ranges::transform(parsed->nodes, std::back_inserter(graph.nodes), NodeOf);
   std::ranges::transform(parsed->edges, std::back_inserter(graph.edges), [](const EdgeJson& edge) {
@@ -153,6 +164,12 @@ std::expected<Graph, std::string> ParseGraph(std::string_view json) {
 
 std::string WriteGraph(const Graph& graph) {
   GraphJson json {.version = kGraphVersion};
+  if (!graph.display_nodes.empty()) {
+    json.display_nodes = graph.display_nodes;
+  }
+  if (!graph.display_edges.empty()) {
+    json.display_edges = graph.display_edges;
+  }
   if (!graph.frames.empty()) {
     json.frames = graph.frames;
   }

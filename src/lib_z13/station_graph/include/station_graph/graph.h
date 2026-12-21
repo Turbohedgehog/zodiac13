@@ -53,6 +53,8 @@ struct Node {
   // Only what differs from the schema's defaults is stored.
   PropertyMap properties;
   std::string frame {kDefaultFrameId};
+  // Draft cross-section preference. The current blueprint builder uses rectangular rooms.
+  std::string section {"rectangle"};
 
   bool operator==(const Node&) const = default;
 };
@@ -78,7 +80,24 @@ struct GraphFrame {
   bool operator==(const GraphFrame&) const = default;
 };
 
+// Supplemental authored topology in graph-local meters. It is displayed without
+// participating in room generation or editing.
+struct DisplayNode {
+  std::string id;
+  std::string name;
+  std::array<double, 3> position {};
+  bool operator==(const DisplayNode&) const = default;
+};
+
+struct DisplayEdge {
+  std::string from;
+  std::string to;
+  bool operator==(const DisplayEdge&) const = default;
+};
+
 struct Graph {
+  std::vector<DisplayNode> display_nodes;
+  std::vector<DisplayEdge> display_edges;
   std::vector<Node> nodes;
   std::vector<Edge> edges;
   std::vector<GraphFrame> frames;
@@ -86,6 +105,7 @@ struct Graph {
   bool operator==(const Graph&) const = default;
 };
 
+bool IsSectionPreset(std::string_view section);
 std::optional<std::size_t> FindNode(const Graph& graph, std::string_view id);
 std::optional<std::size_t> FindEdge(const Graph& graph, std::string_view id);
 

@@ -17,7 +17,9 @@
 #include "editor_view_system.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
+#include <memory>
 #include <string>
 #include <utility>
 #include <variant>
@@ -33,6 +35,7 @@
 #include <z13/components/gui/gui_panels.h>
 #include <z13/components/station/overlay_layers.h>
 
+#include "editor_cache.h"
 #include "editor_graph.h"
 #include "editor_panel.h"
 #include "editor_tag.h"
@@ -89,12 +92,20 @@ EditorView ViewOf(const graph::GraphEditor& editor, bool open) {
   const graph::PropertySchema& schema = editor.schema();
   EditorView view {.open = open, .loaded = true, .problems = graph::Diagnose(graph, schema)};
   for (const graph::Node& node : graph.nodes) {
+    std::array<int, 3> gravity {0, 0, -981};
+    if (const auto frame = std::ranges::find(graph.frames, node.frame, &graph::GraphFrame::id);
+        frame != graph.frames.end()) {
+      for (int axis = 0; axis < 3; ++axis) {
+        gravity[axis] = static_cast<int>(std::lround(frame->gravity[axis] * 100.));
+      }
+    }
     view.rooms.push_back({.id = node.id,
                           .label = node.name.empty() ? node.id : node.name,
                           .detail = std::format("at {}, {}, {}; {} x {} cells", node.box.origin.x(), node.box.origin.y(),
                                                 node.box.origin.z(), node.box.size.x(), node.box.size.y()),
                           .box = z13::editor::EditorBox {.origin = node.box.origin, .size = node.box.size},
-                          .properties = PropertiesOf(schema.node, node.properties)});
+                          .properties = PropertiesOf(schema.node, node.properties),
+                          .gravity = gravity, .frame = node.frame, .section = node.section});
   }
   for (const graph::Edge& edge : graph.edges) {
     view.edges.push_back({.id = edge.id,
@@ -113,28 +124,59 @@ void PublishPanel(z13::gui::GuiPanels& panels, z13::gui::Panel panel) {
   }
 }
 
+struct ViewCache {
+  bool valid {};
+  std::uint64_t revision {};
+  std::uint64_t restores {};
+  std::optional<z13::editor::EditorSelection> selection;
+  bool camera_on {};
+  bool graph_shown {};
+};
+
 void RegisterSystems(flecs::world world) {
+  const auto cache = std::make_shared<ViewCache>();
   world.system<EditorView, const EditorGraph, z13::gui::GuiPanels*, const z13::editor::EditorCamera*, const z13::station::OverlayLayers*>(
            "EditorViewSystem::Update")
       .kind(flecs::PreFrame)
-      .each([](EditorView& view, const EditorGraph& graph, z13::gui::GuiPanels* panels,
+      .each([cache](flecs::iter& it, size_t, EditorView& view, const EditorGraph& graph, z13::gui::GuiPanels* panels,
                const z13::editor::EditorCamera* camera, const z13::station::OverlayLayers* layers) {
-        const bool was_open = view.open;
-        if (was_open) {
-          auto selected = std::move(view.selected);
-          view = graph.editor ? ViewOf(*graph.editor, view.open) : EditorView {.open = view.open};
-          view.selected = std::move(selected);
-          view.camera_on = camera != nullptr && camera->active;
-        }
-        if (panels == nullptr) {
+        if (!view.open) {
+          cache->valid = false;
+          if (panels) {
+            const auto shown = std::ranges::find(panels->panels, kEditorPanelId, &z13::gui::Panel::id);
+            if (shown != panels->panels.end()) {
+              shown->open = false;
+            }
+          }
           return;
         }
-        if (was_open) {
-          PublishPanel(*panels, BuildEditorPanel(view, layers != nullptr && layers->IsShown(std::string(kGraphLayerName))));
-        } else if (const auto shown = std::ranges::find(panels->panels, kEditorPanelId, &z13::gui::Panel::id);
-                   shown != panels->panels.end()) {
-          shown->open = false;
+        const auto restores = RestoreCount(it.world());
+        const bool camera_on = camera && camera->active;
+        const bool graph_shown = layers && layers->IsShown(std::string(kGraphLayerName));
+        const bool rebuild_view = !cache->valid || cache->revision != graph.revision ||
+                                  cache->restores != restores || view.loaded != graph.editor.has_value();
+        if (rebuild_view) {
+          auto selected = std::move(view.selected);
+          view = graph.editor ? ViewOf(*graph.editor, true) : EditorView {.open = true};
+          view.selected = std::move(selected);
         }
+        view.camera_on = camera_on;
+        const bool changed = rebuild_view || cache->selection != view.selected || cache->camera_on != camera_on ||
+                             cache->graph_shown != graph_shown;
+        if (!panels) {
+          cache->valid = false;
+          return;
+        }
+        const auto shown = std::ranges::find(panels->panels, kEditorPanelId, &z13::gui::Panel::id);
+        if (changed || shown == panels->panels.end() || !shown->open) {
+          PublishPanel(*panels, BuildEditorPanel(view, graph_shown));
+        }
+        cache->valid = true;
+        cache->revision = graph.revision;
+        cache->restores = restores;
+        cache->selection = view.selected;
+        cache->camera_on = camera_on;
+        cache->graph_shown = graph_shown;
       });
 }
 

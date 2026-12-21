@@ -17,6 +17,7 @@
 #include "editor_overlay_system.h"
 
 #include <algorithm>
+#include <memory>
 #include <array>
 #include <format>
 #include <optional>
@@ -27,15 +28,30 @@
 
 #include <flecs.h>
 
+#include <lib_core/state/state_markers.h>
+#include <lib_core/time/simulation_clock.h>
+#include <lib_core/utils/asset_source.h>
 #include <lib_core/world/lifecycle.h>
+#include <player/gameplay_entities.h>
+#include <station_graph/graph_assets.h>
+#include <station_graph/graph_json.h>
 #include <station_graph/graph_diagnosis.h>
 #include <station_graph/graph_editor.h>
 #include <station_graph/graph_drag.h>
 #include <station_graph/graph_geometry.h>
+#include <station_graph/property_schema.h>
 #include <z13/components/editor/editor_drag.h>
 #include <z13/components/editor/editor_view.h>
+#include <z13/components/gameplay/gameplay.h>
+#include <z13/components/gameplay/inventory.h>
+#include <z13/components/gameplay/net.h>
+#include <z13/components/gameplay/player.h>
 #include <z13/components/station/overlay_layers.h>
+#include <z13/components/station/block_spec.h>
+#include <z13/components/station/spawn_stamp.h>
+#include <z13/components/station/station_mode.h>
 
+#include "editor_cache.h"
 #include "editor_graph.h"
 #include "editor_tag.h"
 #include "editor_world.h"
@@ -58,6 +74,8 @@ constexpr z13::Rgba kUnknownKindColor {220, 70, 60, 255};
 constexpr z13::Rgba kSelectedColor {255, 255, 255, 255};
 constexpr z13::Rgba kProblemColor {255, 60, 60, 255};
 constexpr z13::Rgba kDragColor {255, 160, 40, 255};
+constexpr z13::Rgba kNodeMarkerColor {255, 255, 255, 255};
+constexpr z13::Rgba kLinkColor {255, 180, 65, 255};
 
 struct KindColor {
   std::string_view kind;
@@ -70,10 +88,6 @@ constexpr std::array kKindColors {KindColor {"Door", kDoorColor}, KindColor {"Wi
 
 void AddBox(z13::station::OverlayLayer& layer, const graph::CellBox& cells, const z13::Rgba& color,
             const Eigen::Isometry3f& pose) {
-  if (pose.linear().isIdentity()) {
-    layer.boxes.push_back({.min = cells.min + pose.translation().cast<int>(), .extent = cells.extent, .color = color});
-    return;
-  }
   const Eigen::AlignedBox3f box(cells.min.cast<float>(), (cells.min + cells.extent).cast<float>());
   constexpr std::array kAxisBits {1, 2, 4};
   constexpr int kBoxCorners = 8;
@@ -98,6 +112,26 @@ z13::Rgba ColorOfKind(const graph::Edge& edge, const graph::PropertySchema& sche
   return color != kKindColors.end() ? color->color : kUnknownKindColor;
 }
 
+Eigen::Vector3f NodeCenter(const graph::Node& node, const graph::PropertySchema& schema) {
+  const graph::CellBox box = graph::CellsOfRoom(node, schema);
+  return box.min.cast<float>() + box.extent.cast<float>() * 0.5f;
+}
+
+void AddNodeMarker(z13::station::OverlayLayer& layer, const Eigen::Vector3f& center,
+                   const Eigen::Isometry3f& pose, const z13::Rgba& color) {
+  constexpr float kRadius = 1.5f;
+  for (int axis = 0; axis < 3; ++axis) {
+    const int next = (axis + 1) % 3;
+    for (const float sign : {-1.f, 1.f}) {
+      for (const float next_sign : {-1.f, 1.f}) {
+        const Eigen::Vector3f a = center + sign * kRadius * Eigen::Vector3f::Unit(axis);
+        const Eigen::Vector3f b = center + next_sign * kRadius * Eigen::Vector3f::Unit(next);
+        layer.segments.push_back({.a = pose * a, .b = pose * b, .color = color});
+      }
+    }
+  }
+}
+
 void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
           const std::optional<z13::editor::EditorSelection>& selected, const z13::editor::EditorDrag& drag) {
   const graph::Graph& graph = editor.graph();
@@ -115,14 +149,49 @@ void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
     const bool picked = selected && selected->target == EditorTarget::kRoom && selected->id == node.id;
     const z13::Rgba& color = picked ? kSelectedColor : has_problem(node.id) ? kProblemColor : kRoomColor;
     AddBox(layer, graph::CellsOfRoom(node, schema), color, pose);
+    AddNodeMarker(layer, NodeCenter(node, schema), pose, picked ? kSelectedColor : kNodeMarkerColor);
   }
   for (const graph::Edge& edge : graph.edges) {
     const auto from = graph::FindNode(graph, edge.from);
     const auto to = graph::FindNode(graph, edge.to);
+    if (from && to) {
+      layer.segments.push_back({.a = pose * NodeCenter(graph.nodes[*from], schema),
+                                .b = pose * NodeCenter(graph.nodes[*to], schema),
+                                .color = selected && selected->target == EditorTarget::kEdge && selected->id == edge.id
+                                             ? kSelectedColor : kLinkColor});
+    }
     const auto wall = from && to ? graph::SharedWall(graph.nodes[*from], graph.nodes[*to], schema) : std::nullopt;
     if (wall) {
       const bool picked = selected && selected->target == EditorTarget::kEdge && selected->id == edge.id;
       AddBox(layer, *wall, picked ? kSelectedColor : ColorOfKind(edge, schema), pose);
+    }
+  }
+  // Display nodes use graph-local meters, while overlay coordinates use cells.
+  const auto display_position = [&](std::string_view id) -> std::optional<Eigen::Vector3f> {
+    const auto found = std::ranges::find(graph.display_nodes, id, &graph::DisplayNode::id);
+    if (found == graph.display_nodes.end()) {
+      return std::nullopt;
+    }
+    return Eigen::Vector3f {static_cast<float>(found->position[0] / z13::station::kCellSize),
+                             static_cast<float>(found->position[1] / z13::station::kCellSize),
+                             static_cast<float>(found->position[2] / z13::station::kCellSize)};
+  };
+  const auto position = [&](std::string_view id) -> std::optional<Eigen::Vector3f> {
+    if (const auto node = graph::FindNode(graph, id)) {
+      return NodeCenter(graph.nodes[*node], schema);
+    }
+    return display_position(id);
+  };
+  for (const auto& node : graph.display_nodes) {
+    if (const auto center = display_position(node.id)) {
+      AddNodeMarker(layer, *center, pose, kNodeMarkerColor);
+    }
+  }
+  for (const auto& edge : graph.display_edges) {
+    const auto from = position(edge.from);
+    const auto to = position(edge.to);
+    if (from && to) {
+      layer.segments.push_back({.a = pose * *from, .b = pose * *to, .color = kLinkColor});
     }
   }
   if (const auto moved = drag.active ? graph::FindNode(graph, drag.room) : std::nullopt) {
@@ -134,25 +203,135 @@ void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
                             problems.size());
 }
 
+void UpdateGraphTool(flecs::world world, EditorGraph& graph, OverlayLayers& layers) {
+  bool equipped = false;
+  const auto* local = world.try_get<z13::gameplay::LocalPlayer>();
+  if (world.has<z13::gameplay::Gameplay>() && local && local->id) {
+    const auto player = world.lookup(z13::gameplay::PlayerEntityName(*local->id).c_str());
+    if (player.is_valid()) {
+      if (const auto* active = player.try_get<z13::inventory::ActiveItem>()) {
+        const auto item = world.entity(active->item);
+        const auto* kind = item.is_alive() ? item.try_get<z13::inventory::Item>() : nullptr;
+        equipped = kind && kind->kind == z13::inventory::ItemKind::kStationGraphTool;
+      }
+    }
+  }
+  const auto* scene = world.try_get<z13::station::StationGraphIdentity>();
+  if (equipped && graph.tool_owns_overlay && (!scene || scene->name.empty() || graph.source_name != scene->name)) {
+    if (layers.IsShown(std::string(kGraphLayerName))) {
+      layers.shown = std::move(graph.previous_overlay);
+    }
+    graph.tool_owns_overlay = false;
+    graph.tool_equipped = false;
+    graph.previous_overlay.reset();
+  }
+  if (equipped && graph.tool_owns_overlay && !layers.IsShown(std::string(kGraphLayerName))) {
+    graph.tool_owns_overlay = false;
+    graph.previous_overlay.reset();
+  }
+  if (equipped && (!scene || scene->name.empty())) {
+    return;
+  }
+  if (equipped == graph.tool_equipped) {
+    return;
+  }
+  graph.tool_equipped = equipped;
+  if (!equipped) {
+    if (graph.tool_owns_overlay && layers.IsShown(std::string(kGraphLayerName))) {
+      layers.shown = std::move(graph.previous_overlay);
+    }
+    graph.tool_owns_overlay = false;
+    graph.previous_overlay.reset();
+    return;
+  }
+  if (graph.editor && (!scene || scene->name.empty() || graph.source_name != scene->name)) {
+    return;
+  }
+  if (!graph.editor) {
+    const auto* assets = world.try_get<z13::Assets>();
+    if (scene && !scene->name.empty() && assets) {
+      auto schema = z13::editor::graph::StationPropertySchema();
+      auto loaded = assets->source.ReadAsset(z13::editor::graph::GraphFile(scene->name))
+                        .and_then([](const std::string& json) { return z13::editor::graph::ParseGraph(json); });
+      if (schema && loaded) {
+        graph.editor.emplace(std::move(*loaded), std::move(*schema));
+        ++graph.revision;
+        graph.applied_grid = 0;
+        graph.source_name = scene->name;
+      }
+    }
+  }
+  if (graph.editor && !layers.IsShown(std::string(kGraphLayerName)) && layers.Find(std::string(kGraphLayerName))) {
+    graph.previous_overlay = layers.shown;
+    graph.tool_owns_overlay = true;
+    layers.shown = std::string(kGraphLayerName);
+  }
+}
+
+struct OverlayCache {
+  bool valid {};
+  std::uint64_t revision {};
+  std::uint64_t restores {};
+  std::optional<z13::editor::EditorSelection> selection;
+  z13::editor::EditorDrag drag;
+  std::size_t boxes {};
+  std::size_t segments {};
+};
+
+bool SamePreview(const z13::editor::EditorDrag& a, const z13::editor::EditorDrag& b) {
+  if (a.active != b.active) {
+    return false;
+  }
+  return !a.active || (a.room == b.room && (a.low_follows.array() == b.low_follows.array()).all() &&
+                       (a.high_follows.array() == b.high_follows.array()).all() &&
+                       (a.offset_cells.array() == b.offset_cells.array()).all());
+}
+
 void RegisterSystems(flecs::world world) {
+  world.system<EditorGraph, OverlayLayers>("EditorGraphTool::Update")
+      .kind(flecs::PreFrame)
+      .read<z13::gameplay::LocalPlayer>()
+      .read<z13::inventory::ActiveItem>()
+      .read<z13::inventory::Item>()
+      .each([](flecs::iter& it, size_t, EditorGraph& graph, OverlayLayers& layers) {
+        UpdateGraphTool(it.world(), graph, layers);
+      });
   // station_module makes the layers; without it (a headless world of the editor alone) there is nothing to fill.
   if (auto* layers = world.try_get_mut<OverlayLayers>()) {
     layers->layers.push_back({.name = std::string(kGraphLayerName)});
   }
+  const auto cache = std::make_shared<OverlayCache>();
   world.system<OverlayLayers, const EditorGraph, const z13::editor::EditorView, const z13::editor::EditorDrag>(
            "EditorOverlaySystem::Update")
       .kind(flecs::PreFrame)  // a frame phase: the editor works in the menu and on pause as well
-      .each([](flecs::iter&, size_t, OverlayLayers& layers, const EditorGraph& graph, const z13::editor::EditorView& view,
+      .each([cache](flecs::iter& it, size_t, OverlayLayers& layers, const EditorGraph& graph, const z13::editor::EditorView& view,
                const z13::editor::EditorDrag& drag) {
         z13::station::OverlayLayer* layer = layers.Find(std::string(kGraphLayerName));
         if (layer == nullptr) {
+          cache->valid = false;
           return;
         }
         if (!layers.IsShown(layer->name) || !graph.editor) {
-          *layer = {.name = layer->name};
+          if (cache->valid || !layer->boxes.empty() || !layer->segments.empty() || !layer->label.empty()) {
+            *layer = {.name = layer->name};
+          }
+          cache->valid = false;
+          return;
+        }
+        const auto restores = RestoreCount(it.world());
+        if (cache->valid && cache->revision == graph.revision && cache->restores == restores &&
+            cache->selection == view.selected && SamePreview(cache->drag, drag) &&
+            cache->boxes == layer->boxes.size() && cache->segments == layer->segments.size()) {
           return;
         }
         Fill(*layer, *graph.editor, view.selected, drag);
+        cache->valid = true;
+        cache->revision = graph.revision;
+        cache->restores = restores;
+        cache->selection = view.selected;
+        cache->drag = drag;
+        cache->boxes = layer->boxes.size();
+        cache->segments = layer->segments.size();
       });
 }
 

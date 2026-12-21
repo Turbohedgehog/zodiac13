@@ -96,12 +96,16 @@ void Toggle(flecs::world world, ReplyOf<EditorCameraCommand>& reply) {
   auto& state = world.get_mut<EditorCamera>();
   const auto& tuning = world.get<z13::EditorCameraTuning>();
   const bool on = !state.active;
+  const bool tool_opened = on && state.tool_opened;
+  const bool cursor_was_free = on ? world.has<z13::gameplay::FreeCursor>() : state.cursor_was_free;
   state = EditorCamera {.active = on,
+                        .tool_opened = tool_opened,
+                        .cursor_was_free = cursor_was_free,
                         .orbit = on ? Framing(world, state.orbit, tuning) : state.orbit,
                         .screen_pixels = state.screen_pixels};
   if (on) {
     world.add<z13::gameplay::FreeCursor>();
-  } else {
+  } else if (!cursor_was_free) {
     world.remove<z13::gameplay::FreeCursor>();
   }
   reply.Succeed(on ? "the orbit camera is on" : "the orbit camera is off");
@@ -119,9 +123,9 @@ void Slice(flecs::world world, const EditorSliceCommand& request, ReplyOf<Editor
   reply.Succeed(state.slice_cells ? std::format("the view is cut at {} cells", *state.slice_cells) : "the view is whole");
 }
 
-void OnMouseDown(const z13::input::MouseButtonDownEvent& event, EditorCamera& state,
+void OnMouseDown(flecs::iter& it, size_t, const z13::input::MouseButtonDownEvent& event, EditorCamera& state,
                  const z13::EditorCameraTuning& tuning) {
-  if (!state.active) {
+  if (!state.active || it.world().has<z13::gameplay::Pause>()) {
     return;
   }
   switch (event.button) {
@@ -244,6 +248,23 @@ void RegisterSystems(flecs::world world) {
 }
 
 }  // namespace
+
+void CloseEditorCamera(flecs::world world, bool tool_only) {
+  auto* camera = world.try_get_mut<EditorCamera>();
+  if (!camera || !camera->active || (tool_only && !camera->tool_opened)) {
+    return;
+  }
+  const bool cursor_was_free = camera->cursor_was_free;
+  camera->active = false;
+  camera->tool_opened = false;
+  camera->pan_held = false;
+  camera->orbit_held = false;
+  camera->fingers.clear();
+  camera->tap_start.reset();
+  if (!cursor_was_free) {
+    world.remove<z13::gameplay::FreeCursor>();
+  }
+}
 
 void EditorCameraSystem::Register(flecs::world& world) {
   z13::OnRegisterComponents(world, [](flecs::world& w) {

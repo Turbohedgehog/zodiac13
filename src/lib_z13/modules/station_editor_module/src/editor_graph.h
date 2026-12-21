@@ -16,7 +16,9 @@
 
 #pragma once
 
+#include <cstdint>
 #include <optional>
+#include <string>
 
 #include <flecs.h>
 #include <station_graph/graph_editor.h>
@@ -28,7 +30,12 @@ struct EditorGraph {
   using Singleton = void;
 
   std::optional<z13::editor::graph::GraphEditor> editor;
+  std::uint64_t revision {};
   flecs::entity_t applied_grid {};
+  std::string source_name;
+  bool tool_equipped {};
+  bool tool_owns_overlay {};
+  std::optional<std::string> previous_overlay;
 };
 
 }  // namespace z13::station_editor

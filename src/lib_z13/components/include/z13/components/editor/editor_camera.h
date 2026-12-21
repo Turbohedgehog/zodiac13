@@ -43,6 +43,8 @@ struct EditorCamera {
   using Singleton = void;
 
   bool active {};
+  bool tool_opened {};
+  bool cursor_was_free {};
   OrbitCamera orbit;
   // The window's size in pixels, written by the renderer; zero before it draws.
   Eigen::Vector2f screen_pixels = Eigen::Vector2f::Zero();

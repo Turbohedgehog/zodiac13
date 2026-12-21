@@ -33,11 +33,13 @@ inline constexpr uint8_t kStarterToolCell = 0;
 // A pass of the role the player was given, past the empty-hand cell.
 inline constexpr uint8_t kStarterPassCell = 2;
 inline constexpr uint8_t kSpawnActiveCell = 1;
+// The graph tool leaves the empty hand and other starter tools in their cells.
+inline constexpr uint8_t kStationGraphToolCell = 4;
 
 // Where cell selection applies, for every player, before the frame's actions read the hand.
 struct InventoryPhase {};
 
-enum class ItemKind : uint8_t { kBuildTool, kConduitTool, kPass, kScanner };
+enum class ItemKind : uint8_t { kBuildTool, kConduitTool, kPass, kScanner, kStationGraphTool };
 
 struct Item {
   using State = void;
