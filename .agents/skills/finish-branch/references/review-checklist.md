@@ -21,15 +21,19 @@ See the [repository comment rules](../../../../AGENTS.md#comments) for when to k
 
 ## Code
 
+- More than five parameters in a project-owned function. Group related inputs in a named struct if that clarifies the call site.
+- Reset or copy of state field by field. Assign the complete value and preserve only values with a separate lifetime.
+- Coordinate conversions with intermediate objects. Use a direct, explicitly typed conversion when it gives the same result.
+- Choices repeated across validation, serialization, defaults, or UI. Define the canonical values once and derive each consumer's choices from them.
 - Constants, keys and helpers defined twice (a struct built from settings in two places: give it one function).
 - A long `if` condition (a chain of `||`/`&&` over many operands that runs past a line or two): give it a name as a function (`HasAllNestedTables`, `HasSessionTables`) and call that.
 - A comparison or equality written by hand where `operator== = default` would do.
-- Tuning numbers as constants instead of settings; magic numbers; an epsilon or tolerance written as a literal (`1e-5f`) in code or in a test's `EXPECT_NEAR`/`isApprox`: name it or use `z13::math::kEpsilon`.
+- Tuning numbers as constants instead of settings; magic numbers; an epsilon or tolerance written as a literal (`1e-5f`) in code or in a test's `EXPECT_NEAR`/`isApprox`: name it or use `z13::math::kEpsilon`. Explain what a non-obvious coefficient controls and why its value is appropriate.
 - The same element indexed two or three times in a row (`nodes_[i].a`, `nodes_[i].b`, `dirty_[i]` read and then written): one reference, or build the value and insert it whole.
 - New headers: include what the file uses, and no more — a wide header pulled in for one type (measure with perf-measure's `header_width.py`).
 - New `.cpp`/`.fbs` listed in its `CMakeLists.txt`.
 - A helper the code already has, written again: grep `lib_core/utils` and the file's own anonymous namespace before adding a conversion, a sign, a clamp or a near-equality (`Sign` in `wall_seam.cpp` for `x < 0 ? -1 : 1` branches; `z13::math::ToRadians`/`ToDegrees` for degrees; `z13::math::kEpsilon`).
-- A division whose divisor can be 0 or NaN (a setting, a size, a norm, a count, `1.f / x`, `tan`): guarded at the division, not trusted to the schema's `min` ([numeric code](../../../../docs/cpp-and-flecs.md#numeric-code)).
+- Check every changed division. A division whose divisor can be 0 or NaN (a setting, a size, a norm, a count, `1.f / x`, `tan`): guarded at the division, not trusted to the schema's `min` ([numeric code](../../../../docs/cpp-and-flecs.md#numeric-code)).
 - A floating-point value compared with zero or another float by `==`: test the integers it comes from (`isZero()` on an integer vector), or compare within a tolerance named once.
 - A `switch` that only maps one enum to a value or a list (a panel per layer, a layout field per button): a `constexpr std::array` indexed by the enumerator (with a `static_assert` on its size) or a table of member pointers reads shorter and can't lose a case to `[[fallthrough]]`. Keep the `switch` when each case does different work.
 - A list of every enumerator kept next to the enum (the layers to scan, the modes to cycle): derive it from the table instead, so a new enumerator is added in one place.

@@ -109,7 +109,7 @@ z13::Status GraphEditor::RemoveNode(std::string_view id) {
 z13::Status GraphEditor::SetNodeSection(std::string_view id, std::string_view section) {
   return Edit([id, section](Graph& graph) -> z13::Status {
     if (!IsSectionPreset(section)) {
-      return std::unexpected("section must be rectangle, triangle or octagon");
+      return std::unexpected("unknown section preset");
     }
     const auto node = FindNode(graph, id);
     if (!node) {

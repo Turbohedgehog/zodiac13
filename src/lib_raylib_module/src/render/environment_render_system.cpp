@@ -202,13 +202,26 @@ GridDrawHook LightOfGrid(const flecs::world& world, const Lighting& lighting, co
   };
 }
 
+struct SceneActors {
+  std::reference_wrapper<const RemotePlayerQuery> players;
+  std::reference_wrapper<const GhostQuery> ghosts;
+  std::reference_wrapper<const z13::DrawnPoses> poses;
+};
+
+struct SceneDrawView {
+  const SceneView& view;
+  int viewport_height;
+  const z13::RenderTuning& tuning;
+  const z13::station::GridPoses& grid_poses;
+};
+
 // Players and opaque chunks first; then glass from the farthest and previews, blended over
 // them and without writing depth, so nothing behind them is hidden.
-void DrawScene(const flecs::world& world, const BrushQuery& brushes, const RemotePlayerQuery& remote_players,
-               const GhostQuery& ghosts, const z13::DrawnPoses& drawn, const SceneView& view, int viewport_height,
-               const z13::RenderTuning& tuning, const z13::station::GridPoses& grid_poses, RenderStats& stats) {
+void DrawScene(const flecs::world& world, const BrushQuery& brushes, const SceneActors& actors,
+               const SceneDrawView& draw_view, RenderStats& stats) {
+  const auto& [view, viewport_height, tuning, grid_poses] = draw_view;
   stats = {};
-  stats.times.players_ms = MsOf([&] { DrawRemotePlayers(world, remote_players, ghosts, drawn, view.culling, tuning.avatar_radius_m); });
+  stats.times.players_ms = MsOf([&] { DrawRemotePlayers(world, actors.players.get(), actors.ghosts.get(), actors.poses.get(), view.culling, tuning.avatar_radius_m); });
   if (!world.has<BlockMeshes>() || !world.has<BlockChunks>() || !world.has<Lighting>()) {
     return;
   }
@@ -609,7 +622,9 @@ void RegisterSystems(flecs::world world) {
           DrawBackground(world);
         });
 
-        DrawScene(world, brush_query, remote_player_query, ghost_query, drawing->poses, view, view_size.y(), tuning, z13::station::PosesOf(grid_query), stats);
+        const SceneActors actors {remote_player_query, ghost_query, drawing->poses};
+        const auto grid_poses = z13::station::PosesOf(grid_query);
+        DrawScene(world, brush_query, actors, {view, view_size.y(), tuning, grid_poses}, stats);
         LogRemotePlayers(world, remote_player_query, *drawing, view, tuning.avatar_radius_m);
         stats.culling_us = culling_us;
         stats.times.background_ms = background_ms;

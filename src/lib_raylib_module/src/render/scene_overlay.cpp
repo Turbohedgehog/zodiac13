@@ -98,13 +98,31 @@ void DrawWideSegments(std::span<const z13::station::OverlaySegment> segments, in
   }
   const Eigen::Matrix4f view = RaylibToEigenMatrix(rlGetMatrixModelview());
   const Eigen::Matrix4f projection = RaylibToEigenMatrix(rlGetMatrixProjection());
+  const float determinant = view.determinant();
+  if (!view.allFinite() || !std::isfinite(determinant) || std::abs(determinant) <= z13::math::kEpsilon) {
+    return;
+  }
   const Eigen::Matrix4f inverse_view = view.inverse();
+  if (!inverse_view.allFinite()) {
+    return;
+  }
   constexpr float kHalfWidthPixels = 1.5f;
   if (viewport_height <= 0 || !std::isfinite(projection(1, 1)) || projection(1, 1) <= z13::math::kEpsilon) {
     return;
   }
-  const float pixel_scale = 2.f * kHalfWidthPixels / (viewport_height * projection(1, 1));
-  const float near_depth = static_cast<float>(rlGetCullDistanceNear()) * 1.01f;
+  const float projection_scale = viewport_height * projection(1, 1);
+  if (!std::isfinite(projection_scale) || projection_scale <= z13::math::kEpsilon) {
+    return;
+  }
+  const float pixel_scale = 2.f * kHalfWidthPixels / projection_scale;
+  // Clip slightly beyond the near plane to keep projected vertices in front of it.
+  constexpr float kNearPlanePadding = 0.01f;
+  const float near_depth = static_cast<float>(rlGetCullDistanceNear()) * (1.f + kNearPlanePadding);
+  if (!std::isfinite(near_depth) || near_depth <= z13::math::kEpsilon) {
+    return;
+  }
+  // Short projected segments become a mark before their direction is normalized.
+  constexpr float kShortSegmentWidthFraction = 0.7f;
   constexpr float kMinLength = 1e-6f;
   constexpr float cell = z13::station::kCellSize;
   const auto to_view = [&](const Eigen::Vector3f& point) -> Eigen::Vector3f {
@@ -118,18 +136,35 @@ void DrawWideSegments(std::span<const z13::station::OverlaySegment> segments, in
   for (const auto& segment : segments) {
     Eigen::Vector3f a = to_view(segment.a);
     Eigen::Vector3f b = to_view(segment.b);
+    if (!a.allFinite() || !b.allFinite()) {
+      continue;
+    }
     if (-a.z() < near_depth && -b.z() < near_depth) {
       continue;
     }
     if (-a.z() < near_depth) {
-      a = a + ((-near_depth - a.z()) / (b.z() - a.z())) * (b - a);
+      const float depth_delta = b.z() - a.z();
+      if (!std::isfinite(depth_delta) || std::abs(depth_delta) <= z13::math::kEpsilon) {
+        continue;
+      }
+      a = a + ((-near_depth - a.z()) / depth_delta) * (b - a);
     }
     if (-b.z() < near_depth) {
-      b = b + ((-near_depth - b.z()) / (a.z() - b.z())) * (a - b);
+      const float depth_delta = a.z() - b.z();
+      if (!std::isfinite(depth_delta) || std::abs(depth_delta) <= z13::math::kEpsilon) {
+        continue;
+      }
+      b = b + ((-near_depth - b.z()) / depth_delta) * (a - b);
+    }
+    if (!a.allFinite() || !b.allFinite() || -a.z() <= z13::math::kEpsilon || -b.z() <= z13::math::kEpsilon) {
+      continue;
     }
     const Eigen::Vector2f delta = b.head<2>() / -b.z() - a.head<2>() / -a.z();
     const float length = delta.norm();
-    if (length < std::max(kMinLength, pixel_scale * 0.7f)) {
+    if (!std::isfinite(length)) {
+      continue;
+    }
+    if (length < std::max(kMinLength, pixel_scale * kShortSegmentWidthFraction)) {
       // A segment pointing at the camera or shorter than a pixel still gets a visible mark.
       const Eigen::Vector3f center = (a + b) * 0.5f;
       const float radius = pixel_scale * -center.z();

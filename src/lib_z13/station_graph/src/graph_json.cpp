@@ -72,7 +72,7 @@ Node NodeOf(const NodeJson& json) {
           .box = {.origin = {json.box.x, json.box.y, json.box.z}, .size = {json.box.w, json.box.d}},
           .properties = json.properties.value_or(PropertyMap {}),
           .frame = json.frame.value_or(std::string(kDefaultFrameId)),
-          .section = json.section.value_or("rectangle")};
+          .section = json.section.value_or(std::string(kSectionPresets.front()))};
 }
 
 NodeJson JsonOf(const Node& node) {

@@ -191,7 +191,9 @@ void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
     const auto from = position(edge.from);
     const auto to = position(edge.to);
     if (from && to) {
-      layer.segments.push_back({.a = pose * *from, .b = pose * *to, .color = kLinkColor});
+      const Eigen::Vector3f a = pose * *from;
+      const Eigen::Vector3f b = pose * *to;
+      layer.segments.push_back({.a = a, .b = b, .color = kLinkColor});
     }
   }
   if (const auto moved = drag.active ? graph::FindNode(graph, drag.room) : std::nullopt) {

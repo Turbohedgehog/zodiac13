@@ -255,12 +255,8 @@ void CloseEditorCamera(flecs::world world, bool tool_only) {
     return;
   }
   const bool cursor_was_free = camera->cursor_was_free;
-  camera->active = false;
-  camera->tool_opened = false;
-  camera->pan_held = false;
-  camera->orbit_held = false;
-  camera->fingers.clear();
-  camera->tap_start.reset();
+  // Keep the renderer-owned viewport and the last orbit when closing.
+  *camera = EditorCamera {.orbit = camera->orbit, .screen_pixels = camera->screen_pixels};
   if (!cursor_was_free) {
     world.remove<z13::gameplay::FreeCursor>();
   }

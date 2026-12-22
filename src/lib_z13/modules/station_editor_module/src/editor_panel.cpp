@@ -24,6 +24,7 @@
 #include <string_view>
 
 #include <z13/components/editor/editor_view.h>
+#include <station_graph/graph.h>
 
 #include "editor_tag.h"
 
@@ -159,10 +160,13 @@ void AddSelected(z13::gui::Panel& panel, const z13::editor::EditorView& view) {
   if (!item->section.empty()) {
     PanelAction action = ActionOf("editor_set_section", {{"id", item->id}});
     action.value_argument = "section";
-    panel.widgets.push_back({.kind = PanelWidgetKind::kPicker, .id = "section",
-                             .label = "Draft cross-section (geometry planned)",
-                             .options = {"rectangle", "triangle", "octagon"}, .current = item->section,
-                             .action = std::move(action)});
+    PanelWidget widget {.kind = PanelWidgetKind::kPicker, .id = "section",
+                        .label = "Draft cross-section (geometry planned)", .current = item->section,
+                        .action = std::move(action)};
+    for (const auto preset : z13::editor::graph::kSectionPresets) {
+      widget.options.emplace_back(preset);
+    }
+    panel.widgets.push_back(std::move(widget));
   }
   if (item->gravity) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kHeading, .id = "frame_gravity",
