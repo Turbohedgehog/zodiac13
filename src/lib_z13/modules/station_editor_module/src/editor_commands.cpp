@@ -30,6 +30,7 @@
 #include <lib_core/utils/asset_source.h>
 #include <lib_core/utils/flecs_utils.h>
 #include <lib_core/utils/status.h>
+#include <z13/components/editor/editor_camera.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/station/grid.h>
@@ -42,6 +43,7 @@
 #include <station_graph/graph_scene_edit.h>
 #include <station_graph/property_schema.h>
 
+#include "editor_camera_system.h"
 #include "editor_graph.h"
 #include "editor_tag.h"
 #include "editor_world.h"
@@ -110,6 +112,21 @@ struct EditorRemoveEdgeCommand {
   std::string id;
 };
 
+struct EditorSetSectionCommand {
+  using Command = z13::Command<std::string, "Sets the draft cross-section preset for a room.",
+                               Tags<kDebugTag, kEditorTag>>;
+  std::string id;
+  std::string section;
+};
+
+struct EditorSetGravityCommand {
+  using Command = z13::Command<std::string, "Sets a shared frame gravity component in hundredths of m/s² for room id.",
+                               Tags<kDebugTag, kEditorTag>>;
+  std::string id;
+  int axis {};
+  int value {};
+};
+
 struct EditorSetPropertyCommand {
   using Command = z13::Command<std::string,
                                "Sets the property `name` of the room or edge `id` (`target` is \"node\" or "
@@ -140,6 +157,11 @@ struct EditorApplyGraphCommand {
 
 struct EditorGraphOverlayCommand {
   using Command = z13::Command<std::string, "Shows or hides the station graph overlay.", Tags<kDebugTag, kEditorTag>>;
+};
+
+struct EditorReturnCommand {
+  using Command = z13::Command<std::string, "Closes the station editor and returns to the player's camera.",
+                               Tags<kDebugTag, kEditorTag>>;
 };
 
 struct EditorWindowCommand {
@@ -205,6 +227,7 @@ void Edited(flecs::world world, Reply& reply, Edit&& edit) {
     reply.Fail(done.error());
     return;
   }
+  ++world.get_mut<EditorGraph>().revision;
   reply.Succeed(SummaryOf(editor->get().graph()));
 }
 
@@ -256,7 +279,9 @@ void Load(flecs::world world, const EditorLoadCommand& request, ReplyOf<EditorLo
   const std::string summary = SummaryOf(*loaded);
   auto& state = world.get_mut<EditorGraph>();
   state.editor.emplace(std::move(*loaded), std::move(*schema));
+  ++state.revision;
   state.applied_grid = 0;
+  state.source_name = request.name;
   reply.Succeed(summary);
 }
 
@@ -300,8 +325,8 @@ void ReloadScene(flecs::world world, const EditorReloadSceneCommand& request, Re
 void RegisterEditorCommandComponents(flecs::world world) {
   flecs_tools::RegisterComponents<EditorLoadCommand, EditorShowCommand, EditorSaveCommand, EditorSetRoomCommand,
                                   EditorRemoveRoomCommand, EditorAddEdgeCommand, EditorRemoveEdgeCommand,
-                                  EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
-                                  EditorWindowCommand, EditorGraphOverlayCommand,
+                                  EditorSetSectionCommand, EditorSetGravityCommand, EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
+                                  EditorReturnCommand, EditorWindowCommand, EditorGraphOverlayCommand,
                                   EditorUndoCommand,
                                   EditorRedoCommand, EditorDiagnoseCommand>(world);
 }
@@ -350,6 +375,20 @@ void RegisterEditorCommandSystems(flecs::world world) {
       [](flecs::iter& it, size_t, const EditorRemoveEdgeCommand& request, ReplyOf<EditorRemoveEdgeCommand>& reply) {
         Edited(it.world(), reply, [&](graph::GraphEditor& editor) { return editor.RemoveEdge(request.id); });
       });
+  CommandSystem<EditorSetSectionCommand>(
+      world, "EditorCommands::SetSection", applies,
+      [](flecs::iter& it, size_t, const EditorSetSectionCommand& request, ReplyOf<EditorSetSectionCommand>& reply) {
+        Edited(it.world(), reply, [&](graph::GraphEditor& editor) {
+          return editor.SetNodeSection(request.id, request.section);
+        });
+      });
+  CommandSystem<EditorSetGravityCommand>(
+      world, "EditorCommands::SetGravity", applies,
+      [](flecs::iter& it, size_t, const EditorSetGravityCommand& request, ReplyOf<EditorSetGravityCommand>& reply) {
+        Edited(it.world(), reply, [&](graph::GraphEditor& editor) {
+          return editor.SetFrameGravity(request.id, request.axis, request.value / 100.);
+        });
+      });
   CommandSystem<EditorSetPropertyCommand>(
       world, "EditorCommands::SetProperty", applies,
       [](flecs::iter& it, size_t, const EditorSetPropertyCommand& request, ReplyOf<EditorSetPropertyCommand>& reply) {
@@ -393,11 +432,31 @@ void RegisterEditorCommandSystems(flecs::world world) {
           reply.Succeed("the station graph overlay is shown");
         }
       });
+  CommandSystem<EditorReturnCommand>(
+      world, "EditorCommands::Return",
+      [](auto& builder) {
+        builder.template write<z13::editor::EditorCamera>()
+            .template write<z13::gameplay::FreeCursor>()
+            .template write<z13::editor::EditorView>();
+      },
+      [](flecs::iter& it, size_t, const EditorReturnCommand&, ReplyOf<EditorReturnCommand>& reply) {
+        CloseEditorCamera(it.world(), false);
+        it.world().get_mut<z13::editor::EditorView>().open = false;
+        reply.Succeed("returned to the game");
+      });
   CommandSystem<EditorWindowCommand>(
       world, "EditorCommands::Window",
+      [](auto& builder) {
+        builder.template write<z13::editor::EditorCamera>()
+            .template write<z13::gameplay::FreeCursor>()
+            .template write<z13::editor::EditorView>();
+      },
       [](flecs::iter& it, size_t, const EditorWindowCommand&, ReplyOf<EditorWindowCommand>& reply) {
         auto& view = it.world().get_mut<z13::editor::EditorView>();
         view.open = !view.open;
+        if (!view.open) {
+          CloseEditorCamera(it.world(), true);
+        }
         reply.Succeed(view.open ? "the editor's window is open" : "the editor's window is closed");
       });
   CommandSystem<EditorUndoCommand>(

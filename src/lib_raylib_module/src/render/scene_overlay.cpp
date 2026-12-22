@@ -16,7 +16,9 @@
 
 #include "scene_overlay.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <span>
 
 #include <raylib.h>
@@ -88,11 +90,116 @@ void AddBoxEdges(const Corner& low, const Corner& high) {
   }
 }
 
+// Draw a screen-width ribbon for each segment. Hardware line widths vary by driver and a
+// one-pixel line can disappear between pixels when the camera moves.
+void DrawWideSegments(std::span<const z13::station::OverlaySegment> segments, int viewport_height) {
+  if (segments.empty()) {
+    return;
+  }
+  const Eigen::Matrix4f view = RaylibToEigenMatrix(rlGetMatrixModelview());
+  const Eigen::Matrix4f projection = RaylibToEigenMatrix(rlGetMatrixProjection());
+  const float determinant = view.determinant();
+  if (!view.allFinite() || !std::isfinite(determinant) || std::abs(determinant) <= z13::math::kEpsilon) {
+    return;
+  }
+  const Eigen::Matrix4f inverse_view = view.inverse();
+  if (!inverse_view.allFinite()) {
+    return;
+  }
+  constexpr float kHalfWidthPixels = 1.5f;
+  if (viewport_height <= 0 || !std::isfinite(projection(1, 1)) || projection(1, 1) <= z13::math::kEpsilon) {
+    return;
+  }
+  const float projection_scale = viewport_height * projection(1, 1);
+  if (!std::isfinite(projection_scale) || projection_scale <= z13::math::kEpsilon) {
+    return;
+  }
+  const float pixel_scale = 2.f * kHalfWidthPixels / projection_scale;
+  // Clip slightly beyond the near plane to keep projected vertices in front of it.
+  constexpr float kNearPlanePadding = 0.01f;
+  const float near_depth = static_cast<float>(rlGetCullDistanceNear()) * (1.f + kNearPlanePadding);
+  if (!std::isfinite(near_depth) || near_depth <= z13::math::kEpsilon) {
+    return;
+  }
+  // Short projected segments become a mark before their direction is normalized.
+  constexpr float kShortSegmentWidthFraction = 0.7f;
+  constexpr float kMinLength = 1e-6f;
+  constexpr float cell = z13::station::kCellSize;
+  const auto to_view = [&](const Eigen::Vector3f& point) -> Eigen::Vector3f {
+    return (view * (point * cell).homogeneous()).head<3>();
+  };
+  const auto vertex = [&](const Eigen::Vector3f& point) {
+    const Eigen::Vector3f world = (inverse_view * point.homogeneous()).head<3>();
+    rlVertex3f(world.x(), world.y(), world.z());
+  };
+  rlBegin(RL_TRIANGLES);
+  for (const auto& segment : segments) {
+    Eigen::Vector3f a = to_view(segment.a);
+    Eigen::Vector3f b = to_view(segment.b);
+    if (!a.allFinite() || !b.allFinite()) {
+      continue;
+    }
+    if (-a.z() < near_depth && -b.z() < near_depth) {
+      continue;
+    }
+    if (-a.z() < near_depth) {
+      const float depth_delta = b.z() - a.z();
+      if (!std::isfinite(depth_delta) || std::abs(depth_delta) <= z13::math::kEpsilon) {
+        continue;
+      }
+      a = a + ((-near_depth - a.z()) / depth_delta) * (b - a);
+    }
+    if (-b.z() < near_depth) {
+      const float depth_delta = a.z() - b.z();
+      if (!std::isfinite(depth_delta) || std::abs(depth_delta) <= z13::math::kEpsilon) {
+        continue;
+      }
+      b = b + ((-near_depth - b.z()) / depth_delta) * (a - b);
+    }
+    if (!a.allFinite() || !b.allFinite() || -a.z() <= z13::math::kEpsilon || -b.z() <= z13::math::kEpsilon) {
+      continue;
+    }
+    const Eigen::Vector2f delta = b.head<2>() / -b.z() - a.head<2>() / -a.z();
+    const float length = delta.norm();
+    if (!std::isfinite(length)) {
+      continue;
+    }
+    if (length < std::max(kMinLength, pixel_scale * kShortSegmentWidthFraction)) {
+      // A segment pointing at the camera or shorter than a pixel still gets a visible mark.
+      const Eigen::Vector3f center = (a + b) * 0.5f;
+      const float radius = pixel_scale * -center.z();
+      const Eigen::Vector3f right = center + Eigen::Vector3f(radius, 0.f, 0.f);
+      const Eigen::Vector3f top = center + Eigen::Vector3f(0.f, radius, 0.f);
+      const Eigen::Vector3f left = center - Eigen::Vector3f(radius, 0.f, 0.f);
+      const Eigen::Vector3f bottom = center - Eigen::Vector3f(0.f, radius, 0.f);
+      rlColor4ub(segment.color[0], segment.color[1], segment.color[2], segment.color[3]);
+      vertex(right);
+      vertex(top);
+      vertex(left);
+      vertex(right);
+      vertex(left);
+      vertex(bottom);
+      continue;
+    }
+    const Eigen::Vector2f normal(-delta.y() / length, delta.x() / length);
+    const Eigen::Vector3f da(normal.x() * pixel_scale * -a.z(), normal.y() * pixel_scale * -a.z(), 0.f);
+    const Eigen::Vector3f db(normal.x() * pixel_scale * -b.z(), normal.y() * pixel_scale * -b.z(), 0.f);
+    rlColor4ub(segment.color[0], segment.color[1], segment.color[2], segment.color[3]);
+    vertex(a - da);
+    vertex(b - db);
+    vertex(b + db);
+    vertex(a - da);
+    vertex(b + db);
+    vertex(a + da);
+  }
+  rlEnd();
+}
+
 // The debug overlay's boxes as wireframes, when it is on: on the default shader and texture
 // (the block shader would light the lines by view angle) and past the depth test, as the
 // edges lie on the walls' own faces.
 void DrawOverlayLines(std::span<const z13::station::OverlayBox> boxes,
-                      std::span<const z13::station::OverlaySegment> segments) {
+                      std::span<const z13::station::OverlaySegment> segments, int viewport_height = 0) {
   rlDrawRenderBatchActive();
   rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
   rlSetTexture(rlGetTextureIdDefault());
@@ -108,12 +215,17 @@ void DrawOverlayLines(std::span<const z13::station::OverlayBox> boxes,
                        static_cast<float>(box.min.z() + box.extent.z()) * kCell};
     AddBoxEdges(low, high);
   }
-  for (const z13::station::OverlaySegment& segment : segments) {
-    rlColor4ub(segment.color[0], segment.color[1], segment.color[2], segment.color[3]);
-    rlVertex3f(segment.a.x() * kCell, segment.a.y() * kCell, segment.a.z() * kCell);
-    rlVertex3f(segment.b.x() * kCell, segment.b.y() * kCell, segment.b.z() * kCell);
+  if (viewport_height == 0) {
+    for (const z13::station::OverlaySegment& segment : segments) {
+      rlColor4ub(segment.color[0], segment.color[1], segment.color[2], segment.color[3]);
+      rlVertex3f(segment.a.x() * kCell, segment.a.y() * kCell, segment.a.z() * kCell);
+      rlVertex3f(segment.b.x() * kCell, segment.b.y() * kCell, segment.b.z() * kCell);
+    }
   }
   rlEnd();
+  if (viewport_height > 0) {
+    DrawWideSegments(segments, viewport_height);
+  }
   rlDrawRenderBatchActive();
   rlEnableDepthTest();
 }
@@ -149,11 +261,11 @@ void DrawRoomOverlay(const flecs::world& world) {
 }
 
 // The layer a module publishes (z13/components/station/overlay_layers.h), if one is shown.
-void DrawLayerOverlay(const flecs::world& world) {
+void DrawLayerOverlay(const flecs::world& world, int viewport_height) {
   const auto* layers = world.try_get<z13::station::OverlayLayers>();
   const z13::station::OverlayLayer* layer = layers != nullptr && layers->shown ? layers->Find(*layers->shown) : nullptr;
   if (layer != nullptr) {
-    DrawOverlayLines(layer->boxes, layer->segments);
+    DrawOverlayLines(layer->boxes, layer->segments, viewport_height);
   }
 }
 

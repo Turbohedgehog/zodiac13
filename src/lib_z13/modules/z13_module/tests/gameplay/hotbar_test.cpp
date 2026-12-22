@@ -92,7 +92,7 @@ TEST(HotbarTest, EveryPlayerSpawnsEmptyHandedWithTheBuildToolInTheFirstCellAndTh
   const flecs::entity player = test_world.Player();
 
   const auto items = ItemsOf(test_world.World(), player.get<z13::gameplay::Player>().id);
-  ASSERT_EQ(items.size(), 2u);
+  ASSERT_EQ(items.size(), 3u);
   const auto tool = std::ranges::find(items, ItemKind::kBuildTool, [](flecs::entity item) { return item.get<Item>().kind; });
   ASSERT_NE(tool, items.end());
   EXPECT_EQ(tool->get<CarriedBy>().cell, kStarterToolCell);
@@ -159,14 +159,14 @@ TEST(HotbarTest, ALeavingPlayersItemsGoWithThem) {
   constexpr uint32_t kGuestId = 7;
   const flecs::entity guest = z13::gameplay::SpawnPlayer(test_world.World(), kGuestId);
   test_world.Tick();
-  ASSERT_EQ(ItemsOf(test_world.World(), kGuestId).size(), 1u);
+  ASSERT_EQ(ItemsOf(test_world.World(), kGuestId).size(), 2u);
 
   guest.destruct();
   test_world.Tick();
 
   EXPECT_TRUE(ItemsOf(test_world.World(), kGuestId).empty());
-  EXPECT_EQ(ItemsOf(test_world.World(), test_world.Player().get<z13::gameplay::Player>().id).size(), 2u)
-      << "the tool and the pass of its post";
+  EXPECT_EQ(ItemsOf(test_world.World(), test_world.Player().get<z13::gameplay::Player>().id).size(), 3u)
+      << "both tools and the pass of its post";
 }
 
 std::string Checkpoint(Z13TestWorld& test_world) {

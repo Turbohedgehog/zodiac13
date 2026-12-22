@@ -37,6 +37,8 @@ constexpr std::size_t kPrototypeRooms = 3;
 constexpr std::size_t kPrototypeEdges = 2;
 constexpr int kHallWidth = 40;  // assets/station/graph/prototype.json
 constexpr int kHallDepth = 24;
+constexpr std::size_t kBoxSegments = 12;
+constexpr std::size_t kMarkerSegments = 12;
 
 const z13::station::OverlayLayer& GraphLayer(Z13TestWorld& test_world) {
   return *test_world.World().get<z13::station::OverlayLayers>().Find(std::string(kLayerName));
@@ -58,19 +60,26 @@ class EditorDisplayTest : public ::testing::Test {
 };
 
 TEST_F(EditorDisplayTest, TheGraphLayerIsRegisteredAndEmptyWhileNotShown) {
-  EXPECT_TRUE(GraphLayer(test_world_).boxes.empty());
+  EXPECT_TRUE(GraphLayer(test_world_).segments.empty());
 }
 
-TEST_F(EditorDisplayTest, ShownItHoldsABoxPerRoomAndPerEdgeAndSaysHowManyProblemsThereAre) {
+TEST_F(EditorDisplayTest, ShownItDrawsRoomWallsMarkersAndLinksAndCountsProblems) {
   Show();
 
   const z13::station::OverlayLayer& layer = GraphLayer(test_world_);
 
-  EXPECT_EQ(layer.boxes.size(), kPrototypeRooms + kPrototypeEdges);
+  EXPECT_TRUE(layer.boxes.empty());
+  EXPECT_EQ(layer.segments.size(), kBoxSegments * (kPrototypeRooms + kPrototypeEdges) +
+                                      kMarkerSegments * kPrototypeRooms + kPrototypeEdges);
+  const Eigen::Vector3f hall_center(20.f, 12.f, 8.f);
+  const Eigen::Vector3f corridor_center(59.5f, 12.f, 7.f);
+  EXPECT_TRUE(std::ranges::any_of(layer.segments, [&](const z13::station::OverlaySegment& segment) {
+    return (segment.a - hall_center).isZero() && (segment.b - corridor_center).isZero();
+  }));
   EXPECT_NE(layer.label.find("3 rooms, 2 edges, 0 problems"), std::string::npos) << layer.label;
 }
 
-TEST_F(EditorDisplayTest, AnEditShowsAtOnceAndAnEdgeWithoutAWallHasNoBox) {
+TEST_F(EditorDisplayTest, AnEditShowsAtOnceAndAnEdgeWithoutAWallHasOnlyALink) {
   ASSERT_TRUE(RunCommand(test_world_, "editor_remove_edge", {{"id", rfl::Generic(std::string("hall-corridor"))}}));
   ASSERT_TRUE(RunCommand(test_world_, "editor_add_edge", {{"id", rfl::Generic(std::string("hall-lab"))},
                                                   {"from", rfl::Generic(std::string("hall"))},
@@ -79,7 +88,9 @@ TEST_F(EditorDisplayTest, AnEditShowsAtOnceAndAnEdgeWithoutAWallHasNoBox) {
 
   const z13::station::OverlayLayer& layer = GraphLayer(test_world_);
 
-  EXPECT_EQ(layer.boxes.size(), kPrototypeRooms + 1) << "the corridor-lab edge only";
+  EXPECT_EQ(layer.segments.size(), kBoxSegments * (kPrototypeRooms + 1) +
+                                      kMarkerSegments * kPrototypeRooms + kPrototypeEdges)
+      << "only the corridor-lab edge has a wall";
   EXPECT_NE(layer.label.find("1 problems"), std::string::npos) << layer.label;
 }
 
@@ -88,7 +99,7 @@ TEST_F(EditorDisplayTest, TheLayerEmptiesWhenItIsSteppedPast) {
   test_world_.World().get_mut<z13::station::OverlayLayers>().shown.reset();
   test_world_.Tick();
 
-  EXPECT_TRUE(GraphLayer(test_world_).boxes.empty());
+  EXPECT_TRUE(GraphLayer(test_world_).segments.empty());
 }
 
 const z13::editor::EditorItemView& RoomOf(Z13TestWorld& test_world, std::string_view id) {

@@ -17,6 +17,10 @@
 #include "station_graph/graph_editor.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include <z13/components/station/block_spec.h>
 #include <format>
 #include <utility>
 
@@ -98,6 +102,78 @@ z13::Status GraphEditor::RemoveNode(std::string_view id) {
     }
     graph.nodes.erase(graph.nodes.begin() + static_cast<std::ptrdiff_t>(*index));
     std::erase_if(graph.edges, [id](const Edge& edge) { return edge.from == id || edge.to == id; });
+    return {};
+  });
+}
+
+z13::Status GraphEditor::SetNodeSection(std::string_view id, std::string_view section) {
+  return Edit([id, section](Graph& graph) -> z13::Status {
+    if (!IsSectionPreset(section)) {
+      return std::unexpected("unknown section preset");
+    }
+    const auto node = FindNode(graph, id);
+    if (!node) {
+      return std::unexpected(std::format("no room '{}'", id));
+    }
+    graph.nodes[*node].section = section;
+    return {};
+  });
+}
+
+z13::Status GraphEditor::SetFrameGravity(std::string_view node_id, int axis, double value) {
+  return Edit([node_id, axis, value](Graph& graph) -> z13::Status {
+    constexpr double kMaxGravity = 100.;
+    if (axis < 0 || axis >= 3 || !std::isfinite(value) || std::abs(value) > kMaxGravity) {
+      return std::unexpected("gravity needs an axis from 0 to 2 and a value between -100 and 100 m/s²");
+    }
+    const auto node = FindNode(graph, node_id);
+    if (!node) {
+      return std::unexpected(std::format("no room '{}'", node_id));
+    }
+    const std::string frame_id = graph.nodes[*node].frame;
+    if (graph.frames.empty()) {
+      if (frame_id != kDefaultFrameId) {
+        return std::unexpected("unknown implicit frame");
+      }
+      // Give the implicit grid a gravity volume enclosing every room. Shift its origin and local Z together
+      // so the rooms retain their world positions and the volume extends below the lowest floor.
+      constexpr double cell = station::kCellSize;
+      double xmin = std::numeric_limits<double>::infinity(), ymin = xmin;
+      double xmax = -xmin, ymax = -xmin, zmin = xmin, zmax = -xmin;
+      for (const Node& room : graph.nodes) {
+        xmin = std::min(xmin, double(room.box.origin.x()));
+        ymin = std::min(ymin, double(room.box.origin.y()));
+        xmax = std::max(xmax, double(room.box.origin.x()) + room.box.size.x());
+        ymax = std::max(ymax, double(room.box.origin.y()) + room.box.size.y());
+        zmin = std::min(zmin, double(room.box.origin.z()));
+        zmax = std::max(zmax, double(room.box.origin.z()) + 256.);
+      }
+      const double shift = zmin - 1.;
+      if (shift < std::numeric_limits<int>::min() || shift > std::numeric_limits<int>::max()) {
+        return std::unexpected("room elevation is outside the supported range");
+      }
+      for (Node& room : graph.nodes) {
+        const double z = double(room.box.origin.z()) - shift;
+        if (z > std::numeric_limits<int>::max()) {
+          return std::unexpected("room elevation is outside the supported range");
+        }
+        room.box.origin.z() = static_cast<int>(z);
+      }
+      GraphFrame frame;
+      frame.id = frame_id;
+      frame.origin[2] = shift * cell;
+      frame.height = (zmax - shift) * cell;
+      frame.footprint = {{{(xmin - 1) * cell, (ymin - 1) * cell},
+                          {(xmax + 1) * cell, (ymin - 1) * cell},
+                          {(xmax + 1) * cell, (ymax + 1) * cell},
+                          {(xmin - 1) * cell, (ymax + 1) * cell}}};
+      graph.frames.push_back(std::move(frame));
+    }
+    const auto frame = std::ranges::find(graph.frames, frame_id, &GraphFrame::id);
+    if (frame == graph.frames.end()) {
+      return std::unexpected(std::format("unknown frame '{}'", frame_id));
+    }
+    frame->gravity[axis] = value;
     return {};
   });
 }

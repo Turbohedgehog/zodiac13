@@ -90,6 +90,15 @@ std::optional<Hit> NearestRoom(const Graph& graph, const PropertySchema& schema,
 
 }  // namespace
 
+std::optional<Pick> PickRoomAlong(const Graph& graph, const PropertySchema& schema, const Eigen::Vector3f& origin,
+                                  const Eigen::Vector3f& direction, std::optional<float> ceiling_cells) {
+  const auto room = NearestRoom(graph, schema, origin, direction, ceiling_cells);
+  if (!room) {
+    return std::nullopt;
+  }
+  return Pick {.kind = PickKind::kRoom, .id = room->room->id, .distance = room->crossing.entry};
+}
+
 std::optional<Pick> PickAlong(const Graph& graph, const PropertySchema& schema, const Eigen::Vector3f& origin,
                               const Eigen::Vector3f& direction, std::optional<float> ceiling_cells) {
   const auto room = NearestRoom(graph, schema, origin, direction, ceiling_cells);

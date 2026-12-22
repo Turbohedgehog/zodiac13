@@ -79,9 +79,9 @@ bool IsSwitchedOn(const z13::input::ActionListener& listener, const std::optiona
   return value && value->IsSwitchedOn();
 }
 
-// The one item a player is given in the tick it joins.
 constexpr uint32_t kStarterToolIndex = 0;
 constexpr uint32_t kStarterPassIndex = 1;
+constexpr uint32_t kStationGraphToolIndex = 3;
 
 void GiveStarterKit(flecs::entity player, const Player& owner) {
   flecs::world world = player.world();
@@ -99,6 +99,10 @@ void GiveStarterKit(flecs::entity player, const Player& owner) {
         .set(CarriedBy {.player_id = owner.id, .cell = kStarterPassCell})
         .set(Pass {.access = role->access});
   }
+  world.entity(z13::gameplay::SpawnName("Item", stamp, kStationGraphToolIndex).c_str())
+      .add<z13::flecs_tools::StateEntity>()
+      .set(Item {.kind = ItemKind::kStationGraphTool})
+      .set(CarriedBy {.player_id = owner.id, .cell = kStationGraphToolCell});
   player.add<StarterKitGiven>();
   // SpawnPlayer gives every player one; a player made otherwise (an older save) gets it here.
   if (!player.has<Hotbar>()) {
@@ -219,6 +223,16 @@ void RegisterSystems(flecs::world world) {
       .write<StarterKitGiven>()
       .write<Hotbar>()
       .each(GiveStarterKit);
+
+  world.system<const Item>("InventorySystem::GraphToolCaption")
+      .with<CarriedBy>()
+      .kind<z13::input::ClearActionFramePhase>()
+      .write<ItemCaption>()
+      .each([](flecs::entity item, const Item& kind) {
+        if (kind.kind == ItemKind::kStationGraphTool && !item.has<ItemCaption>()) {
+          item.set(ItemCaption {.text = "Station graph"});
+        }
+      });
 
   const ItemQuery items = world.query_builder<const Item, const CarriedBy>("InventorySystem::Items").build();
 

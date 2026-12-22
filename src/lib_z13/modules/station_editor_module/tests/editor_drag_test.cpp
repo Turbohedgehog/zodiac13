@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <string>
 
+#include <station_graph/graph_drag.h>
 #include <z13/components/editor/editor_camera.h>
 #include <z13/components/editor/editor_drag.h>
 #include <z13/components/editor/editor_view.h>
@@ -44,6 +45,8 @@ constexpr float kScreenHeight = 600.f;
 constexpr int kCenterX = 500;
 constexpr int kCenterY = 300;
 constexpr int kDragPixels = 100;
+constexpr std::size_t kBoxSegments = 12;
+constexpr z13::Rgba kPreviewColor {255, 160, 40, 255};
 
 rfl::Generic Str(std::string value) {
   return rfl::Generic(std::move(value));
@@ -92,7 +95,9 @@ TEST_F(EditorDragTest, DraggingThePickedRoomPreviewsWhereItLandsAndTheReleaseMov
   ASSERT_NE(Picked(), nullptr);
   const std::string id = Picked()->id;
   const Eigen::Vector3i before = Picked()->box->origin;
-  const std::size_t boxes = test_world_.World().get<z13::station::OverlayLayers>().Find(std::string(kLayerName))->boxes.size();
+  const auto* layer = test_world_.World().get<z13::station::OverlayLayers>().Find(std::string(kLayerName));
+  ASSERT_NE(layer, nullptr);
+  const std::size_t segments = layer->segments.size();
 
   test_world_.EmitInput(z13::input::MousePos {kCenterX + kDragPixels, kCenterY});
   test_world_.Tick();
@@ -100,7 +105,18 @@ TEST_F(EditorDragTest, DraggingThePickedRoomPreviewsWhereItLandsAndTheReleaseMov
   EXPECT_TRUE(Drag().active);
   EXPECT_EQ(Drag().room, id);
   EXPECT_FALSE(Drag().offset_cells.isZero());
-  EXPECT_EQ(test_world_.World().get<z13::station::OverlayLayers>().Find(std::string(kLayerName))->boxes.size(), boxes + 1);
+  const auto& preview_layer = *test_world_.World().get<z13::station::OverlayLayers>().Find(std::string(kLayerName));
+  EXPECT_EQ(preview_layer.segments.size(), segments + kBoxSegments);
+  const auto& room = *Picked()->box;
+  const auto preview = z13::editor::graph::Dragged({.origin = room.origin, .size = room.size},
+      {Drag().low_follows, Drag().high_follows}, Drag().offset_cells);
+  const Eigen::Vector3f low = preview.origin.cast<float>();
+  const Eigen::Vector3f along_x = low + Eigen::Vector3f(static_cast<float>(preview.size.x()), 0.f, 0.f);
+  EXPECT_TRUE(std::ranges::any_of(preview_layer.segments, [&](const z13::station::OverlaySegment& segment) {
+    return segment.color == kPreviewColor &&
+           (((segment.a - low).isZero() && (segment.b - along_x).isZero()) ||
+            ((segment.b - low).isZero() && (segment.a - along_x).isZero()));
+  }));
 
   const Eigen::Vector2i offset = Drag().offset_cells;
   Release(kCenterX + kDragPixels, kCenterY);

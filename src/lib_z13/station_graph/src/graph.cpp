@@ -20,6 +20,11 @@
 
 namespace z13::editor::graph {
 
+bool IsSectionPreset(std::string_view section) {
+  return std::ranges::find(kSectionPresets, section) != kSectionPresets.end();
+}
+
+
 namespace {
 
 template <typename Items>

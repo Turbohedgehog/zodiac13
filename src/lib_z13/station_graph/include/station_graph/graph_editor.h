@@ -44,6 +44,8 @@ class GraphEditor {
 
   z13::Status AddRoom(Node room);
   z13::Status RemoveNode(std::string_view id);
+  z13::Status SetNodeSection(std::string_view id, std::string_view section);
+  z13::Status SetFrameGravity(std::string_view node_id, int axis, double value);
   z13::Status SetRoomBox(std::string_view id, const RoomBox& box);
   z13::Status SetNodeProperty(std::string_view id, std::string_view name, PropertyValue value);
   z13::Status AddEdge(Edge edge);

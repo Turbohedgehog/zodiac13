@@ -47,7 +47,7 @@ void DrawBrushPreview(
 
 // The room overlay (F4) and the layer a module publishes (F6), as wireframes.
 void DrawRoomOverlay(const flecs::world& world);
-void DrawLayerOverlay(const flecs::world& world);
+void DrawLayerOverlay(const flecs::world& world, int viewport_height);
 
 // The lines the brushes' previews carry (a wall's stick and the arrow along its axis).
 void DrawBrushLines(const BrushQuery& brushes);

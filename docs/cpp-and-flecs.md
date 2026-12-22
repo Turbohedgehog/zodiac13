@@ -62,6 +62,7 @@ A plugin never includes another plugin's headers (CI's `check_plugin_includes.py
 - Reference members are `std::reference_wrapper`, not `T&`.
 - Library code (`lib_core`, module libraries) returns errors through `std::expected`; only systems, observers and the launcher log them.
 - Default member initializers (every member, pointers included: `ecs_world_t* world_ {};`): use brace-init (`int x {};`, `bool y {};`) instead of `= 0`/`= false`; for Eigen members use `Type::Zero()` instead of `{0.f, 0.f}`.
+- Keep project-owned functions to five parameters where practical. When a function needs more, group parameters that describe the same operation into a named struct. Keep externally imposed signatures intact.
 - Don't expose `void*` or raw-pointer-plus-count pairs in APIs. Forward-declare the concrete type instead of erasing it to `void*`, and return a standard container/view (e.g. `const std::vector<T>&`, `std::span<T>`) instead of a pointer-and-length out-parameter.
 
 ### Data, containers and names

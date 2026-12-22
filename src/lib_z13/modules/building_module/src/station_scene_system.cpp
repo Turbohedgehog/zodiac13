@@ -40,6 +40,7 @@
 #include <z13/components/station/lift.h>
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/station/station_mode.h>
+#include <station_graph/graph_assets.h>
 #include <primitives/blueprint.h>
 #include <primitives/palette.h>
 #include <primitives/station_assets.h>
@@ -116,11 +117,15 @@ void PopulateStationScene(
     const BlockPalette& palette,
     const BuildingTuning& tuning,
     const z13::Assets& assets) {
+  flecs::world world = e.world();
+  {
+    const z13::ImmediateScope immediate(world);
+    world.set<z13::station::StationGraphIdentity>({});
+  }
   const auto& scene = choice.scene;
   if (!scene) {
     return;
   }
-  flecs::world world = e.world();
   const std::filesystem::path file = z13::building::primitives::BlueprintFile(*scene);
   const auto json = assets.source.ReadAsset(file);
   const auto blocks = json.and_then([&palette](const std::string& text) {
@@ -225,6 +230,9 @@ void PopulateStationScene(
           .add<z13::flecs_tools::StateEntity>()
           .set(z13::station::GravityZoneVertex {.zone = zone.id, .index = static_cast<uint32_t>(i), .point = footprint[i]});
     }
+  }
+  if (assets.source.ReadAsset(z13::editor::graph::GraphFile(*scene))) {
+    world.set(z13::station::StationGraphIdentity {.name = *scene});
   }
   if (json.and_then(z13::building::primitives::ParseBlueprintDoorsOpen).value_or(false)) {
     world.set(z13::station::DoorsStartOpen {.open = true});
