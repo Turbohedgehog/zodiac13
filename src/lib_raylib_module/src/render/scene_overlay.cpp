@@ -36,6 +36,7 @@
 
 #include "../tools/math_convert.h"
 #include "block_checker.h"
+#include "overlay_geometry.h"
 
 namespace z13::raylib {
 
@@ -64,155 +65,32 @@ void DrawBlock(const SingleBlockDrawing& drawing, const z13::station::Block& blo
 constexpr std::array kAxisBits {1, 2, 4};
 constexpr int kBoxCorners = 1 << kAxisBits.size();
 
-// Plain floats, not Eigen: a Debug build keeps every Eigen temporary, and a station has thousands of boxes.
-struct Corner {
-  float x {};
-  float y {};
-  float z {};
-};
-
 // The 12 edges of a box in world coordinates, straight into the line batch: no matrix
 // stack, whose state this renderer sets by hand (BeginScene3D).
-void AddBoxEdges(const Corner& low, const Corner& high) {
+void AddBoxEdges(const Eigen::Vector3f& low, const Eigen::Vector3f& high) {
   const auto corner = [&](int index) {
-    return Corner {(index & kAxisBits[0]) != 0 ? high.x : low.x, (index & kAxisBits[1]) != 0 ? high.y : low.y,
-                   (index & kAxisBits[2]) != 0 ? high.z : low.z};
+    return Eigen::Vector3f {(index & kAxisBits[0]) != 0 ? high.x() : low.x(), (index & kAxisBits[1]) != 0 ? high.y() : low.y(),
+                   (index & kAxisBits[2]) != 0 ? high.z() : low.z()};
   };
   // Corners differing in exactly one bit are joined.
   for (int index = 0; index < kBoxCorners; ++index) {
     for (const int bit : kAxisBits) {
       if ((index & bit) == 0) {
-        const Corner from = corner(index);
-        const Corner to = corner(index | bit);
-        rlVertex3f(from.x, from.y, from.z);
-        rlVertex3f(to.x, to.y, to.z);
+        const Eigen::Vector3f from = corner(index);
+        const Eigen::Vector3f to = corner(index | bit);
+        rlVertex3f(from.x(), from.y(), from.z());
+        rlVertex3f(to.x(), to.y(), to.z());
       }
     }
   }
 }
 
-Corner TransformPoint(const Matrix& m, Corner p) {
-  return {m.m0 * p.x + m.m4 * p.y + m.m8 * p.z + m.m12,
-          m.m1 * p.x + m.m5 * p.y + m.m9 * p.z + m.m13,
-          m.m2 * p.x + m.m6 * p.y + m.m10 * p.z + m.m14};
-}
-
-Corner MixPoint(Corner a, Corner b, float t) {
-  return {a.x + t * (b.x - a.x), a.y + t * (b.y - a.y), a.z + t * (b.z - a.z)};
-}
-
-bool FinitePoint(Corner p) {
-  return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
-}
-
-struct Ribbon {
-  std::array<Corner, 6> vertices;
-  std::array<unsigned char, 4> color;
-};
-
-// Keep ribbon width constant in screen pixels as the endpoints move in depth.
-void PrepareWideSegments(std::span<const z13::station::OverlaySegment> segments, int height,
-                         std::vector<Ribbon>& ribbons) {
-  ribbons.clear();
-  const Matrix view = rlGetMatrixModelview();
-  const Matrix projection = rlGetMatrixProjection();
-  constexpr float kHalfWidthPixels = 1.5f;
-  constexpr float kNearPlanePadding = 0.01f;
-  constexpr float kShortSegmentWidthFraction = 0.7f;
-  constexpr float kMinLength = 1e-6f;
-  constexpr float cell = z13::station::kCellSize;
-  const float scale = height * projection.m5;
-  const float near_depth = static_cast<float>(rlGetCullDistanceNear()) * (1.f + kNearPlanePadding);
-  if (height <= 0 || !std::isfinite(scale) || scale <= z13::math::kEpsilon ||
-      !std::isfinite(near_depth) || near_depth <= z13::math::kEpsilon) {
-    return;
-  }
-
-  const Eigen::Matrix4f view_matrix = RaylibToEigenMatrix(view);
-  const float determinant = view_matrix.determinant();
-  if (!view_matrix.allFinite() || !std::isfinite(determinant) || std::abs(determinant) <= z13::math::kEpsilon) {
-    return;
-  }
-  const Matrix inverse = MatrixInvert(view);
-  const float pixel_scale = 2.f * kHalfWidthPixels / scale;
-  const bool symmetric_perspective = projection.m11 == -1.f && projection.m15 == 0.f &&
-                                     projection.m8 == 0.f && projection.m9 == 0.f &&
-                                     std::isfinite(projection.m0) && projection.m0 > z13::math::kEpsilon &&
-                                     projection.m5 > z13::math::kEpsilon;
-  const float x_limit = symmetric_perspective ? 1.f / projection.m0 + pixel_scale : 0.f;
-  const float y_limit = symmetric_perspective ? 1.f / projection.m5 + pixel_scale : 0.f;
-  const auto world = [&](Corner p) { return TransformPoint(inverse, p); };
-  const auto view_point = [&](const Eigen::Vector3f& p) {
-    return TransformPoint(view, {p.x() * cell, p.y() * cell, p.z() * cell});
-  };
-  ribbons.reserve(segments.size());
-  for (const auto& segment : segments) {
-    Corner a = view_point(segment.a), b = view_point(segment.b);
-    if (!FinitePoint(a) || !FinitePoint(b) || (-a.z < near_depth && -b.z < near_depth)) {
-      continue;
-    }
-    if (-a.z < near_depth) {
-      const float dz = b.z - a.z;
-      if (!std::isfinite(dz) || std::abs(dz) <= z13::math::kEpsilon) {
-        continue;
-      }
-      a = MixPoint(a, b, (-near_depth - a.z) / dz);
-    }
-    if (-b.z < near_depth) {
-      const float dz = a.z - b.z;
-      if (!std::isfinite(dz) || std::abs(dz) <= z13::math::kEpsilon) {
-        continue;
-      }
-      b = MixPoint(b, a, (-near_depth - b.z) / dz);
-    }
-    if (!FinitePoint(a) || !FinitePoint(b) || -a.z <= z13::math::kEpsilon || -b.z <= z13::math::kEpsilon) {
-      continue;
-    }
-    if (symmetric_perspective) {
-      const float x_limit_a = -a.z * x_limit;
-      const float x_limit_b = -b.z * x_limit;
-      const float y_limit_a = -a.z * y_limit;
-      const float y_limit_b = -b.z * y_limit;
-      if ((a.x < -x_limit_a && b.x < -x_limit_b) || (a.x > x_limit_a && b.x > x_limit_b) ||
-          (a.y < -y_limit_a && b.y < -y_limit_b) || (a.y > y_limit_a && b.y > y_limit_b)) {
-        continue;
-      }
-    }
-    const float dx = b.x / -b.z - a.x / -a.z;
-    const float dy = b.y / -b.z - a.y / -a.z;
-    const float length = std::sqrt(dx * dx + dy * dy);
-    if (!std::isfinite(length)) {
-      continue;
-    }
-    Ribbon ribbon {.color = {segment.color[0], segment.color[1], segment.color[2], segment.color[3]}};
-    auto& v = ribbon.vertices;
-    if (length < std::max(kMinLength, pixel_scale * kShortSegmentWidthFraction)) {
-      const Corner center = MixPoint(a, b, 0.5f);
-      const float r = pixel_scale * -center.z;
-      const Corner right = world({center.x + r, center.y, center.z});
-      const Corner top = world({center.x, center.y + r, center.z});
-      const Corner left = world({center.x - r, center.y, center.z});
-      const Corner bottom = world({center.x, center.y - r, center.z});
-      v = {right, top, left, right, left, bottom};
-    } else {
-      const float nx = -dy / length * pixel_scale, ny = dx / length * pixel_scale;
-      const float ar = -a.z, br = -b.z;
-      const Corner am = world({a.x - nx * ar, a.y - ny * ar, a.z});
-      const Corner ap = world({a.x + nx * ar, a.y + ny * ar, a.z});
-      const Corner bm = world({b.x - nx * br, b.y - ny * br, b.z});
-      const Corner bp = world({b.x + nx * br, b.y + ny * br, b.z});
-      v = {am, bm, bp, am, bp, ap};
-    }
-    ribbons.push_back(ribbon);
-  }
-}
-
-void SubmitWideSegments(std::span<const Ribbon> ribbons) {
+void SubmitWideSegments(std::span<const overlay::Ribbon> ribbons) {
   rlBegin(RL_TRIANGLES);
   for (const auto& ribbon : ribbons) {
     rlColor4ub(ribbon.color[0], ribbon.color[1], ribbon.color[2], ribbon.color[3]);
-    for (const Corner p : ribbon.vertices) {
-      rlVertex3f(p.x, p.y, p.z);
+    for (const Eigen::Vector3f& p : ribbon.vertices) {
+      rlVertex3f(p.x(), p.y(), p.z());
     }
   }
   rlEnd();
@@ -231,9 +109,9 @@ void DrawOverlayLines(std::span<const z13::station::OverlayBox> boxes,
   constexpr float kCell = z13::station::kCellSize;
   for (const z13::station::OverlayBox& box : boxes) {
     rlColor4ub(box.color[0], box.color[1], box.color[2], box.color[3]);
-    const Corner low {static_cast<float>(box.min.x()) * kCell, static_cast<float>(box.min.y()) * kCell,
+    const Eigen::Vector3f low {static_cast<float>(box.min.x()) * kCell, static_cast<float>(box.min.y()) * kCell,
                       static_cast<float>(box.min.z()) * kCell};
-    const Corner high {static_cast<float>(box.min.x() + box.extent.x()) * kCell,
+    const Eigen::Vector3f high {static_cast<float>(box.min.x() + box.extent.x()) * kCell,
                        static_cast<float>(box.min.y() + box.extent.y()) * kCell,
                        static_cast<float>(box.min.z() + box.extent.z()) * kCell};
     AddBoxEdges(low, high);
@@ -247,8 +125,11 @@ void DrawOverlayLines(std::span<const z13::station::OverlayBox> boxes,
   }
   rlEnd();
   if (viewport_height > 0 && !segments.empty()) {
-    static thread_local std::vector<Ribbon> ribbons;
-    PrepareWideSegments(segments, viewport_height, ribbons);
+    static thread_local std::vector<overlay::Ribbon> ribbons;
+    const Eigen::Matrix4f view = RaylibToEigenMatrix(rlGetMatrixModelview());
+    const Eigen::Matrix4f projection = RaylibToEigenMatrix(rlGetMatrixProjection());
+    const overlay::View camera {view, projection, viewport_height, static_cast<float>(rlGetCullDistanceNear())};
+    overlay::PrepareWideSegments(segments, camera, ribbons);
     SubmitWideSegments(ribbons);
   }
   rlDrawRenderBatchActive();
