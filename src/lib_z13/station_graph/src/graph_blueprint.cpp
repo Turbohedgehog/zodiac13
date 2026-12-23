@@ -208,16 +208,16 @@ Status StitchJunctions(BlueprintGridPart& part) {
   return {};
 }
 
-void AddSlabs(BlueprintGridPart& result, Slabs slabs, const building::primitives::Primitive& floor) {
+void AddSlabs(BlueprintGridPart& result, Slabs slabs, const building::primitives::Primitive& floor, int max_block_cells) {
   for (auto& [z, cells] : slabs) {
     while (!cells.empty()) {
       const auto [y, x] = *cells.begin();
       int width = 1;
-      while (width < floor.max_size.x() && cells.contains({y, x + width})) {
+      while (width < std::min(floor.max_size.x(), max_block_cells) && cells.contains({y, x + width})) {
         ++width;
       }
       int depth = 1;
-      for (; depth < floor.max_size.y(); ++depth) {
+      for (; depth < std::min(floor.max_size.y(), max_block_cells); ++depth) {
         bool full = true;
         for (int dx = 0; dx < width; ++dx) {
           full = full && cells.contains({y + depth, x + dx});
@@ -271,7 +271,10 @@ std::expected<station::Grid, std::string> GraphGrid(const Graph& graph) {
 }
 
 std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
-    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette) {
+    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette, int max_block_cells) {
+  if (max_block_cells < 1) {
+    return std::unexpected("the block cell limit must be positive");
+  }
   const auto grid = GraphGrid(graph);
   if (!grid) {
     return std::unexpected(grid.error());
@@ -409,14 +412,6 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
       if (side.hidden) {
         continue;
       }
-      const WallGeometry& wall = side.wall;
-      const int across = wall.node_a[1 - side.along] + std::min(0, wall.thickness);
-      for (auto layer = ceilings.lower_bound(wall.node_a.z());
-           layer != ceilings.end() && layer->first < wall.node_a.z() + wall.stick_a.length; ++layer) {
-        for (int along = wall.node_a[side.along]; along < wall.node_b[side.along]; ++along) {
-          layer->second.erase(side.along == 0 ? Cell{across, along} : Cell{along, across});
-        }
-      }
       if (const auto added = AddWall(result, side); !added) {
         return std::unexpected(added.error());
       }
@@ -427,8 +422,10 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
       return std::unexpected(stitched.error());
     }
   }
-  AddSlabs(result, std::move(floors), floor->get());
-  AddSlabs(result, std::move(ceilings), floor->get());
+  result.generated_slabs.begin = result.blocks.size();
+  AddSlabs(result, std::move(floors), floor->get(), max_block_cells);
+  AddSlabs(result, std::move(ceilings), floor->get(), max_block_cells);
+  result.generated_slabs.end = result.blocks.size();
   return result;
 }
 

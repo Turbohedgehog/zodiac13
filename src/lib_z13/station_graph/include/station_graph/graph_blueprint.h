@@ -26,6 +26,6 @@ namespace z13::editor::graph {
 std::expected<station::Grid, std::string> GraphGrid(const Graph& graph);
 
 std::expected<building::primitives::BlueprintGridPart, std::string> BuildGraphBlueprint(
-    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette);
+    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette, int max_block_cells);
 
 }  // namespace z13::editor::graph

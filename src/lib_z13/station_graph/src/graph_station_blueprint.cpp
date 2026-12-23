@@ -41,7 +41,7 @@ void Append(std::vector<Item>& output, std::vector<Item> items) {
 
 }  // namespace
 
-std::expected<SceneBlueprint, std::string> CompileStationGraph(std::string_view text, const primitives::Palette& palette) {
+std::expected<SceneBlueprint, std::string> CompileStationGraph(std::string_view text, const primitives::Palette& palette, int max_block_cells) {
   const auto source = ParseGraph(text);
   if (!source) {
     return std::unexpected(source.error());
@@ -50,7 +50,7 @@ std::expected<SceneBlueprint, std::string> CompileStationGraph(std::string_view 
   if (!schema) {
     return std::unexpected(schema.error());
   }
-  auto main = BuildGraphBlueprint(*source, *schema, palette);
+  auto main = BuildGraphBlueprint(*source, *schema, palette, max_block_cells);
   if (!main) {
     return std::unexpected(main.error());
   }

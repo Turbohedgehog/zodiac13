@@ -20,6 +20,7 @@
 #include <array>
 #include <cmath>
 #include <span>
+#include <vector>
 
 #include <raylib.h>
 #include <raymath.h>
@@ -90,107 +91,129 @@ void AddBoxEdges(const Corner& low, const Corner& high) {
   }
 }
 
-// Draw a screen-width ribbon for each segment. Hardware line widths vary by driver and a
-// one-pixel line can disappear between pixels when the camera moves.
-void DrawWideSegments(std::span<const z13::station::OverlaySegment> segments, int viewport_height) {
-  if (segments.empty()) {
-    return;
-  }
-  const Eigen::Matrix4f view = RaylibToEigenMatrix(rlGetMatrixModelview());
-  const Eigen::Matrix4f projection = RaylibToEigenMatrix(rlGetMatrixProjection());
-  const float determinant = view.determinant();
-  if (!view.allFinite() || !std::isfinite(determinant) || std::abs(determinant) <= z13::math::kEpsilon) {
-    return;
-  }
-  const Eigen::Matrix4f inverse_view = view.inverse();
-  if (!inverse_view.allFinite()) {
-    return;
-  }
+Corner TransformPoint(const Matrix& m, Corner p) {
+  return {m.m0 * p.x + m.m4 * p.y + m.m8 * p.z + m.m12,
+          m.m1 * p.x + m.m5 * p.y + m.m9 * p.z + m.m13,
+          m.m2 * p.x + m.m6 * p.y + m.m10 * p.z + m.m14};
+}
+
+Corner MixPoint(Corner a, Corner b, float t) {
+  return {a.x + t * (b.x - a.x), a.y + t * (b.y - a.y), a.z + t * (b.z - a.z)};
+}
+
+bool FinitePoint(Corner p) {
+  return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
+struct Ribbon {
+  std::array<Corner, 6> vertices;
+  std::array<unsigned char, 4> color;
+};
+
+// Keep ribbon width constant in screen pixels as the endpoints move in depth.
+void PrepareWideSegments(std::span<const z13::station::OverlaySegment> segments, int height,
+                         std::vector<Ribbon>& ribbons) {
+  ribbons.clear();
+  const Matrix view = rlGetMatrixModelview();
+  const Matrix projection = rlGetMatrixProjection();
   constexpr float kHalfWidthPixels = 1.5f;
-  if (viewport_height <= 0 || !std::isfinite(projection(1, 1)) || projection(1, 1) <= z13::math::kEpsilon) {
-    return;
-  }
-  const float projection_scale = viewport_height * projection(1, 1);
-  if (!std::isfinite(projection_scale) || projection_scale <= z13::math::kEpsilon) {
-    return;
-  }
-  const float pixel_scale = 2.f * kHalfWidthPixels / projection_scale;
-  // Clip slightly beyond the near plane to keep projected vertices in front of it.
   constexpr float kNearPlanePadding = 0.01f;
-  const float near_depth = static_cast<float>(rlGetCullDistanceNear()) * (1.f + kNearPlanePadding);
-  if (!std::isfinite(near_depth) || near_depth <= z13::math::kEpsilon) {
-    return;
-  }
-  // Short projected segments become a mark before their direction is normalized.
   constexpr float kShortSegmentWidthFraction = 0.7f;
   constexpr float kMinLength = 1e-6f;
   constexpr float cell = z13::station::kCellSize;
-  const auto to_view = [&](const Eigen::Vector3f& point) -> Eigen::Vector3f {
-    return (view * (point * cell).homogeneous()).head<3>();
+  const float scale = height * projection.m5;
+  const float near_depth = static_cast<float>(rlGetCullDistanceNear()) * (1.f + kNearPlanePadding);
+  if (height <= 0 || !std::isfinite(scale) || scale <= z13::math::kEpsilon ||
+      !std::isfinite(near_depth) || near_depth <= z13::math::kEpsilon) {
+    return;
+  }
+
+  const Eigen::Matrix4f view_matrix = RaylibToEigenMatrix(view);
+  const float determinant = view_matrix.determinant();
+  if (!view_matrix.allFinite() || !std::isfinite(determinant) || std::abs(determinant) <= z13::math::kEpsilon) {
+    return;
+  }
+  const Matrix inverse = MatrixInvert(view);
+  const float pixel_scale = 2.f * kHalfWidthPixels / scale;
+  const bool symmetric_perspective = projection.m11 == -1.f && projection.m15 == 0.f &&
+                                     projection.m8 == 0.f && projection.m9 == 0.f &&
+                                     std::isfinite(projection.m0) && projection.m0 > z13::math::kEpsilon &&
+                                     projection.m5 > z13::math::kEpsilon;
+  const float x_limit = symmetric_perspective ? 1.f / projection.m0 + pixel_scale : 0.f;
+  const float y_limit = symmetric_perspective ? 1.f / projection.m5 + pixel_scale : 0.f;
+  const auto world = [&](Corner p) { return TransformPoint(inverse, p); };
+  const auto view_point = [&](const Eigen::Vector3f& p) {
+    return TransformPoint(view, {p.x() * cell, p.y() * cell, p.z() * cell});
   };
-  const auto vertex = [&](const Eigen::Vector3f& point) {
-    const Eigen::Vector3f world = (inverse_view * point.homogeneous()).head<3>();
-    rlVertex3f(world.x(), world.y(), world.z());
-  };
-  rlBegin(RL_TRIANGLES);
+  ribbons.reserve(segments.size());
   for (const auto& segment : segments) {
-    Eigen::Vector3f a = to_view(segment.a);
-    Eigen::Vector3f b = to_view(segment.b);
-    if (!a.allFinite() || !b.allFinite()) {
+    Corner a = view_point(segment.a), b = view_point(segment.b);
+    if (!FinitePoint(a) || !FinitePoint(b) || (-a.z < near_depth && -b.z < near_depth)) {
       continue;
     }
-    if (-a.z() < near_depth && -b.z() < near_depth) {
-      continue;
-    }
-    if (-a.z() < near_depth) {
-      const float depth_delta = b.z() - a.z();
-      if (!std::isfinite(depth_delta) || std::abs(depth_delta) <= z13::math::kEpsilon) {
+    if (-a.z < near_depth) {
+      const float dz = b.z - a.z;
+      if (!std::isfinite(dz) || std::abs(dz) <= z13::math::kEpsilon) {
         continue;
       }
-      a = a + ((-near_depth - a.z()) / depth_delta) * (b - a);
+      a = MixPoint(a, b, (-near_depth - a.z) / dz);
     }
-    if (-b.z() < near_depth) {
-      const float depth_delta = a.z() - b.z();
-      if (!std::isfinite(depth_delta) || std::abs(depth_delta) <= z13::math::kEpsilon) {
+    if (-b.z < near_depth) {
+      const float dz = a.z - b.z;
+      if (!std::isfinite(dz) || std::abs(dz) <= z13::math::kEpsilon) {
         continue;
       }
-      b = b + ((-near_depth - b.z()) / depth_delta) * (a - b);
+      b = MixPoint(b, a, (-near_depth - b.z) / dz);
     }
-    if (!a.allFinite() || !b.allFinite() || -a.z() <= z13::math::kEpsilon || -b.z() <= z13::math::kEpsilon) {
+    if (!FinitePoint(a) || !FinitePoint(b) || -a.z <= z13::math::kEpsilon || -b.z <= z13::math::kEpsilon) {
       continue;
     }
-    const Eigen::Vector2f delta = b.head<2>() / -b.z() - a.head<2>() / -a.z();
-    const float length = delta.norm();
+    if (symmetric_perspective) {
+      const float x_limit_a = -a.z * x_limit;
+      const float x_limit_b = -b.z * x_limit;
+      const float y_limit_a = -a.z * y_limit;
+      const float y_limit_b = -b.z * y_limit;
+      if ((a.x < -x_limit_a && b.x < -x_limit_b) || (a.x > x_limit_a && b.x > x_limit_b) ||
+          (a.y < -y_limit_a && b.y < -y_limit_b) || (a.y > y_limit_a && b.y > y_limit_b)) {
+        continue;
+      }
+    }
+    const float dx = b.x / -b.z - a.x / -a.z;
+    const float dy = b.y / -b.z - a.y / -a.z;
+    const float length = std::sqrt(dx * dx + dy * dy);
     if (!std::isfinite(length)) {
       continue;
     }
+    Ribbon ribbon {.color = {segment.color[0], segment.color[1], segment.color[2], segment.color[3]}};
+    auto& v = ribbon.vertices;
     if (length < std::max(kMinLength, pixel_scale * kShortSegmentWidthFraction)) {
-      // A segment pointing at the camera or shorter than a pixel still gets a visible mark.
-      const Eigen::Vector3f center = (a + b) * 0.5f;
-      const float radius = pixel_scale * -center.z();
-      const Eigen::Vector3f right = center + Eigen::Vector3f(radius, 0.f, 0.f);
-      const Eigen::Vector3f top = center + Eigen::Vector3f(0.f, radius, 0.f);
-      const Eigen::Vector3f left = center - Eigen::Vector3f(radius, 0.f, 0.f);
-      const Eigen::Vector3f bottom = center - Eigen::Vector3f(0.f, radius, 0.f);
-      rlColor4ub(segment.color[0], segment.color[1], segment.color[2], segment.color[3]);
-      vertex(right);
-      vertex(top);
-      vertex(left);
-      vertex(right);
-      vertex(left);
-      vertex(bottom);
-      continue;
+      const Corner center = MixPoint(a, b, 0.5f);
+      const float r = pixel_scale * -center.z;
+      const Corner right = world({center.x + r, center.y, center.z});
+      const Corner top = world({center.x, center.y + r, center.z});
+      const Corner left = world({center.x - r, center.y, center.z});
+      const Corner bottom = world({center.x, center.y - r, center.z});
+      v = {right, top, left, right, left, bottom};
+    } else {
+      const float nx = -dy / length * pixel_scale, ny = dx / length * pixel_scale;
+      const float ar = -a.z, br = -b.z;
+      const Corner am = world({a.x - nx * ar, a.y - ny * ar, a.z});
+      const Corner ap = world({a.x + nx * ar, a.y + ny * ar, a.z});
+      const Corner bm = world({b.x - nx * br, b.y - ny * br, b.z});
+      const Corner bp = world({b.x + nx * br, b.y + ny * br, b.z});
+      v = {am, bm, bp, am, bp, ap};
     }
-    const Eigen::Vector2f normal(-delta.y() / length, delta.x() / length);
-    const Eigen::Vector3f da(normal.x() * pixel_scale * -a.z(), normal.y() * pixel_scale * -a.z(), 0.f);
-    const Eigen::Vector3f db(normal.x() * pixel_scale * -b.z(), normal.y() * pixel_scale * -b.z(), 0.f);
-    rlColor4ub(segment.color[0], segment.color[1], segment.color[2], segment.color[3]);
-    vertex(a - da);
-    vertex(b - db);
-    vertex(b + db);
-    vertex(a - da);
-    vertex(b + db);
-    vertex(a + da);
+    ribbons.push_back(ribbon);
+  }
+}
+
+void SubmitWideSegments(std::span<const Ribbon> ribbons) {
+  rlBegin(RL_TRIANGLES);
+  for (const auto& ribbon : ribbons) {
+    rlColor4ub(ribbon.color[0], ribbon.color[1], ribbon.color[2], ribbon.color[3]);
+    for (const Corner p : ribbon.vertices) {
+      rlVertex3f(p.x, p.y, p.z);
+    }
   }
   rlEnd();
 }
@@ -216,15 +239,17 @@ void DrawOverlayLines(std::span<const z13::station::OverlayBox> boxes,
     AddBoxEdges(low, high);
   }
   if (viewport_height == 0) {
-    for (const z13::station::OverlaySegment& segment : segments) {
+    for (const auto& segment : segments) {
       rlColor4ub(segment.color[0], segment.color[1], segment.color[2], segment.color[3]);
       rlVertex3f(segment.a.x() * kCell, segment.a.y() * kCell, segment.a.z() * kCell);
       rlVertex3f(segment.b.x() * kCell, segment.b.y() * kCell, segment.b.z() * kCell);
     }
   }
   rlEnd();
-  if (viewport_height > 0) {
-    DrawWideSegments(segments, viewport_height);
+  if (viewport_height > 0 && !segments.empty()) {
+    static thread_local std::vector<Ribbon> ribbons;
+    PrepareWideSegments(segments, viewport_height, ribbons);
+    SubmitWideSegments(ribbons);
   }
   rlDrawRenderBatchActive();
   rlEnableDepthTest();

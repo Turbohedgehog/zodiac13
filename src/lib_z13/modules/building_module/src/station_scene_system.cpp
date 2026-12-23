@@ -15,6 +15,7 @@
  */
 
 #include "station_scene_system.h"
+#include "graph_slab_clipping.h"
 
 #include <algorithm>
 #include <format>
@@ -174,18 +175,21 @@ void PopulateStationScene(
   }
   const bool graph_scene = *scene == primitives::kGraphBuiltScene;
   const auto file = primitives::StationSceneFile(*scene);
-  const auto blueprint = assets.source.ReadAsset(file).and_then([&](const std::string& text) {
-    return graph_scene ? editor::graph::CompileStationGraph(text, palette.palette) : ReadBlueprint(text, palette.palette);
+  auto blueprint = assets.source.ReadAsset(file).and_then([&](const std::string& text) {
+    return graph_scene ? editor::graph::CompileStationGraph(text, palette.palette, tuning.max_block_cells) : ReadBlueprint(text, palette.palette);
   });
   const auto* kinds = world.try_get<z13::conduit::ConduitKinds>();
   std::vector<z13::conduit::Conduit> conduits;
   std::vector<z13::station::Lift> lifts;
   std::vector<z13::kinematic::KinematicBody> cabins;
   // Placement starts only after all grids and auxiliary entities have been validated.
-  const Status valid = blueprint.and_then([&](const SceneBlueprint& data) -> Status {
+  const Status valid = blueprint.and_then([&](SceneBlueprint& data) -> Status {
     const auto panels = BlueprintPanels(data.main.walls, palette.palette, tuning, data.main.openings);
     if (!panels) {
       return std::unexpected(panels.error());
+    }
+    if (graph_scene) {
+      ClipGraphSlabs(data.main, *panels, palette.palette);
     }
     if (const Status lifts_ok = ResolveLifts(data.lifts, palette.palette, lifts, cabins); !lifts_ok) {
       return lifts_ok;

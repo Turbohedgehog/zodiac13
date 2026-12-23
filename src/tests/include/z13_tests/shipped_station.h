@@ -74,7 +74,7 @@ inline std::expected<z13::editor::graph::Graph, std::string> ShippedGraph(std::s
 inline std::expected<z13::building::primitives::SceneBlueprint, std::string> ShippedCompiledGraph(
     std::string_view scene, const z13::building::primitives::Palette& palette) {
   return SourceAssets().ReadAsset(z13::editor::graph::GraphFile(scene)).and_then([&](const std::string& json) {
-    return z13::editor::graph::CompileStationGraph(json, palette);
+    return z13::editor::graph::CompileStationGraph(json, palette, 64);
   });
 }
 

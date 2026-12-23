@@ -49,11 +49,17 @@ std::expected<std::vector<std::vector<z13::station::WallOpening>>, std::string> 
 
 // A grid of a blueprint beside the main one: its pose, and its blocks and walls in its own cells (the blocks name it in
 // `Block::grid`).
+struct GeneratedSlabRange {
+  size_t begin {};
+  size_t end {};
+};
+
 struct BlueprintGridPart {
   z13::station::Grid grid;
   std::vector<z13::station::Block> blocks;
   std::vector<WallGeometry> walls;
   std::vector<std::vector<z13::station::WallOpening>> openings;
+  GeneratedSlabRange generated_slabs;
 };
 
 // The grids of a blueprint in the order it lists them, naming the first whose id is the main grid's or repeats, or

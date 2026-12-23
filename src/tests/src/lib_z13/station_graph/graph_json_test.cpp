@@ -30,6 +30,9 @@
 #include <z13/components/station/grid_pose.h>
 #include <z13_tests/shipped_station.h>
 
+#include "../../../../lib_z13/modules/building_module/src/blueprint_walls.h"
+#include "../../../../lib_z13/modules/building_module/src/graph_slab_clipping.h"
+
 namespace z13::editor::graph {
 namespace {
 
@@ -166,7 +169,7 @@ TEST(GraphBlueprintTest, PrototypeMatchesThePythonBlueprint) {
   ASSERT_TRUE(schema) << schema.error();
   ASSERT_TRUE(palette) << palette.error();
 
-  const auto built = BuildGraphBlueprint(*graph, *schema, *palette);
+  auto built = BuildGraphBlueprint(*graph, *schema, *palette, BuildingTuning {}.max_block_cells);
   const auto blocks = z13::testing::ShippedBlueprint(z13::testing::kPrototypeGraph, *palette);
   const auto walls = z13::testing::ShippedBlueprintWalls(z13::testing::kPrototypeGraph);
   const auto openings = z13::testing::ShippedBlueprintOpenings(z13::testing::kPrototypeGraph);
@@ -188,6 +191,9 @@ TEST(GraphBlueprintTest, PrototypeMatchesThePythonBlueprint) {
     }
     return cells;
   };
+  const auto panels = building::BlueprintPanels(built->walls, *palette, BuildingTuning {}, built->openings);
+  ASSERT_TRUE(panels) << panels.error();
+  building::ClipGraphSlabs(*built, *panels, *palette);
   EXPECT_EQ(occupied(built->blocks), occupied(*blocks));
   ASSERT_EQ(built->walls.size(), walls->size());
   for (std::size_t i = 0; i < walls->size(); ++i) {

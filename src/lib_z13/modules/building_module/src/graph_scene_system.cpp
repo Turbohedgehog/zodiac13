@@ -15,6 +15,7 @@
  */
 
 #include "graph_scene_system.h"
+#include "graph_slab_clipping.h"
 
 #include <algorithm>
 #include <cmath>
@@ -148,7 +149,7 @@ Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const p
   if (!edit.graph.circles.empty()) {
     return std::unexpected("applying circular trajectories requires multi-grid graph placement");
   }
-  const auto blueprint = graph::BuildGraphBlueprint(edit.graph, edit.schema, palette);
+  auto blueprint = graph::BuildGraphBlueprint(edit.graph, edit.schema, palette, building.max_block_cells);
   if (!blueprint) {
     return std::unexpected(blueprint.error());
   }
@@ -159,6 +160,7 @@ Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const p
   if (!panels) {
     return std::unexpected(panels.error());
   }
+  ClipGraphSlabs(*blueprint, *panels, palette);
   if (const auto valid = ValidateBlueprint(blueprint->blocks, palette, building, *panels); !valid) {
     return valid;
   }
