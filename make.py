@@ -6,7 +6,6 @@ from pathlib import Path
 from enum import Enum
 import multiprocessing
 import platform
-import shutil
 from dataclasses import dataclass
 from typing import Optional
 
@@ -46,8 +45,7 @@ def on_off(enabled: bool) -> str:
 
 def generate_build_command(build_type: BuildType, bench: bool = False, profile: bool = False, jobs: int = 0) -> str:
   layout = LAYOUTS[build_type]
-  # Ninja when installed, as for build/: header_width.py reads its dependency log.
-  generator = "-G Ninja " if shutil.which("ninja") and not (layout.build_dir / "CMakeCache.txt").exists() else ""
+  generator = '-G "Visual Studio 18 2026" -A x64 ' if os.name == "nt" else ""
   command = (
     f'cmake {generator}-S "{ROOT}" -B "{layout.build_dir}" -DCMAKE_BUILD_TYPE={build_type.value} '
     f'-DZ13_BUILD_BENCHMARKS={on_off(bench)} -DZ13_PROFILE={on_off(profile)} -DZ13_BIN_DIR="{layout.bin_dir.as_posix()}" && '

@@ -384,12 +384,21 @@ set(Z13_HEAVY_TESTS
     ":HubFreightHangarTest.TheHangarIsAGridWithASealedRoomBehindALobbyJoinedToTheSpineByADoor"
     ":HubDoorsTest.EveryDoorIsPoweredAndShutUntilABodyComes:HubWiringTest.*:HubTechTrunkTest.*:*HubDistrictTechTest.*:HubLiftTest.*")
 string(CONCAT Z13_HEAVY_TESTS ${Z13_HEAVY_TESTS})
-file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/z13_suite_tests_include.cmake CONTENT
+set(suite_include "${CMAKE_CURRENT_BINARY_DIR}/z13_suite_tests_include")
+get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(is_multi_config)
+    set(suite_config_include "${suite_include}-$<CONFIG>.cmake")
+    file(WRITE "${suite_include}.cmake"
+        "include(\"${suite_include}-\${CTEST_CONFIGURATION_TYPE}.cmake\" OPTIONAL)\n")
+else()
+    set(suite_config_include "${suite_include}.cmake")
+endif()
+file(GENERATE OUTPUT "${suite_config_include}" CONTENT
 "include(\"${CMAKE_SOURCE_DIR}/cmake/z13_gtest_suites.cmake\")
 z13_add_gtest_suite_tests(\"$<TARGET_FILE:z13_test_runner>\" \"${Z13_BIN_DIR}/tests\"
     \"${Z13_REAL_NETWORK_TESTS}:${Z13_HEAVY_TESTS}\")
 ")
-set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${CMAKE_CURRENT_BINARY_DIR}/z13_suite_tests_include.cmake)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${suite_include}.cmake")
 gtest_discover_tests(z13_test_runner
     DISCOVERY_MODE PRE_TEST
     WORKING_DIRECTORY ${Z13_BIN_DIR}/tests

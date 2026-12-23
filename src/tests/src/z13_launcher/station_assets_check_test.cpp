@@ -30,6 +30,7 @@
 namespace z13 {
 namespace {
 
+using z13::testing::kDiscoveryScene;
 using z13::testing::kSiteScene;
 using z13::testing::kStationArg;
 using z13::testing::kStationSceneArg;
@@ -55,6 +56,11 @@ Config Parsed(const std::vector<std::string_view>& args) {
 TEST(StationSceneCheckTest, AShippedBlueprintPasses) {
   EXPECT_TRUE(CheckStationScene(Parsed({kStationSceneArg, kTestScene}), kSourceAssets).has_value());
   EXPECT_TRUE(CheckStationScene(Parsed({kStationSceneArg, kSiteScene}), kSourceAssets).has_value());
+}
+
+TEST(StationSceneCheckTest, DiscoveryOneNeedsOnlyItsGraph) {
+  EXPECT_FALSE(kSourceAssets.ReadAsset(building::primitives::BlueprintFile(kDiscoveryScene)));
+  EXPECT_TRUE(CheckStationScene(Parsed({kStationSceneArg, kDiscoveryScene}), kSourceAssets).has_value());
 }
 
 TEST(StationSceneCheckTest, NoSceneMeansAnEmptyStation) {

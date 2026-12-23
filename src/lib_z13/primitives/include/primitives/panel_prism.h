@@ -25,6 +25,7 @@
 
 #include <z13/components/station/block.h>
 #include <primitives/palette_fwd.h>
+#include <primitives/triangle_panel.h>
 
 namespace z13::building::primitives {
 
@@ -51,5 +52,7 @@ struct PrismCorner {
 // of the panel suits `frame`.
 std::expected<z13::station::Block, std::string> PrismBlock(
     const PrismFrame& frame, std::span<const PrismCorner> corners, const Palette& palette);
+
+std::expected<z13::station::Block, std::string> OutwardTriangleBlock(const Triangle& triangle, const Palette& palette);
 
 }  // namespace z13::building::primitives

@@ -16,6 +16,11 @@ z13_add_library(
   SOURCES
   src/graph.cpp
   src/graph_blueprint.cpp
+  src/graph_circle_blueprint.cpp
+  src/graph_circle_docks.cpp
+  src/graph_room_features.cpp
+  src/graph_station_blueprint.cpp
+  src/graph_wiring.cpp
   src/graph_assets.cpp
   src/graph_diagnosis.cpp
   src/graph_editor.cpp

@@ -17,6 +17,7 @@
 #include <primitives/panel_prism.h>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 
 #include <primitives/placement.h>
@@ -81,6 +82,22 @@ std::expected<Block, std::string> PrismBlock(
     return block;
   }
   return std::unexpected(std::string {"no turn of the panel fits the section"});
+}
+
+std::expected<station::Block, std::string> OutwardTriangleBlock(const Triangle& triangle, const Palette& palette) {
+  const auto axis = ThickeningAxisOf(triangle);
+  if (!axis) {
+    return std::unexpected("the panel triangle has no area");
+  }
+  const int sign = TriangleNormal(triangle)[*axis] > 0 ? 1 : -1;
+  const int x_axis = *axis == 0 ? 1 : 0;
+  const int z_axis = *axis == 2 ? 1 : 2;
+  std::array<PrismCorner, kTriangleCorners> prism;
+  for (size_t i = 0; i < triangle.size(); ++i) {
+    const auto& point = triangle[i];
+    prism[i] = {.plan = {point[x_axis], point[z_axis]}, .from = point[*axis], .to = point[*axis] + sign};
+  }
+  return PrismBlock({.x_axis = x_axis, .y_axis = *axis, .z_axis = z_axis}, prism, palette);
 }
 
 }  // namespace z13::building::primitives

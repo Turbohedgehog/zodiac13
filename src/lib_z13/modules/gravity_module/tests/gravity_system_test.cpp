@@ -119,18 +119,19 @@ class GravitySystemTest : public ::testing::Test {
   Z13TestWorld world_ = StationWorld();
 };
 
-Eigen::Vector3f RingStart(Z13TestWorld& world) {
-  constexpr float kRingCenter = 12.5f;
-  constexpr float kRingFloor = 0.5f;
-  constexpr float kRingMidDepth = 2.f;
-  const auto& grid = world.World().lookup("Grid_1").get<Grid>();
-  return GridToWorld(grid) * Eigen::Vector3f(kRingCenter, kRingFloor + kTuning.eye_height, kRingMidDepth);
+Eigen::Vector3f RingStart() {
+  const auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene).value();
+  const auto& ring = graph.circles.front();
+  const Eigen::Vector3d center = Eigen::Map<const Eigen::Vector3d>(ring.center.data());
+  const Eigen::Vector3d radial = Eigen::Map<const Eigen::Vector3d>(ring.radial_start.data());
+  const double distance = ring.radius + ring.profile_height / 2 - kTuning.eye_height;
+  return (center + radial * distance).cast<float>();
 }
 
 TEST(DiscoveryRingTest, TheGalleryIsSealedAndTheBridgeHasDefaultGravity) {
   Z13TestWorld world({std::string(z13::testing::kStationSceneArg), std::string(z13::testing::kDiscoveryScene)});
   world.Tick(kTick);
-  const Eigen::Vector3f ring_start = RingStart(world);
+  const Eigen::Vector3f ring_start = RingStart();
   bool sealed = false;
   world.World().each([&](const Grid& grid, const rooms::RoomCache& cache) {
     if (grid.id == kMainGrid) {
@@ -150,7 +151,7 @@ TEST(DiscoveryRingTest, WalkingForwardFollowsTheOuterRimBackToSpawn) {
   Z13TestWorld world({std::string(z13::testing::kStationSceneArg), std::string(z13::testing::kDiscoveryScene)});
   world.Tick(kTick);
   const auto player = world.Player();
-  player.set(At(RingStart(world))).set(z13::LookAngles {.yaw_deg = 90.f});
+  player.set(At(RingStart())).set(z13::LookAngles {.yaw_deg = 90.f});
   for (int i = 0; i < kFallTicks; ++i) {
     world.Tick(kTick);
   }

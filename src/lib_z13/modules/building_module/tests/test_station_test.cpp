@@ -212,19 +212,35 @@ TEST_P(TestStationTest, SceneBuildsTheStationAndSpawnsThePlayerOnAMarker) {
 
   ASSERT_TRUE(test_world.World().has<StationMode>());
   const Palette palette = ShippedPalette();
-  const std::vector<Block> shipped = ShippedStation(Scene(), palette);
-  const auto walls = z13::testing::ShippedBlueprintWalls(Scene());
-  ASSERT_TRUE(walls.has_value()) << walls.error();
-  const auto openings = z13::testing::ShippedBlueprintOpenings(Scene());
-  ASSERT_TRUE(openings.has_value()) << openings.error();
-  const auto panels = BlueprintPanels(*walls, palette, BuildingTuning {}, *openings);
-  ASSERT_TRUE(panels.has_value()) << panels.error();
-  const auto grids = z13::testing::ShippedBlueprintGrids(Scene(), palette);
-  ASSERT_TRUE(grids.has_value()) << grids.error();
+  std::vector<Block> shipped;
+  std::vector<primitives::WallGeometry> walls;
+  std::vector<std::vector<z13::station::WallOpening>> openings;
+  std::vector<primitives::BlueprintGridPart> grids;
+  if (Scene() == z13::testing::kDiscoveryScene) {
+    const auto graph = z13::testing::ShippedCompiledGraph(Scene(), palette);
+    ASSERT_TRUE(graph) << graph.error();
+    shipped = graph->main.blocks;
+    walls = graph->main.walls;
+    openings = graph->main.openings;
+    grids = graph->grids;
+  } else {
+    shipped = ShippedStation(Scene(), palette);
+    const auto blueprint_walls = z13::testing::ShippedBlueprintWalls(Scene());
+    const auto blueprint_openings = z13::testing::ShippedBlueprintOpenings(Scene());
+    const auto blueprint_grids = z13::testing::ShippedBlueprintGrids(Scene(), palette);
+    ASSERT_TRUE(blueprint_walls) << blueprint_walls.error();
+    ASSERT_TRUE(blueprint_openings) << blueprint_openings.error();
+    ASSERT_TRUE(blueprint_grids) << blueprint_grids.error();
+    walls = *blueprint_walls;
+    openings = *blueprint_openings;
+    grids = *blueprint_grids;
+  }
+  const auto panels = BlueprintPanels(walls, palette, BuildingTuning {}, openings);
+  ASSERT_TRUE(panels) << panels.error();
   size_t expected = shipped.size() + panels->size();
-  for (const auto& part : *grids) {
+  for (const auto& part : grids) {
     const auto grid_panels = BlueprintPanels(part.walls, palette, BuildingTuning {}, part.openings);
-    ASSERT_TRUE(grid_panels.has_value()) << grid_panels.error();
+    ASSERT_TRUE(grid_panels) << grid_panels.error();
     expected += part.blocks.size() + grid_panels->size();
   }
   EXPECT_EQ(Blocks(test_world.World()).size(), expected);

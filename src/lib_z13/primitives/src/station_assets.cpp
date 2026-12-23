@@ -41,6 +41,14 @@ std::filesystem::path BlueprintFile(std::string_view scene) {
   return BlueprintsDir() / std::format("{}{}", scene, kBlueprintExtension);
 }
 
+std::filesystem::path StationGraphFile(std::string_view scene) {
+  return std::filesystem::path(kStationDir) / kStationGraphDir / std::format("{}{}", scene, kBlueprintExtension);
+}
+
+std::filesystem::path StationSceneFile(std::string_view scene) {
+  return scene == kGraphBuiltScene ? StationGraphFile(scene) : BlueprintFile(scene);
+}
+
 std::filesystem::path DecorFile(std::string_view scene) {
   return std::filesystem::path(kStationDir) / kDecorDir / std::format("{}{}", scene, kBlueprintExtension);
 }

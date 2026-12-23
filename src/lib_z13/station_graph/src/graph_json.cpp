@@ -27,6 +27,8 @@
 #include <rfl/json.hpp>
 
 #include "station_graph/property_schema.h"
+#include "station_graph/graph_geometry.h"
+#include "station_graph/graph_room_features.h"
 
 namespace z13::editor::graph {
 
@@ -48,6 +50,7 @@ struct NodeJson {
   std::optional<PropertyMap> properties;
   std::optional<std::string> frame;
   std::optional<std::string> section;
+  std::optional<RoomFeatures> features;
 };
 
 struct EdgeJson {
@@ -62,6 +65,7 @@ struct GraphJson {
   std::vector<NodeJson> nodes;
   std::vector<EdgeJson> edges;
   std::optional<std::vector<GraphFrame>> frames;
+  std::optional<std::vector<CircularTrajectory>> circles;
   std::optional<std::vector<DisplayNode>> display_nodes;
   std::optional<std::vector<DisplayEdge>> display_edges;
 };
@@ -72,7 +76,8 @@ Node NodeOf(const NodeJson& json) {
           .box = {.origin = {json.box.x, json.box.y, json.box.z}, .size = {json.box.w, json.box.d}},
           .properties = json.properties.value_or(PropertyMap {}),
           .frame = json.frame.value_or(std::string(kDefaultFrameId)),
-          .section = json.section.value_or(std::string(kSectionPresets.front()))};
+          .section = json.section.value_or(std::string(kSectionPresets.front())),
+          .features = json.features};
 }
 
 NodeJson JsonOf(const Node& node) {
@@ -85,7 +90,8 @@ NodeJson JsonOf(const Node& node) {
                   .d = node.box.size.y()},
           .properties = node.properties,
           .frame = node.frame,
-          .section = node.section};
+          .section = node.section,
+          .features = node.features};
 }
 
 z13::Status Validate(const Graph& graph) {
@@ -121,6 +127,9 @@ z13::Status Validate(const Graph& graph) {
     if (auto checked = CheckProperties(schema->node, node.properties); !checked) {
       return std::unexpected(std::format("room '{}': {}", node.id, checked.error()));
     }
+    if (auto valid = ValidateRoomFeatures(node, HeightOf(node, *schema)); !valid) {
+      return std::unexpected(valid.error());
+    }
   }
   std::set<std::string_view> edges;
   for (const Edge& edge : graph.edges) {
@@ -130,6 +139,43 @@ z13::Status Validate(const Graph& graph) {
     }
     if (auto checked = CheckProperties(schema->edge, edge.properties); !checked) {
       return std::unexpected(std::format("passage '{}': {}", edge.id, checked.error()));
+    }
+  }
+  std::set<std::string> display_ids;
+  for (const auto& node : graph.nodes) {
+    display_ids.insert(node.id);
+  }
+  for (const auto& node : graph.display_nodes) {
+    display_ids.insert(node.id);
+  }
+  std::set<std::string> circle_ids;
+  constexpr double kDirectionTolerance = 1e-6;
+  for (const auto& circle : graph.circles) {
+    const auto finite = [](double x) { return std::isfinite(x); };
+    const Eigen::Vector3d axis = Eigen::Map<const Eigen::Vector3d>(circle.axis.data());
+    const Eigen::Vector3d radial = Eigen::Map<const Eigen::Vector3d>(circle.radial_start.data());
+    if (circle.id.empty() || !circle_ids.insert(circle.id).second || circle.name.empty() ||
+        !std::ranges::all_of(circle.center, finite) || !std::ranges::all_of(circle.axis, finite) ||
+        !std::ranges::all_of(circle.radial_start, finite) ||
+        std::abs(axis.squaredNorm() - 1) > kDirectionTolerance ||
+        std::abs(radial.squaredNorm() - 1) > kDirectionTolerance || std::abs(axis.dot(radial)) > kDirectionTolerance ||
+        circle.samples < kMinCircleSamples || circle.samples > kMaxCircleSamples ||
+        circle.lamp_count < 0 || circle.lamp_count > circle.samples ||
+        !finite(circle.radius) || circle.radius <= 0 || !finite(circle.profile_width) || circle.profile_width <= 0 ||
+        !finite(circle.profile_height) || circle.profile_height <= 0 || !finite(circle.gravity) || circle.gravity < 0) {
+      return std::unexpected(std::format("invalid circular trajectory '{}'", circle.id));
+    }
+    for (int i = 0; i < circle.samples; ++i) {
+      if (!display_ids.insert(CircleSampleId(circle, i)).second) {
+        return std::unexpected(std::format("duplicate sample ID for '{}'", circle.id));
+      }
+    }
+    std::set<std::string> connected;
+    for (const auto& connection : circle.connections) {
+      if (!nodes.contains(connection.room) || connection.sample < 0 || connection.sample >= circle.samples ||
+          !connected.insert(connection.room).second) {
+        return std::unexpected(std::format("invalid connection for '{}'", circle.id));
+      }
     }
   }
   return {};
@@ -146,6 +192,7 @@ std::expected<Graph, std::string> ParseGraph(std::string_view json) {
     return std::unexpected(std::format("graph version {}, expected {}", parsed->version, kGraphVersion));
   }
   Graph graph;
+  graph.circles = parsed->circles.value_or(std::vector<CircularTrajectory> {});
   graph.display_nodes = parsed->display_nodes.value_or(std::vector<DisplayNode> {});
   graph.display_edges = parsed->display_edges.value_or(std::vector<DisplayEdge> {});
   graph.frames = parsed->frames.value_or(std::vector<GraphFrame> {});
@@ -164,6 +211,9 @@ std::expected<Graph, std::string> ParseGraph(std::string_view json) {
 
 std::string WriteGraph(const Graph& graph) {
   GraphJson json {.version = kGraphVersion};
+  if (!graph.circles.empty()) {
+    json.circles = graph.circles;
+  }
   if (!graph.display_nodes.empty()) {
     json.display_nodes = graph.display_nodes;
   }

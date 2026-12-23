@@ -99,6 +99,17 @@ struct BlueprintGravityZone {
   std::vector<Eigen::Vector2d> footprint;
 };
 
+struct SceneBlueprint {
+  BlueprintGridPart main;
+  std::vector<BlueprintGridPart> grids;
+  std::vector<z13::station::Dock> docks;
+  std::vector<BlueprintConduit> conduits;
+  std::vector<BlueprintLift> lifts;
+  std::vector<z13::inventory::AccessLock> locks;
+  std::vector<BlueprintGravityZone> gravity;
+  bool doors_open {};
+};
+
 std::expected<std::vector<BlueprintGravityZone>, std::string> ParseBlueprintGravityZones(std::string_view json);
 
 std::expected<bool, std::string> ParseBlueprintDoorsOpen(std::string_view json);

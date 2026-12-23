@@ -145,6 +145,9 @@ Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const p
   if (!std::isfinite(physics.eye_height) || physics.eye_height <= 0.f) {
     return std::unexpected("the player needs a positive eye height");
   }
+  if (!edit.graph.circles.empty()) {
+    return std::unexpected("applying circular trajectories requires multi-grid graph placement");
+  }
   const auto blueprint = graph::BuildGraphBlueprint(edit.graph, edit.schema, palette);
   if (!blueprint) {
     return std::unexpected(blueprint.error());

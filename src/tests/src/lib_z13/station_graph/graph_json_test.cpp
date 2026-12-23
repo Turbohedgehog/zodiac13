@@ -16,12 +16,18 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <tuple>
 
+#include <lib_core/utils/file_io.h>
 #include <station_graph/graph_blueprint.h>
+#include <station_graph/graph_circle_blueprint.h>
 #include <station_graph/graph_json.h>
+#include <z13/components/station/grid_pose.h>
 #include <z13_tests/shipped_station.h>
 
 namespace z13::editor::graph {
@@ -38,6 +44,27 @@ TEST(GraphJsonTest, TheShippedPrototypeGraphReadsAndWritesBackTheSame) {
 
   const auto again = ParseGraph(WriteGraph(*graph));
 
+  ASSERT_TRUE(again) << again.error();
+  EXPECT_EQ(*again, *graph);
+}
+
+TEST(GraphJsonTest, DiscoveryOneStoresTheRingAndBothApproachesAsATrajectory) {
+  const auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  ASSERT_TRUE(graph) << graph.error();
+  ASSERT_EQ(graph->circles.size(), 1U);
+  const auto& ring = graph->circles.front();
+  EXPECT_EQ(ring.samples, 32);
+  ASSERT_EQ(ring.connections.size(), 2U);
+  EXPECT_NE(ring.connections.front().room, ring.connections.back().room);
+  EXPECT_NE(ring.connections.front().sample, ring.connections.back().sample);
+  EXPECT_TRUE(graph->display_nodes.empty());
+  EXPECT_TRUE(graph->display_edges.empty());
+
+  const auto topology = BuildDisplayTopology(*graph);
+  EXPECT_EQ(topology.nodes.size(), 32U);
+  EXPECT_EQ(topology.edges.size(), 34U);
+
+  const auto again = ParseGraph(WriteGraph(*graph));
   ASSERT_TRUE(again) << again.error();
   EXPECT_EQ(*again, *graph);
 }
@@ -80,6 +107,43 @@ TEST(GraphJsonTest, RejectsInvalidReferencesAndProperties) {
     "nodes": [{"id": "room", "box": {"x": 0, "y": 0, "z": 0, "w": 8, "d": 8},
                "properties": {"height": 1}}]
   })"));
+}
+
+TEST(GraphBlueprintTest, DiscoveryOneRingWallsMatchTheShippedBlueprint) {
+  const auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(graph) << graph.error();
+  ASSERT_TRUE(palette) << palette.error();
+  ASSERT_EQ(graph->circles.size(), 1U);
+  const auto built = BuildCircleBlueprint(graph->circles.front(), {}, *palette);
+  const auto fixture = std::filesystem::path(Z13_SOURCE_ASSETS_DIR).parent_path() /
+                       "docs/station-layout/discovery-one-reference.json";
+  const auto shipped = z13::ReadFile(fixture).and_then([&](const std::string& json) {
+    return building::primitives::ParseBlueprintGrids(json, *palette);
+  });
+  ASSERT_TRUE(built) << built.error();
+  ASSERT_TRUE(shipped) << shipped.error();
+  ASSERT_EQ(shipped->size(), 1U);
+
+  const auto endpoints = [](const building::primitives::BlueprintGridPart& part) {
+    const auto pose = station::GridToWorld(part.grid);
+    using Cell = std::tuple<long, long, long>;
+    std::set<std::pair<Cell, Cell>> result;
+    const auto to_world_cell = [&](const Eigen::Vector3i& point) -> Cell {
+      const Eigen::Vector3f world = (pose * point.cast<float>()) / station::kCellSize;
+      return {std::lround(world.x()), std::lround(world.y()), std::lround(world.z())};
+    };
+    for (const auto& wall : part.walls) {
+      const Cell a = to_world_cell(wall.node_a);
+      const Cell b = to_world_cell(wall.node_b);
+      const auto [first, last] = std::minmax(a, b);
+      result.emplace(first, last);
+    }
+    return result;
+  };
+  EXPECT_EQ(built->part.walls.size(), shipped->front().walls.size());
+  EXPECT_EQ(endpoints(built->part), endpoints(shipped->front()));
+  EXPECT_EQ(built->gravity.size(), static_cast<std::size_t>(graph->circles.front().samples));
 }
 
 TEST(GraphBlueprintTest, ConvertsAFramePoseToGridAxes) {
