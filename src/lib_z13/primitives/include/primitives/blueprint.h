@@ -113,11 +113,8 @@ struct SceneBlueprint {
   std::vector<BlueprintLift> lifts;
   std::vector<z13::inventory::AccessLock> locks;
   std::vector<BlueprintGravityZone> gravity;
-  bool doors_open {};
 };
 
 std::expected<std::vector<BlueprintGravityZone>, std::string> ParseBlueprintGravityZones(std::string_view json);
-
-std::expected<bool, std::string> ParseBlueprintDoorsOpen(std::string_view json);
 
 }  // namespace z13::building::primitives

@@ -114,47 +114,26 @@ Status ResolveLifts(std::span<const z13::building::primitives::BlueprintLift> li
 }
 
 std::expected<SceneBlueprint, std::string> ReadBlueprint(std::string_view text, const primitives::Palette& palette) {
-  auto blocks = primitives::ParseBlueprint(text, palette);
-  if (!blocks) {
-    return std::unexpected(blocks.error());
+  SceneBlueprint scene;
+  std::expected<void, std::string> status;
+  const auto load = [&](auto& field, auto parse) {
+    status = std::move(status).and_then([&] {
+      return parse().transform([&](auto value) { field = std::move(value); });
+    });
+  };
+  load(scene.main.blocks, [&] { return primitives::ParseBlueprint(text, palette); });
+  load(scene.main.walls, [&] { return primitives::ParseBlueprintWalls(text); });
+  load(scene.main.openings, [&] { return primitives::ParseBlueprintOpenings(text); });
+  load(scene.grids, [&] { return primitives::ParseBlueprintGrids(text, palette); });
+  load(scene.docks, [&] { return primitives::ParseBlueprintDocks(text); });
+  load(scene.conduits, [&] { return primitives::ParseBlueprintConduits(text); });
+  load(scene.lifts, [&] { return primitives::ParseBlueprintLifts(text); });
+  load(scene.locks, [&] { return primitives::ParseBlueprintLocks(text); });
+  load(scene.gravity, [&] { return primitives::ParseBlueprintGravityZones(text); });
+  if (!status) {
+    return std::unexpected(status.error());
   }
-  auto walls = primitives::ParseBlueprintWalls(text);
-  if (!walls) {
-    return std::unexpected(walls.error());
-  }
-  auto openings = primitives::ParseBlueprintOpenings(text);
-  if (!openings) {
-    return std::unexpected(openings.error());
-  }
-  auto grids = primitives::ParseBlueprintGrids(text, palette);
-  if (!grids) {
-    return std::unexpected(grids.error());
-  }
-  auto docks = primitives::ParseBlueprintDocks(text);
-  if (!docks) {
-    return std::unexpected(docks.error());
-  }
-  auto conduits = primitives::ParseBlueprintConduits(text);
-  if (!conduits) {
-    return std::unexpected(conduits.error());
-  }
-  auto lifts = primitives::ParseBlueprintLifts(text);
-  if (!lifts) {
-    return std::unexpected(lifts.error());
-  }
-  auto locks = primitives::ParseBlueprintLocks(text);
-  if (!locks) {
-    return std::unexpected(locks.error());
-  }
-  auto gravity = primitives::ParseBlueprintGravityZones(text);
-  if (!gravity) {
-    return std::unexpected(gravity.error());
-  }
-  return SceneBlueprint {.main = {.blocks = std::move(*blocks), .walls = std::move(*walls),
-                                  .openings = std::move(*openings)},
-                         .grids = std::move(*grids), .docks = std::move(*docks), .conduits = std::move(*conduits),
-                         .lifts = std::move(*lifts), .locks = std::move(*locks), .gravity = std::move(*gravity),
-                         .doors_open = primitives::ParseBlueprintDoorsOpen(text).value_or(false)};
+  return scene;
 }
 
 void PopulateStationScene(
@@ -249,9 +228,6 @@ void PopulateStationScene(
   }
   if (graph_scene || assets.source.ReadAsset(z13::editor::graph::GraphFile(*scene))) {
     world.set(z13::station::StationGraphIdentity {.name = *scene});
-  }
-  if (blueprint->doors_open) {
-    world.set(z13::station::DoorsStartOpen {.open = true});
   }
 }
 

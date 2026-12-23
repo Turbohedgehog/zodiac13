@@ -785,11 +785,10 @@ def lock_entry(cell, required_all=(), required_any=(), grid=0):
             "required_any": list(required_any)}
 
 
-def write_blueprint(path, blocks, walls=(), doors_open=False, grids=(), docks=(), conduits=(), lifts=(), locks=(),
+def write_blueprint(path, blocks, walls=(), grids=(), docks=(), conduits=(), lifts=(), locks=(),
                     gravity_zones=()):
     """One block per line, in FlatBuffers JSON (src/lib_z13/primitives/fbs/blueprint.fbs), then the wall segments;
-    returns the blocks written, the long ones cut. `doors_open`: the scene's doors stand open at the start. `grids`:
-    `grid_entry`s, written after the main grid's walls. `docks`: `dock_entry`s. `conduits`: `conduit_run`s. `lifts`: `lift_entry`s. `locks`: `lock_entry`s."""
+    returns the blocks written, the long ones cut. `grids`: `grid_entry`s, written after the main grid's walls. `docks`: `dock_entry`s. `conduits`: `conduit_run`s. `lifts`: `lift_entry`s. `locks`: `lock_entry`s."""
     blocks = [piece for entry in blocks for piece in split_long(entry)]
     walls = [piece for wall in walls for piece in split_wall(wall)]
     lines = [json.dumps(entry, separators=(", ", ": ")) for entry in blocks]
@@ -815,8 +814,6 @@ def write_blueprint(path, blocks, walls=(), doors_open=False, grids=(), docks=()
     if gravity_zones:
         zone_lines = [json.dumps(entry, separators=(", ", ": ")) for entry in gravity_zones]
         text += ",\n  \"gravity_zones\": [\n    " + ",\n    ".join(zone_lines) + "\n  ]"
-    if doors_open:
-        text += ',\n  "doors_open": true'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + "\n}\n", encoding="ascii", newline="\n")
     return blocks
