@@ -34,10 +34,14 @@ constexpr std::string_view kNewStationLabel = "New station";
 
 std::vector<GameScene> GameScenes(const AssetSource& assets) {
   std::vector<GameScene> scenes {{.label = std::string(kSpaceshipLabel)}};
-  const std::vector<std::string> blueprints = z13::building::primitives::BlueprintScenes(
-      assets.ListAssets(z13::building::primitives::BlueprintsDir()));
-  std::ranges::transform(blueprints, std::back_inserter(scenes), [](const std::string& blueprint) {
-    return GameScene {.label = blueprint, .station = z13::station::StationSceneChoice {.scene = blueprint}};
+  namespace primitives = z13::building::primitives;
+  auto names = primitives::BlueprintScenes(assets.ListAssets(primitives::BlueprintsDir()));
+  std::erase(names, primitives::kGraphBuiltScene);
+  if (assets.ReadAsset(primitives::StationSceneFile(primitives::kGraphBuiltScene))) {
+    names.insert(std::ranges::lower_bound(names, primitives::kGraphBuiltScene), std::string(primitives::kGraphBuiltScene));
+  }
+  std::ranges::transform(names, std::back_inserter(scenes), [](const std::string& name) {
+    return GameScene {.label = name, .station = z13::station::StationSceneChoice {.scene = name}};
   });
   const auto first = std::ranges::find(scenes, z13::building::primitives::kDefaultScene, &GameScene::label);
   if (first != scenes.end()) {

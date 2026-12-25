@@ -200,7 +200,7 @@ table Blueprint {
   conduits: [BlueprintConduit];
   lifts: [BlueprintLift];
   locks: [BlueprintLock];
-  doors_open: bool;
+  reserved_scene_doors: bool (deprecated);
   gravity_zones: [BlueprintGravityZone];
 }
 

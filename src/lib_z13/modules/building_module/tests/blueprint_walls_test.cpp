@@ -166,7 +166,9 @@ TEST(BlueprintWallsTest, APanelOnABlockIsRefused) {
 
 // A refused joint squares the walls' ends and leaves wedge-shaped gaps between them.
 TEST(BlueprintWallsTest, TheWallsOfEveryShippedBlueprintAreStitchedWithoutRefusal) {
-  for (const std::string& scene : z13::testing::ShippedScenes()) {
+  const auto assets = z13::testing::SourceAssets();
+  const auto scenes = primitives::BlueprintScenes(assets.ListAssets(primitives::BlueprintsDir()));
+  for (const std::string& scene : scenes) {
     const auto walls = z13::testing::ShippedBlueprintWalls(scene);
     ASSERT_TRUE(walls.has_value()) << scene << ": " << walls.error();
     EXPECT_TRUE(BlueprintJointRefusals(*walls, BuildingTuning {}).empty()) << scene;

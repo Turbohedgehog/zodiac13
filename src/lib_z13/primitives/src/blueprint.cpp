@@ -113,19 +113,7 @@ std::expected<z13::station::Block, std::string> OutwardPanel(
       return std::unexpected("the panel triangle exceeds grid or panel limits");
     }
   }
-  const auto axis = ThickeningAxisOf(triangle);
-  if (!axis) {
-    return std::unexpected("the panel triangle has no area");
-  }
-  const int sign = TriangleNormal(triangle)[*axis] > 0 ? 1 : -1;
-  const int x_axis = *axis == 0 ? 1 : 0;
-  const int z_axis = *axis == 2 ? 1 : 2;
-  std::array<PrismCorner, kTriangleCorners> prism;
-  for (size_t i = 0; i < triangle.size(); ++i) {
-    const auto& point = triangle[i];
-    prism[i] = {.plan = {point[x_axis], point[z_axis]}, .from = point[*axis], .to = point[*axis] + sign};
-  }
-  return PrismBlock({.x_axis = x_axis, .y_axis = *axis, .z_axis = z_axis}, prism, palette);
+  return OutwardTriangleBlock(triangle, palette);
 }
 
 std::expected<std::vector<z13::station::Block>, std::string> BlocksOf(
@@ -418,14 +406,6 @@ std::expected<std::vector<BlueprintGravityZone>, std::string> ParseBlueprintGrav
     zones.push_back(std::move(result));
   }
   return zones;
-}
-
-std::expected<bool, std::string> ParseBlueprintDoorsOpen(std::string_view json) {
-  const auto parsed = ParseSource(json);
-  if (!parsed) {
-    return std::unexpected(parsed.error());
-  }
-  return parsed->doors_open;
 }
 
 }  // namespace z13::building::primitives

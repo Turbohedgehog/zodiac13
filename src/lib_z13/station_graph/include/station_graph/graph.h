@@ -27,6 +27,8 @@
 
 #include <Eigen/Dense>
 
+#include "station_graph/room_features.h"
+
 // The station graph of the editor (docs/station-editor-plan.md): rooms and the openings between them, with
 // properties that decide how the station is built. The graph is the source; blueprints are its output.
 namespace z13::editor::graph {
@@ -57,6 +59,7 @@ struct Node {
   std::string frame {kDefaultFrameId};
   // Draft cross-section preference. The current blueprint builder uses rectangular rooms.
   std::string section {kSectionPresets.front()};
+  std::optional<RoomFeatures> features;
 
   bool operator==(const Node&) const = default;
 };
@@ -97,7 +100,31 @@ struct DisplayEdge {
   bool operator==(const DisplayEdge&) const = default;
 };
 
+// A closed circular centerline in graph-local meters. The axis and radial start are unit vectors.
+struct CircleConnection {
+  std::string room;
+  int sample {};
+  bool operator==(const CircleConnection&) const = default;
+};
+
+struct CircularTrajectory {
+  std::string id;
+  std::string name;
+  std::array<double, 3> center {};
+  std::array<double, 3> axis {1, 0, 0};
+  std::array<double, 3> radial_start {0, 0, -1};
+  double radius {};
+  int samples {};
+  double profile_width {};
+  double profile_height {};
+  double gravity {};
+  int lamp_count {};
+  std::vector<CircleConnection> connections;
+  bool operator==(const CircularTrajectory&) const = default;
+};
+
 struct Graph {
+  std::vector<CircularTrajectory> circles;
   std::vector<DisplayNode> display_nodes;
   std::vector<DisplayEdge> display_edges;
   std::vector<Node> nodes;
@@ -107,6 +134,15 @@ struct Graph {
   bool operator==(const Graph&) const = default;
 };
 
+struct DisplayTopology {
+  std::vector<DisplayNode> nodes;
+  std::vector<DisplayEdge> edges;
+};
+
+inline constexpr int kMinCircleSamples = 8;
+inline constexpr int kMaxCircleSamples = 256;
+std::string CircleSampleId(const CircularTrajectory& circle, int sample);
+DisplayTopology BuildDisplayTopology(const Graph& graph);
 bool IsSectionPreset(std::string_view section);
 std::optional<std::size_t> FindNode(const Graph& graph, std::string_view id);
 std::optional<std::size_t> FindEdge(const Graph& graph, std::string_view id);

@@ -30,6 +30,8 @@ inline constexpr std::string_view kStationDir = "station";
 inline constexpr std::string_view kPaletteFileName = "palette.json";
 inline constexpr std::string_view kPaletteFragmentsDir = "palette";
 inline constexpr std::string_view kBlueprintsDir = "blueprints";
+inline constexpr std::string_view kStationGraphDir = "graph";
+inline constexpr std::string_view kGraphBuiltScene = "discovery-one";
 inline constexpr std::string_view kBlueprintExtension = ".json";
 inline constexpr std::string_view kDecorDir = "decor";
 inline constexpr std::string_view kTexturesDir = "textures/station";
@@ -50,6 +52,8 @@ std::filesystem::path PaletteFragmentsDir();
 std::filesystem::path PaletteFragmentFile(std::string_view module);
 std::filesystem::path BlueprintsDir();
 std::filesystem::path BlueprintFile(std::string_view scene);
+std::filesystem::path StationGraphFile(std::string_view scene);
+std::filesystem::path StationSceneFile(std::string_view scene);
 // The props of `scene`, and the model file of a prop.
 std::filesystem::path DecorFile(std::string_view scene);
 std::filesystem::path PropModelFile(std::string_view model);

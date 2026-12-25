@@ -72,6 +72,16 @@ z13::Status GraphEditor::AddRoom(Node room) {
     if (FindNode(graph, room.id)) {
       return std::unexpected(std::format("a room '{}' exists already", room.id));
     }
+    if (std::ranges::any_of(graph.display_nodes, [&room](const DisplayNode& node) { return node.id == room.id; })) {
+      return std::unexpected(std::format("a display node '{}' exists already", room.id));
+    }
+    for (const auto& circle : graph.circles) {
+      for (int i = 0; i < circle.samples && i < kMaxCircleSamples; ++i) {
+        if (CircleSampleId(circle, i) == room.id) {
+          return std::unexpected(std::format("a trajectory sample '{}' exists already", room.id));
+        }
+      }
+    }
     if (graph.frames.size() == 1 && room.frame == kDefaultFrameId) {
       room.frame = graph.frames.front().id;
     }
@@ -102,6 +112,10 @@ z13::Status GraphEditor::RemoveNode(std::string_view id) {
     }
     graph.nodes.erase(graph.nodes.begin() + static_cast<std::ptrdiff_t>(*index));
     std::erase_if(graph.edges, [id](const Edge& edge) { return edge.from == id || edge.to == id; });
+    std::erase_if(graph.display_edges, [id](const DisplayEdge& edge) { return edge.from == id || edge.to == id; });
+    for (auto& circle : graph.circles) {
+      std::erase_if(circle.connections, [id](const CircleConnection& connection) { return connection.room == id; });
+    }
     return {};
   });
 }

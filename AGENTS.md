@@ -37,6 +37,7 @@ Read the relevant sections of the [C++ and Flecs reference](docs/cpp-and-flecs.m
 Follow the [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html) and read the relevant [repository conventions](docs/cpp-and-flecs.md#code-style) for C++ changes.
 
 - Prefer modern C++, RAII, standard containers and views. Keep components and plain data separate from calculations. Use one header/source pair per non-trivial class, named domain namespaces and brace initialization. Put braces around all control-flow bodies.
+- Reuse existing types, components, data formats and APIs when adding a feature. Before introducing a new entity or abstraction, check what already serves that role. Add one only when existing options cannot preserve the required behavior, invariant or module boundary.
 - Return `std::expected` or `z13::Status` for failures and `std::optional` for absence. Let the system, observer or launcher log a failure once.
 - Use Eigen for vectors and related scalar fields. Measure hot-loop exceptions and explain them in the code. Use named enum values, shared field types and named map keys.
 - Use named constants for paths, tolerances and other meaningful values. Reuse the owner's constants and shipped-asset helpers in tests. Put behavior tuning in validated settings and synchronize it with clients.

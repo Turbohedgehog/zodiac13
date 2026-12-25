@@ -10,6 +10,14 @@ find_package(Boost REQUIRED COMPONENTS dll)
 find_package(Eigen3 REQUIRED NO_MODULE)
 find_package(assimp CONFIG REQUIRED)
 
+# Ribbon preparation is math-heavy and runs each frame, including in Debug.
+z13_add_library(
+  overlay_geometry STATIC OPTIMIZE_IN_DEBUG
+  SOURCES src/render/overlay_geometry.cpp
+  PUBLIC Eigen3::Eigen
+  PRIVATE zodiac13::core zodiac13::components
+)
+
 z13_add_plugin(
   ${PROJECT_NAME} modules/raylib FBS_HEADERS
   PRECOMPILE "<flecs.h>" "<Eigen/Dense>"
@@ -90,6 +98,7 @@ z13_add_plugin(
   src/tools/shader_asset.cpp
   PRIVATE
   zodiac13::core
+  zodiac13::overlay_geometry
   zodiac13::components
   zodiac13::console_input
   zodiac13::editor_camera

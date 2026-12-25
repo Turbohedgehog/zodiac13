@@ -23,6 +23,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -51,6 +52,7 @@
 #include "../src/block_entities.h"
 #include "../src/blueprint_walls.h"
 #include "../src/build_validation.h"
+#include "../src/graph_slab_clipping.h"
 #include "support/station_builders.h"
 
 namespace z13::building {
@@ -212,23 +214,39 @@ TEST_P(TestStationTest, SceneBuildsTheStationAndSpawnsThePlayerOnAMarker) {
 
   ASSERT_TRUE(test_world.World().has<StationMode>());
   const Palette palette = ShippedPalette();
-  const std::vector<Block> shipped = ShippedStation(Scene(), palette);
-  const auto walls = z13::testing::ShippedBlueprintWalls(Scene());
-  ASSERT_TRUE(walls.has_value()) << walls.error();
-  const auto openings = z13::testing::ShippedBlueprintOpenings(Scene());
-  ASSERT_TRUE(openings.has_value()) << openings.error();
-  const auto panels = BlueprintPanels(*walls, palette, BuildingTuning {}, *openings);
-  ASSERT_TRUE(panels.has_value()) << panels.error();
-  const auto grids = z13::testing::ShippedBlueprintGrids(Scene(), palette);
-  ASSERT_TRUE(grids.has_value()) << grids.error();
-  size_t expected = shipped.size() + panels->size();
-  for (const auto& part : *grids) {
+  primitives::BlueprintGridPart main;
+  std::vector<primitives::BlueprintGridPart> grids;
+  const bool graph_scene = Scene() == z13::testing::kDiscoveryScene;
+  if (graph_scene) {
+    auto graph = z13::testing::ShippedCompiledGraph(Scene(), palette);
+    ASSERT_TRUE(graph) << graph.error();
+    main = std::move(graph->main);
+    grids = std::move(graph->grids);
+  } else {
+    main.blocks = ShippedStation(Scene(), palette);
+    const auto blueprint_walls = z13::testing::ShippedBlueprintWalls(Scene());
+    const auto blueprint_openings = z13::testing::ShippedBlueprintOpenings(Scene());
+    const auto blueprint_grids = z13::testing::ShippedBlueprintGrids(Scene(), palette);
+    ASSERT_TRUE(blueprint_walls) << blueprint_walls.error();
+    ASSERT_TRUE(blueprint_openings) << blueprint_openings.error();
+    ASSERT_TRUE(blueprint_grids) << blueprint_grids.error();
+    main.walls = *blueprint_walls;
+    main.openings = *blueprint_openings;
+    grids = *blueprint_grids;
+  }
+  const auto panels = BlueprintPanels(main.walls, palette, BuildingTuning {}, main.openings);
+  ASSERT_TRUE(panels) << panels.error();
+  if (graph_scene) {
+    ClipGraphSlabs(main, *panels, palette);
+  }
+  size_t expected = main.blocks.size() + panels->size();
+  for (const auto& part : grids) {
     const auto grid_panels = BlueprintPanels(part.walls, palette, BuildingTuning {}, part.openings);
-    ASSERT_TRUE(grid_panels.has_value()) << grid_panels.error();
+    ASSERT_TRUE(grid_panels) << grid_panels.error();
     expected += part.blocks.size() + grid_panels->size();
   }
   EXPECT_EQ(Blocks(test_world.World()).size(), expected);
-  EXPECT_EQ(test_world.World().count<SpawnPoint>(), SpawnPoints(shipped, palette));
+  EXPECT_EQ(test_world.World().count<SpawnPoint>(), SpawnPoints(main.blocks, palette));
   const Eigen::Vector3f player = z13::math::ExtractTranslation<float>(
       test_world.World().lookup(PlayerEntityName(0).c_str()).get<Eigen::Matrix4f>());
   bool on_a_marker = false;

@@ -28,10 +28,10 @@ Status CheckStationScene(const Config& config, const AssetSource& assets) {
   if (!scene) {
     return {};
   }
-  return assets.ReadAsset(z13::building::primitives::BlueprintFile(*scene))
+  return assets.ReadAsset(z13::building::primitives::StationSceneFile(*scene))
       .transform([](const std::string&) {})
       .transform_error([&scene](const std::string& error) {
-        return std::format("--station-scene {}: no blueprint: {}", *scene, error);
+        return std::format("--station-scene {}: no station asset: {}", *scene, error);
       });
 }
 

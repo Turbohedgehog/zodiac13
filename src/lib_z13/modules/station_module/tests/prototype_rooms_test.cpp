@@ -34,6 +34,7 @@
 #include <z13_tests/shipped_station.h>
 
 #include "../../building_module/src/blueprint_walls.h"
+#include "../../building_module/src/graph_slab_clipping.h"
 #include "../../z13_module/tests/support/z13_test_world.h"
 
 // The graph pipeline's output (docs/station-editor-plan.md): the game's rooms are the graph's nodes, its portals the edges.
@@ -97,10 +98,11 @@ TEST(GeneratedPrototypeRoomsTest, GraphBuildsDistinctSealedRoomsAndTheirPortals)
   ASSERT_TRUE(schema) << schema.error();
   ASSERT_TRUE(palette) << palette.error();
 
-  auto blueprint = editor::graph::BuildGraphBlueprint(*graph, *schema, *palette);
+  auto blueprint = editor::graph::BuildGraphBlueprint(*graph, *schema, *palette, BuildingTuning {}.max_block_cells);
   ASSERT_TRUE(blueprint) << blueprint.error();
   const auto panels = building::BlueprintPanels(blueprint->walls, *palette, BuildingTuning {}, blueprint->openings);
   ASSERT_TRUE(panels) << panels.error();
+  building::ClipGraphSlabs(*blueprint, *panels, *palette);
   blueprint->blocks.insert(blueprint->blocks.end(), panels->begin(), panels->end());
   const auto built = rooms::BuildRooms(z13::testing::RoomSourcesOf(blueprint->blocks, *palette));
   ASSERT_TRUE(built) << built.error();

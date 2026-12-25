@@ -16,13 +16,22 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <tuple>
 
+#include <lib_core/utils/file_io.h>
 #include <station_graph/graph_blueprint.h>
+#include <station_graph/graph_circle_blueprint.h>
 #include <station_graph/graph_json.h>
+#include <z13/components/station/grid_pose.h>
 #include <z13_tests/shipped_station.h>
+
+#include "../../../../lib_z13/modules/building_module/src/blueprint_walls.h"
+#include "../../../../lib_z13/modules/building_module/src/graph_slab_clipping.h"
 
 namespace z13::editor::graph {
 namespace {
@@ -38,6 +47,27 @@ TEST(GraphJsonTest, TheShippedPrototypeGraphReadsAndWritesBackTheSame) {
 
   const auto again = ParseGraph(WriteGraph(*graph));
 
+  ASSERT_TRUE(again) << again.error();
+  EXPECT_EQ(*again, *graph);
+}
+
+TEST(GraphJsonTest, DiscoveryOneStoresTheRingAndBothApproachesAsATrajectory) {
+  const auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  ASSERT_TRUE(graph) << graph.error();
+  ASSERT_EQ(graph->circles.size(), 1U);
+  const auto& ring = graph->circles.front();
+  EXPECT_EQ(ring.samples, 32);
+  ASSERT_EQ(ring.connections.size(), 2U);
+  EXPECT_NE(ring.connections.front().room, ring.connections.back().room);
+  EXPECT_NE(ring.connections.front().sample, ring.connections.back().sample);
+  EXPECT_TRUE(graph->display_nodes.empty());
+  EXPECT_TRUE(graph->display_edges.empty());
+
+  const auto topology = BuildDisplayTopology(*graph);
+  EXPECT_EQ(topology.nodes.size(), 32U);
+  EXPECT_EQ(topology.edges.size(), 34U);
+
+  const auto again = ParseGraph(WriteGraph(*graph));
   ASSERT_TRUE(again) << again.error();
   EXPECT_EQ(*again, *graph);
 }
@@ -82,6 +112,44 @@ TEST(GraphJsonTest, RejectsInvalidReferencesAndProperties) {
   })"));
 }
 
+TEST(GraphBlueprintTest, DiscoveryOneRingWallsMatchTheShippedBlueprint) {
+  const auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(graph) << graph.error();
+  ASSERT_TRUE(palette) << palette.error();
+  ASSERT_EQ(graph->circles.size(), 1U);
+  const auto built = BuildCircleBlueprint(graph->circles.front(), {}, *palette);
+  const auto fixture = std::filesystem::path(Z13_SOURCE_ASSETS_DIR).parent_path() /
+                       "docs/station-layout/discovery-one-reference.json";
+  const auto shipped = z13::ReadFile(fixture).and_then([&](const std::string& json) {
+    return building::primitives::ParseBlueprintGrids(json, *palette);
+  });
+  ASSERT_TRUE(built) << built.error();
+  ASSERT_TRUE(shipped) << shipped.error();
+  ASSERT_EQ(shipped->size(), 1U);
+
+  const auto endpoints = [](const building::primitives::BlueprintGridPart& part) {
+    const auto pose = station::GridToWorld(part.grid);
+    using Cell = std::tuple<long, long, long>;
+    std::set<std::pair<Cell, Cell>> result;
+    const auto to_world_cell = [&](const Eigen::Vector3i& point) -> Cell {
+      const Eigen::Vector3f local_meters = point.cast<float>() * station::kCellSize;
+      const Eigen::Vector3f world = (pose * local_meters) / station::kCellSize;
+      return {std::lround(world.x()), std::lround(world.y()), std::lround(world.z())};
+    };
+    for (const auto& wall : part.walls) {
+      const Cell a = to_world_cell(wall.node_a);
+      const Cell b = to_world_cell(wall.node_b);
+      const auto [first, last] = std::minmax(a, b);
+      result.emplace(first, last);
+    }
+    return result;
+  };
+  EXPECT_EQ(built->part.walls.size(), shipped->front().walls.size());
+  EXPECT_EQ(endpoints(built->part), endpoints(shipped->front()));
+  EXPECT_EQ(built->gravity.size(), static_cast<std::size_t>(graph->circles.front().samples));
+}
+
 TEST(GraphBlueprintTest, ConvertsAFramePoseToGridAxes) {
   constexpr double kQuarterTurn = 90.;
   constexpr double kHalfSqrtTwo = 0.7071067811865476;
@@ -102,7 +170,7 @@ TEST(GraphBlueprintTest, PrototypeMatchesThePythonBlueprint) {
   ASSERT_TRUE(schema) << schema.error();
   ASSERT_TRUE(palette) << palette.error();
 
-  const auto built = BuildGraphBlueprint(*graph, *schema, *palette);
+  auto built = BuildGraphBlueprint(*graph, *schema, *palette, BuildingTuning {}.max_block_cells);
   const auto blocks = z13::testing::ShippedBlueprint(z13::testing::kPrototypeGraph, *palette);
   const auto walls = z13::testing::ShippedBlueprintWalls(z13::testing::kPrototypeGraph);
   const auto openings = z13::testing::ShippedBlueprintOpenings(z13::testing::kPrototypeGraph);
@@ -124,6 +192,9 @@ TEST(GraphBlueprintTest, PrototypeMatchesThePythonBlueprint) {
     }
     return cells;
   };
+  const auto panels = building::BlueprintPanels(built->walls, *palette, BuildingTuning {}, built->openings);
+  ASSERT_TRUE(panels) << panels.error();
+  building::ClipGraphSlabs(*built, *panels, *palette);
   EXPECT_EQ(occupied(built->blocks), occupied(*blocks));
   ASSERT_EQ(built->walls.size(), walls->size());
   for (std::size_t i = 0; i < walls->size(); ++i) {

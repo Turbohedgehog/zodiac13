@@ -30,6 +30,7 @@
 #include "station_graph/graph_diagnosis.h"
 #include "station_graph/graph_editor.h"
 #include "station_graph/graph_geometry.h"
+#include "station_graph/graph_room_features.h"
 
 namespace z13::editor::graph {
 namespace {
@@ -96,7 +97,7 @@ Status AddLamps(BlueprintGridPart& result, const Node& room, int height, int cou
   return {};
 }
 
-void AddWall(BlueprintGridPart& result, Side& side) {
+Status AddWall(BlueprintGridPart& result, Side& side) {
   constexpr int kMaxWallRun = 32;
   const int start = side.wall.node_a[side.along];
   const int length = side.wall.node_b[side.along] - start;
@@ -107,6 +108,9 @@ void AddWall(BlueprintGridPart& result, Side& side) {
       if (opening.offset - 1 < last && last < opening.offset + opening.width + 1) {
         last = opening.offset - 1;
       }
+    }
+    if (last <= first) {
+      return std::unexpected("an opening is too wide for a wall segment");
     }
     auto piece = side.wall;
     piece.node_a[side.along] = start + first;
@@ -122,18 +126,98 @@ void AddWall(BlueprintGridPart& result, Side& side) {
     result.openings.push_back(std::move(openings));
     first = last;
   }
+  return {};
 }
 
-void AddSlabs(BlueprintGridPart& result, Slabs slabs, const building::primitives::Primitive& floor) {
+Status StitchJunctions(BlueprintGridPart& part) {
+  struct Junction {
+    Eigen::Vector3i start;
+    Eigen::Vector3i end;
+    std::set<int> cuts;
+  };
+  std::vector<Junction> junctions;
+  for (const auto& wall : part.walls) {
+    junctions.push_back({.start = wall.node_a, .end = wall.node_b});
+  }
+  for (std::size_t i = 0; i < part.walls.size(); ++i) {
+    const auto& wall = part.walls[i];
+    const int axis = wall.node_a.x() == wall.node_b.x() ? 1 : 0;
+    const int across = 1 - axis;
+    auto& junction = junctions[i];
+    for (const bool end : {false, true}) {
+      const Eigen::Vector3i& node = end ? wall.node_b : wall.node_a;
+      const int step = end ? 1 : -1;
+      const auto touches = [&](const WallGeometry& candidate) {
+        return &candidate != &wall && (candidate.node_a == node || candidate.node_b == node);
+      };
+      if (std::ranges::any_of(part.walls, touches)) {
+        continue;
+      }
+      for (std::size_t j = 0; j < part.walls.size(); ++j) {
+        const auto& through = part.walls[j];
+        if (through.node_a.z() != node.z() || through.node_a[axis] != node[axis] + step ||
+            through.node_b[axis] != through.node_a[axis] || through.thickness != -step ||
+            node[across] <= through.node_a[across] || node[across] >= through.node_b[across]) {
+          continue;
+        }
+        (end ? junction.end : junction.start)[axis] = through.node_a[axis];
+        junctions[j].cuts.insert(node[across]);
+        break;
+      }
+    }
+  }
+  decltype(part.walls) walls;
+  decltype(part.openings) openings;
+  for (std::size_t i = 0; i < part.walls.size(); ++i) {
+    const auto& original = part.walls[i];
+    const auto& junction = junctions[i];
+    const int axis = original.node_a.x() == original.node_b.x() ? 1 : 0;
+    const auto append = [&](int low, int high) -> Status {
+      auto wall = original;
+      wall.node_a[axis] = low;
+      wall.node_b[axis] = high;
+      std::vector<WallOpening> piece;
+      for (auto opening : part.openings[i]) {
+        const int start = original.node_a[axis] + opening.offset;
+        if (start < low || start >= high) {
+          continue;
+        }
+        if (start == low || start + opening.width >= high) {
+          return std::unexpected("a wall junction overlaps an opening");
+        }
+        opening.offset = start - low;
+        piece.push_back(opening);
+      }
+      walls.push_back(wall);
+      openings.push_back(std::move(piece));
+      return {};
+    };
+    int low = junction.start[axis];
+    for (const int cut : junction.cuts) {
+      if (const auto added = append(low, cut); !added) {
+        return added;
+      }
+      low = cut;
+    }
+    if (const auto added = append(low, junction.end[axis]); !added) {
+      return added;
+    }
+  }
+  part.walls = std::move(walls);
+  part.openings = std::move(openings);
+  return {};
+}
+
+void AddSlabs(BlueprintGridPart& result, Slabs slabs, const building::primitives::Primitive& floor, int max_block_cells) {
   for (auto& [z, cells] : slabs) {
     while (!cells.empty()) {
       const auto [y, x] = *cells.begin();
       int width = 1;
-      while (width < floor.max_size.x() && cells.contains({y, x + width})) {
+      while (width < std::min(floor.max_size.x(), max_block_cells) && cells.contains({y, x + width})) {
         ++width;
       }
       int depth = 1;
-      for (; depth < floor.max_size.y(); ++depth) {
+      for (; depth < std::min(floor.max_size.y(), max_block_cells); ++depth) {
         bool full = true;
         for (int dx = 0; dx < width; ++dx) {
           full = full && cells.contains({y + depth, x + dx});
@@ -187,7 +271,10 @@ std::expected<station::Grid, std::string> GraphGrid(const Graph& graph) {
 }
 
 std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
-    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette) {
+    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette, int max_block_cells) {
+  if (max_block_cells < 1) {
+    return std::unexpected("the block cell limit must be positive");
+  }
   const auto grid = GraphGrid(graph);
   if (!grid) {
     return std::unexpected(grid.error());
@@ -210,8 +297,16 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
       return std::unexpected(checked.error());
     }
     const int height = HeightOf(node, schema);
-    walls.push_back({MakeSide(node, 0, false, height), MakeSide(node, 0, true, height),
-                     MakeSide(node, 1, false, height), MakeSide(node, 1, true, height)});
+    std::array sides {MakeSide(node, 0, false, height), MakeSide(node, 0, true, height),
+                      MakeSide(node, 1, false, height), MakeSide(node, 1, true, height)};
+    for (std::size_t i = 0; i < sides.size(); ++i) {
+      auto openings = RoomFeatureOpenings(node, 1 - sides[i].along, i % 2 != 0, height);
+      if (!openings) {
+        return std::unexpected(openings.error());
+      }
+      sides[i].openings = std::move(*openings);
+    }
+    walls.push_back(std::move(sides));
   }
   if (auto problems = Problems(graph, schema); !problems.empty()) {
     return std::unexpected(problems.front().message);
@@ -317,19 +412,20 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
       if (side.hidden) {
         continue;
       }
-      const WallGeometry& wall = side.wall;
-      const int across = wall.node_a[1 - side.along] + std::min(0, wall.thickness);
-      for (auto layer = ceilings.lower_bound(wall.node_a.z());
-           layer != ceilings.end() && layer->first < wall.node_a.z() + wall.stick_a.length; ++layer) {
-        for (int along = wall.node_a[side.along]; along < wall.node_b[side.along]; ++along) {
-          layer->second.erase(side.along == 0 ? Cell{across, along} : Cell{along, across});
-        }
+      if (const auto added = AddWall(result, side); !added) {
+        return std::unexpected(added.error());
       }
-      AddWall(result, side);
     }
   }
-  AddSlabs(result, std::move(floors), floor->get());
-  AddSlabs(result, std::move(ceilings), floor->get());
+  if (!graph.circles.empty()) {
+    if (const auto stitched = StitchJunctions(result); !stitched) {
+      return std::unexpected(stitched.error());
+    }
+  }
+  result.generated_slabs.begin = result.blocks.size();
+  AddSlabs(result, std::move(floors), floor->get(), max_block_cells);
+  AddSlabs(result, std::move(ceilings), floor->get(), max_block_cells);
+  result.generated_slabs.end = result.blocks.size();
   return result;
 }
 

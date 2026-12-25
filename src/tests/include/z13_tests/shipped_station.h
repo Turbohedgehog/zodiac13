@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -35,6 +36,7 @@
 #include <rooms/room_sources.h>
 #include <station_graph/graph_assets.h>
 #include <station_graph/graph_json.h>
+#include <station_graph/graph_station_blueprint.h>
 #include <station_graph/property_schema.h>
 
 namespace z13::testing {
@@ -47,7 +49,7 @@ inline constexpr std::string_view kSpireScene = z13::building::primitives::kFeat
 // assets/station/blueprints/shard.json, from docs/station-layout/generate_shard.py.
 inline constexpr std::string_view kShardScene = "shard";
 inline constexpr std::string_view kHubScene = "hub";
-inline constexpr std::string_view kDiscoveryScene = "discovery-one";
+inline constexpr std::string_view kDiscoveryScene = z13::building::primitives::kGraphBuiltScene;
 // assets/station/blueprints/octant.json, from docs/station-layout/generate_octant.py.
 inline constexpr std::string_view kOctantScene = z13::building::primitives::kOctantScene;
 // assets/station/graph/prototype.json, the graph the editor's first stage builds (docs/station-editor-plan.md).
@@ -69,9 +71,18 @@ inline std::expected<z13::editor::graph::Graph, std::string> ShippedGraph(std::s
   });
 }
 
+inline std::expected<z13::building::primitives::SceneBlueprint, std::string> ShippedCompiledGraph(
+    std::string_view scene, const z13::building::primitives::Palette& palette) {
+  return SourceAssets().ReadAsset(z13::editor::graph::GraphFile(scene)).and_then([&](const std::string& json) {
+    return z13::editor::graph::CompileStationGraph(json, palette, 64);
+  });
+}
+
 inline std::vector<std::string> ShippedScenes() {
-  return z13::building::primitives::BlueprintScenes(
+  auto scenes = z13::building::primitives::BlueprintScenes(
       SourceAssets().ListAssets(z13::building::primitives::BlueprintsDir()));
+  scenes.insert(std::ranges::lower_bound(scenes, kDiscoveryScene), std::string(kDiscoveryScene));
+  return scenes;
 }
 
 inline std::string ShippedSceneTestName(std::string_view scene, std::size_t index) {
@@ -113,6 +124,9 @@ inline std::expected<z13::building::primitives::Palette, std::string> ShippedPal
 
 inline std::expected<std::vector<z13::station::Block>, std::string> ShippedBlueprint(
     std::string_view scene, const z13::building::primitives::Palette& palette) {
+  if (scene == kDiscoveryScene) {
+    return ShippedCompiledGraph(scene, palette).transform([](auto&& graph) { return std::move(graph.main.blocks); });
+  }
   return SourceAssets().ReadAsset(z13::building::primitives::BlueprintFile(scene))
       .and_then([&palette](const std::string& json) { return z13::building::primitives::ParseBlueprint(json, palette); });
 }

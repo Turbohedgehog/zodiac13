@@ -62,7 +62,6 @@ using z13::station::DoorPosition;
 using z13::station::kDoorOpen;
 using z13::station::DoorPortals;
 using z13::station::DoorState;
-using z13::station::DoorsStartOpen;
 using z13::station::Interaction;
 using z13::station::Interactions;
 using z13::station::StationMode;
@@ -181,13 +180,11 @@ void MoveDoor(flecs::entity door, DoorState& state, const Interactions& interact
 
 // The doors of the blocks that came this tick, or of all of them after a restore.
 void AddStates(BlockChangeReader& reader, uint64_t restores, uint64_t tick, const BlockPalette& palette,
-               const DoorsStartOpen& start, const flecs::world& world) {
+               const flecs::world& world) {
   const BlockChangeBatch batch = reader.Read(restores, tick);
-  const DoorState first = start.open ? DoorState {.position = kDoorOpen, .open_wanted = true, .leaf_blocks = false}
-                                     : DoorState {};
   const auto add = [&](flecs::entity block, const Block& placed) {
     if (!block.has<DoorState>() && IsDoorBlock(placed, palette)) {
-      block.set(first);
+      block.set(DoorState {});
     }
   };
   if (batch.resync) {
@@ -210,24 +207,23 @@ void UpdatePortals(const flecs::query<const DoorState, const Block>& doors, cons
 }
 
 void RegisterComponents(flecs::world world) {
-  z13::flecs_tools::RegisterComponents<DoorState, DoorPortals, DoorsStartOpen>(world);
+  z13::flecs_tools::RegisterComponents<DoorState, DoorPortals>(world);
 }
 
 void RegisterSystems(flecs::world world) {
   world.set(DoorPortals {});
-  world.set(DoorsStartOpen {});
 
   const auto reader = std::make_shared<BlockChangeReader>(world);
-  world.system<const BlockPalette, const DoorsStartOpen, const z13::flecs_tools::WorldRestores,
+  world.system<const BlockPalette, const z13::flecs_tools::WorldRestores,
                const z13::flecs_tools::SimulationClock>("DoorSystem::AddStates")
       .kind<z13::utility::UtilityConsumersPhase>()
       .with<StationMode>()
       .read<Block>()
       .read<BlockChange>()
       .write<DoorState>()
-      .each([reader](flecs::iter& it, size_t, const BlockPalette& palette, const DoorsStartOpen& start,
+      .each([reader](flecs::iter& it, size_t, const BlockPalette& palette,
                      const z13::flecs_tools::WorldRestores& restores, const z13::flecs_tools::SimulationClock& clock) {
-        AddStates(*reader, restores.count, clock.tick, palette, start, it.world());
+        AddStates(*reader, restores.count, clock.tick, palette, it.world());
       });
 
   world.system<const DockLinks>("DoorSystem::PairDocks")

@@ -15,12 +15,13 @@
  */
 
 #include "station_scene_system.h"
+#include "graph_slab_clipping.h"
 
 #include <algorithm>
-#include <filesystem>
 #include <format>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <flecs.h>
@@ -41,6 +42,7 @@
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/station/station_mode.h>
 #include <station_graph/graph_assets.h>
+#include <station_graph/graph_station_blueprint.h>
 #include <primitives/blueprint.h>
 #include <primitives/palette.h>
 #include <primitives/station_assets.h>
@@ -54,7 +56,8 @@ namespace z13::building {
 
 namespace {
 
-using z13::building::primitives::BlockPalette;
+using primitives::BlockPalette;
+using primitives::SceneBlueprint;
 using z13::station::StationMode;
 using z13::station::StationSceneChoice;
 
@@ -110,6 +113,29 @@ Status ResolveLifts(std::span<const z13::building::primitives::BlueprintLift> li
   return {};
 }
 
+std::expected<SceneBlueprint, std::string> ReadBlueprint(std::string_view text, const primitives::Palette& palette) {
+  SceneBlueprint scene;
+  std::expected<void, std::string> status;
+  const auto load = [&](auto& field, auto parse) {
+    status = std::move(status).and_then([&] {
+      return parse().transform([&](auto value) { field = std::move(value); });
+    });
+  };
+  load(scene.main.blocks, [&] { return primitives::ParseBlueprint(text, palette); });
+  load(scene.main.walls, [&] { return primitives::ParseBlueprintWalls(text); });
+  load(scene.main.openings, [&] { return primitives::ParseBlueprintOpenings(text); });
+  load(scene.grids, [&] { return primitives::ParseBlueprintGrids(text, palette); });
+  load(scene.docks, [&] { return primitives::ParseBlueprintDocks(text); });
+  load(scene.conduits, [&] { return primitives::ParseBlueprintConduits(text); });
+  load(scene.lifts, [&] { return primitives::ParseBlueprintLifts(text); });
+  load(scene.locks, [&] { return primitives::ParseBlueprintLocks(text); });
+  load(scene.gravity, [&] { return primitives::ParseBlueprintGravityZones(text); });
+  if (!status) {
+    return std::unexpected(status.error());
+  }
+  return scene;
+}
+
 void PopulateStationScene(
     flecs::entity e,
     z13::gameplay::PopulateSceneEvent,
@@ -126,67 +152,36 @@ void PopulateStationScene(
   if (!scene) {
     return;
   }
-  const std::filesystem::path file = z13::building::primitives::BlueprintFile(*scene);
-  const auto json = assets.source.ReadAsset(file);
-  const auto blocks = json.and_then([&palette](const std::string& text) {
-    return z13::building::primitives::ParseBlueprint(text, palette.palette);
-  });
-  const auto walls = json.and_then([](const std::string& text) {
-    return z13::building::primitives::ParseBlueprintWalls(text);
-  });
-  const auto openings = json.and_then([](const std::string& text) {
-    return z13::building::primitives::ParseBlueprintOpenings(text);
-  });
-  const auto grids = json.and_then([&palette](const std::string& text) {
-    return z13::building::primitives::ParseBlueprintGrids(text, palette.palette);
-  });
-  const auto docks = json.and_then(z13::building::primitives::ParseBlueprintDocks);
-  const auto conduit_runs = json.and_then(z13::building::primitives::ParseBlueprintConduits);
-  const auto lift_entries = json.and_then(z13::building::primitives::ParseBlueprintLifts);
-  const auto locks = json.and_then(z13::building::primitives::ParseBlueprintLocks);
-  const auto gravity_zones = json.and_then(z13::building::primitives::ParseBlueprintGravityZones);
-  const auto panels = walls.and_then([&](const auto& parsed) {
-    return openings.and_then([&](const auto& cut) { return BlueprintPanels(parsed, palette.palette, tuning, cut); });
+  const bool graph_scene = *scene == primitives::kGraphBuiltScene;
+  const auto file = primitives::StationSceneFile(*scene);
+  auto blueprint = assets.source.ReadAsset(file).and_then([&](const std::string& text) {
+    return graph_scene ? editor::graph::CompileStationGraph(text, palette.palette, tuning.max_block_cells) : ReadBlueprint(text, palette.palette);
   });
   const auto* kinds = world.try_get<z13::conduit::ConduitKinds>();
   std::vector<z13::conduit::Conduit> conduits;
   std::vector<z13::station::Lift> lifts;
   std::vector<z13::kinematic::KinematicBody> cabins;
-  // A blueprint that wouldn't build block by block isn't placed at all, rather than in part.
-  const Status valid = blocks.and_then([&](const auto& parsed) -> Status {
+  // Placement starts only after all grids and auxiliary entities have been validated.
+  const Status valid = blueprint.and_then([&](SceneBlueprint& data) -> Status {
+    const auto panels = BlueprintPanels(data.main.walls, palette.palette, tuning, data.main.openings);
     if (!panels) {
       return std::unexpected(panels.error());
     }
-    if (!grids) {
-      return std::unexpected(grids.error());
+    if (graph_scene) {
+      ClipGraphSlabs(data.main, *panels, palette.palette);
     }
-    if (!docks) {
-      return std::unexpected(docks.error());
-    }
-    if (!conduit_runs) {
-      return std::unexpected(conduit_runs.error());
-    }
-    if (!lift_entries) {
-      return std::unexpected(lift_entries.error());
-    }
-    if (!locks) {
-      return std::unexpected(locks.error());
-    }
-    if (!gravity_zones) {
-      return std::unexpected(gravity_zones.error());
-    }
-    if (const Status lifts_ok = ResolveLifts(*lift_entries, palette.palette, lifts, cabins); !lifts_ok) {
+    if (const Status lifts_ok = ResolveLifts(data.lifts, palette.palette, lifts, cabins); !lifts_ok) {
       return lifts_ok;
     }
     if (kinds != nullptr) {
-      if (const Status resolved_ok = ResolveConduits(*conduit_runs, *kinds, conduits); !resolved_ok) {
+      if (const Status resolved_ok = ResolveConduits(data.conduits, *kinds, conduits); !resolved_ok) {
         return resolved_ok;
       }
     }
-    if (const Status main_valid = ValidateBlueprint(parsed, palette.palette, tuning, *panels); !main_valid) {
+    if (const Status main_valid = ValidateBlueprint(data.main.blocks, palette.palette, tuning, *panels); !main_valid) {
       return main_valid;
     }
-    return ValidateGrids(*grids, palette, tuning);
+    return ValidateGrids(data.grids, palette, tuning);
   });
   if (!valid) {
     log_error("station: no scene '{}': {} ({})", *scene, valid.error(), file.string());
@@ -194,12 +189,12 @@ void PopulateStationScene(
   }
   // Observers defer commands; SpawnPlayer, right after this event, must see the spawn points.
   const z13::ImmediateScope immediate(world);
-  for (size_t i = 0; i < blocks->size(); ++i) {
-    CreateBlock(world, std::format("Station_{}", i), (*blocks)[i], palette.palette, tuning);
+  for (size_t i = 0; i < blueprint->main.blocks.size(); ++i) {
+    CreateBlock(world, std::format("Station_{}", i), blueprint->main.blocks[i], palette.palette, tuning);
   }
   z13::gameplay::SpawnNamer namer(StampNow(world, z13::gameplay::kSceneSpawner));
-  SpawnBlueprintWalls(world, namer, *walls, *openings);
-  for (const z13::building::primitives::BlueprintGridPart& part : *grids) {
+  SpawnBlueprintWalls(world, namer, blueprint->main.walls, blueprint->main.openings);
+  for (const z13::building::primitives::BlueprintGridPart& part : blueprint->grids) {
     world.entity(std::format("Grid_{}", part.grid.id).c_str())
         .add<z13::flecs_tools::StateEntity>()
         .set(part.grid);
@@ -208,8 +203,8 @@ void PopulateStationScene(
     }
     SpawnBlueprintWalls(world, namer, part.walls, part.openings, part.grid.id);
   }
-  for (size_t i = 0; i < docks->size(); ++i) {
-    world.entity(std::format("Dock_{}", i).c_str()).add<z13::flecs_tools::StateEntity>().set((*docks)[i]);
+  for (size_t i = 0; i < blueprint->docks.size(); ++i) {
+    world.entity(std::format("Dock_{}", i).c_str()).add<z13::flecs_tools::StateEntity>().set(blueprint->docks[i]);
   }
   for (size_t i = 0; i < conduits.size(); ++i) {
     world.entity(std::format("BlueprintConduit_{}", i).c_str()).add<z13::flecs_tools::StateEntity>().set(conduits[i]);
@@ -220,10 +215,10 @@ void PopulateStationScene(
         .set(lifts[i])
         .set(cabins[i]);
   }
-  for (size_t i = 0; i < locks->size(); ++i) {
-    world.entity(std::format("BlueprintLock_{}", i).c_str()).add<z13::flecs_tools::StateEntity>().set((*locks)[i]);
+  for (size_t i = 0; i < blueprint->locks.size(); ++i) {
+    world.entity(std::format("BlueprintLock_{}", i).c_str()).add<z13::flecs_tools::StateEntity>().set(blueprint->locks[i]);
   }
-  for (const auto& [zone, footprint] : *gravity_zones) {
+  for (const auto& [zone, footprint] : blueprint->gravity) {
     world.entity(std::format("GravityZone_{}", zone.id).c_str()).add<z13::flecs_tools::StateEntity>().set(zone);
     for (size_t i = 0; i < footprint.size(); ++i) {
       world.entity(std::format("GravityZone_{}_Vertex_{}", zone.id, i).c_str())
@@ -231,11 +226,8 @@ void PopulateStationScene(
           .set(z13::station::GravityZoneVertex {.zone = zone.id, .index = static_cast<uint32_t>(i), .point = footprint[i]});
     }
   }
-  if (assets.source.ReadAsset(z13::editor::graph::GraphFile(*scene))) {
+  if (graph_scene || assets.source.ReadAsset(z13::editor::graph::GraphFile(*scene))) {
     world.set(z13::station::StationGraphIdentity {.name = *scene});
-  }
-  if (json.and_then(z13::building::primitives::ParseBlueprintDoorsOpen).value_or(false)) {
-    world.set(z13::station::DoorsStartOpen {.open = true});
   }
 }
 

@@ -16,12 +16,12 @@
 
 #include "station_graph/graph_assets.h"
 
-#include <format>
+#include <primitives/station_assets.h>
 
 namespace z13::editor::graph {
 
 std::filesystem::path GraphFile(std::string_view name) {
-  return std::filesystem::path(kStationDir) / kGraphDir / std::format("{}{}", name, kGraphExtension);
+  return building::primitives::StationGraphFile(name);
 }
 
 }  // namespace z13::editor::graph

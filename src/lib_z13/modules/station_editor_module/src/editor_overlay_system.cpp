@@ -33,7 +33,10 @@
 #include <lib_core/utils/asset_source.h>
 #include <lib_core/world/lifecycle.h>
 #include <player/gameplay_entities.h>
+#include <primitives/palette.h>
+#include <primitives/wall_bend.h>
 #include <station_graph/graph_assets.h>
+#include <station_graph/graph_circle_blueprint.h>
 #include <station_graph/graph_json.h>
 #include <station_graph/graph_diagnosis.h>
 #include <station_graph/graph_editor.h>
@@ -48,6 +51,7 @@
 #include <z13/components/gameplay/player.h>
 #include <z13/components/station/overlay_layers.h>
 #include <z13/components/station/block_spec.h>
+#include <z13/components/station/grid_pose.h>
 #include <z13/components/station/spawn_stamp.h>
 #include <z13/components/station/station_mode.h>
 
@@ -132,8 +136,28 @@ void AddNodeMarker(z13::station::OverlayLayer& layer, const Eigen::Vector3f& cen
   }
 }
 
+void AddCircleWalls(z13::station::OverlayLayer& layer, const graph::CircularTrajectory& circle,
+                    const Eigen::Isometry3f& graph_pose, const building::primitives::Palette& palette) {
+  const auto blueprint = graph::BuildCircleBlueprint(circle, {}, palette);
+  if (!blueprint) {
+    return;
+  }
+  auto grid_pose = station::GridToWorld(blueprint->part.grid);
+  grid_pose.translation() = blueprint->part.grid.origin.cast<float>();
+  const Eigen::Isometry3f pose = graph_pose * grid_pose;
+  for (const auto& wall : blueprint->part.walls) {
+    const Eigen::Vector3f a = wall.node_a.cast<float>();
+    const Eigen::Vector3f b = wall.node_b.cast<float>();
+    layer.segments.push_back({.a = pose * a, .b = pose * b, .color = kRoomColor});
+    const Eigen::Vector3f tip_a = a + building::primitives::StickOffset(wall.stick_a).cast<float>();
+    const Eigen::Vector3f tip_b = b + building::primitives::StickOffset(wall.stick_b).cast<float>();
+    layer.segments.push_back({.a = pose * tip_a, .b = pose * tip_b, .color = kRoomColor});
+  }
+}
+
 void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
-          const std::optional<z13::editor::EditorSelection>& selected, const z13::editor::EditorDrag& drag) {
+          const std::optional<z13::editor::EditorSelection>& selected, const z13::editor::EditorDrag& drag,
+          const building::primitives::BlockPalette* palette) {
   const graph::Graph& graph = editor.graph();
   const graph::PropertySchema& schema = editor.schema();
   layer.boxes.clear();
@@ -166,10 +190,16 @@ void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
       AddBox(layer, *wall, picked ? kSelectedColor : ColorOfKind(edge, schema), pose);
     }
   }
+  if (palette) {
+    for (const auto& circle : graph.circles) {
+      AddCircleWalls(layer, circle, pose, palette->palette);
+    }
+  }
+  const auto topology = graph::BuildDisplayTopology(graph);
   // Display nodes use graph-local meters, while overlay coordinates use cells.
   const auto display_position = [&](std::string_view id) -> std::optional<Eigen::Vector3f> {
-    const auto found = std::ranges::find(graph.display_nodes, id, &graph::DisplayNode::id);
-    if (found == graph.display_nodes.end()) {
+    const auto found = std::ranges::find(topology.nodes, id, &graph::DisplayNode::id);
+    if (found == topology.nodes.end()) {
       return std::nullopt;
     }
     return Eigen::Vector3f {static_cast<float>(found->position[0] / z13::station::kCellSize),
@@ -182,12 +212,12 @@ void Fill(z13::station::OverlayLayer& layer, const graph::GraphEditor& editor,
     }
     return display_position(id);
   };
-  for (const auto& node : graph.display_nodes) {
+  for (const auto& node : topology.nodes) {
     if (const auto center = display_position(node.id)) {
       AddNodeMarker(layer, *center, pose, kNodeMarkerColor);
     }
   }
-  for (const auto& edge : graph.display_edges) {
+  for (const auto& edge : topology.edges) {
     const auto from = position(edge.from);
     const auto to = position(edge.to);
     if (from && to) {
@@ -306,6 +336,7 @@ void RegisterSystems(flecs::world world) {
   world.system<OverlayLayers, const EditorGraph, const z13::editor::EditorView, const z13::editor::EditorDrag>(
            "EditorOverlaySystem::Update")
       .kind(flecs::PreFrame)  // a frame phase: the editor works in the menu and on pause as well
+      .read<building::primitives::BlockPalette>()
       .each([cache](flecs::iter& it, size_t, OverlayLayers& layers, const EditorGraph& graph, const z13::editor::EditorView& view,
                const z13::editor::EditorDrag& drag) {
         z13::station::OverlayLayer* layer = layers.Find(std::string(kGraphLayerName));
@@ -326,7 +357,7 @@ void RegisterSystems(flecs::world world) {
             cache->boxes == layer->boxes.size() && cache->segments == layer->segments.size()) {
           return;
         }
-        Fill(*layer, *graph.editor, view.selected, drag);
+        Fill(*layer, *graph.editor, view.selected, drag, it.world().try_get<building::primitives::BlockPalette>());
         cache->valid = true;
         cache->revision = graph.revision;
         cache->restores = restores;

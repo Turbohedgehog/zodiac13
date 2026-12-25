@@ -25,6 +25,7 @@ z13_add_plugin(
   src/build_commands.cpp
   src/build_grids.cpp
   src/build_validation.cpp
+  src/graph_slab_clipping.cpp
   src/graph_scene_placement.cpp
   src/graph_scene_system.cpp
   src/building_input_system.cpp
