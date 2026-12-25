@@ -133,7 +133,8 @@ TEST(GraphBlueprintTest, DiscoveryOneRingWallsMatchTheShippedBlueprint) {
     using Cell = std::tuple<long, long, long>;
     std::set<std::pair<Cell, Cell>> result;
     const auto to_world_cell = [&](const Eigen::Vector3i& point) -> Cell {
-      const Eigen::Vector3f world = (pose * point.cast<float>()) / station::kCellSize;
+      const Eigen::Vector3f local_meters = point.cast<float>() * station::kCellSize;
+      const Eigen::Vector3f world = (pose * local_meters) / station::kCellSize;
       return {std::lround(world.x()), std::lround(world.y()), std::lround(world.z())};
     };
     for (const auto& wall : part.walls) {
