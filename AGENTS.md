@@ -23,6 +23,7 @@
 ## Module ownership
 
 - Keep types and algorithms private to the module that owns their behavior. Put data in shared components only when it represents game state or a contract consumed by multiple modules. Share a stable, stateless API only when there are independent consumers for the same behavior.
+- For behavior that can apply to features owned by multiple modules, use a shared property, tag, or capability. Each feature owner declares it, and consumers check it through the shared contract. Keep feature names and concrete variant checks inside their owning module. For example, a feature that prevents construction declares the shared blocking property, so construction handles new blockers without changes.
 - For stations, share the pieces the simulation uses, such as grids, blocks, walls, openings, docks, conduits and gravity zones. The building module owns placement, cutting, insertion, assembly, and the temporary data those operations need. Editors and other callers request work or consume the resulting data through the module boundary. A preview of a construction operation uses the same builder as placement.
 
 ## Flecs components

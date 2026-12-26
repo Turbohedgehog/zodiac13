@@ -12,8 +12,6 @@
 
 namespace z13::editor::graph {
 
-inline constexpr int kFeatureDoorHeight = 10;
-
 std::expected<void, std::string> ValidateRoomFeatures(const Node& room, int height);
 std::expected<std::vector<station::WallOpening>, std::string> RoomFeatureOpenings(
     const Node& room, int axis, bool upper, int height);

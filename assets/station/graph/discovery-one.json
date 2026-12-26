@@ -1,11 +1,11 @@
 {
   "version": 1,
   "nodes": [
-    {"id": "bridge", "name": "Bridge", "box": {"x": -83, "y": -12, "z": 0, "w": 24, "d": 25}, "properties": {"spawn": true}, "features": {"windows": [{"axis": 0, "side": -1, "offset": 3, "width": 19, "sill": 2, "height": 10}, {"axis": 1, "side": -1, "offset": 3, "width": 18, "sill": 2, "height": 10}, {"axis": 1, "side": 1, "offset": 3, "width": 18, "sill": 2, "height": 10}]}},
+    {"id": "bridge", "name": "Bridge", "box": {"x": -83, "y": -12, "z": 0, "w": 24, "d": 25}, "properties": {"spawn": true}, "features": {"wall_inserts": [{"kind": "kWindow", "axis": 0, "side": -1, "offset": 3, "width": 19, "sill": 2, "height": 10}, {"kind": "kWindow", "axis": 1, "side": -1, "offset": 3, "width": 18, "sill": 2, "height": 10}, {"kind": "kWindow", "axis": 1, "side": 1, "offset": 3, "width": 18, "sill": 2, "height": 10}]}},
     {"id": "command", "name": "Command module", "box": {"x": -60, "y": -30, "z": 0, "w": 32, "d": 61}, "properties": {"lamp_count": 3}},
     {"id": "pod-bay", "name": "EVA pod bay", "box": {"x": -60, "y": -58, "z": 0, "w": 32, "d": 29}, "properties": {"height": 22, "lamp_count": 3}},
-    {"id": "robot-airlock", "name": "Service robot airlock", "box": {"x": -80, "y": -55, "z": 0, "w": 21, "d": 23}, "features": {"windows": [], "airlock": {"axis": 0, "side": -1, "width": 12}}},
-    {"id": "eva-airlock", "name": "EVA airlock", "box": {"x": -60, "y": -72, "z": 0, "w": 16, "d": 15}, "features": {"windows": [], "airlock": {"axis": 1, "side": -1, "width": 6}}},
+    {"id": "robot-airlock", "name": "Service robot airlock", "box": {"x": -80, "y": -55, "z": 0, "w": 21, "d": 23}, "features": {"wall_inserts": [{"kind": "kDoor", "axis": 0, "side": -1, "width": 12, "offset": 5, "sill": 0, "height": 10, "blocks": [{"primitive": "Reactor", "cell": [1, 1, 1], "size": [4, 4, 4]}, {"primitive": "AirlockControllerWithoutEqualization", "cell": [5, 1, 1], "size": [1, 1, 1]}, {"primitive": "WallHazard", "cell": [21, 5, 11], "size": [12, 1, 2], "orientation": "kFacePosYUpPosZ"}, {"primitive": "WallHazard", "cell": [1, 5, 11], "size": [12, 1, 2], "orientation": "kFacePosYUpPosZ"}]}]}},
+    {"id": "eva-airlock", "name": "EVA airlock", "box": {"x": -60, "y": -72, "z": 0, "w": 16, "d": 15}, "features": {"wall_inserts": [{"kind": "kDoor", "axis": 1, "side": -1, "width": 6, "offset": 5, "sill": 0, "height": 10, "blocks": [{"primitive": "Reactor", "cell": [1, 1, 1], "size": [4, 4, 4]}, {"primitive": "AirlockControllerWithoutEqualization", "cell": [5, 1, 1], "size": [1, 1, 1]}, {"primitive": "WallHazard", "cell": [5, 15, 11], "size": [6, 1, 2], "orientation": "kFacePosXUpPosZ"}, {"primitive": "WallHazard", "cell": [5, 1, 11], "size": [6, 1, 2], "orientation": "kFacePosXUpPosZ"}]}]}},
     {"id": "hal", "name": "HAL computer core", "box": {"x": -60, "y": 30, "z": 0, "w": 32, "d": 22}, "properties": {"lamp_count": 2}},
     {"id": "junction", "name": "Service junction", "box": {"x": -29, "y": -30, "z": 0, "w": 17, "d": 61}, "properties": {"lamp_count": 3}},
     {"id": "transfer", "name": "Centrifuge transfer passage", "box": {"x": -29, "y": 30, "z": 0, "w": 17, "d": 20}},
@@ -13,12 +13,12 @@
     {"id": "port-transfer", "name": "Port centrifuge transfer passage", "box": {"x": -29, "y": -50, "z": 0, "w": 17, "d": 21}},
     {"id": "port-centrifuge", "name": "Port gravity transition chamber", "box": {"x": -13, "y": -50, "z": 0, "w": 14, "d": 18}},
     {"id": "spine-forward", "name": "Forward truss access", "box": {"x": -13, "y": -8, "z": 0, "w": 64, "d": 17}, "properties": {"lamp_count": 3}},
-    {"id": "spine-helix", "name": "Helical truss passage", "box": {"x": 50, "y": -8, "z": 0, "w": 253, "d": 17}, "properties": {"lamp_count": 12}, "features": {"windows": [], "twist": {"chamfer": 4, "panel_run": 32, "steps": 32, "gravity": 9.81}}},
+    {"id": "spine-helix", "name": "Helical truss passage", "box": {"x": 50, "y": -8, "z": 0, "w": 253, "d": 17}, "properties": {"lamp_count": 12}, "features": {"wall_inserts": [], "twist": {"chamfer": 4, "panel_run": 32, "steps": 32, "gravity": 9.81}}},
     {"id": "spine-aft", "name": "Aft truss access", "box": {"x": 302, "y": -8, "z": 0, "w": 58, "d": 17}, "properties": {"lamp_count": 3}},
     {"id": "engineering", "name": "Engineering control", "box": {"x": 359, "y": -24, "z": 0, "w": 25, "d": 49}, "properties": {"lamp_count": 3}},
     {"id": "reactor", "name": "Reactor compartment", "box": {"x": 383, "y": -24, "z": 0, "w": 33, "d": 49}, "properties": {"lamp_count": 3}},
     {"id": "drive", "name": "Drive compartment", "box": {"x": 415, "y": -24, "z": 0, "w": 29, "d": 49}, "properties": {"lamp_count": 3}},
-    {"id": "aft-eva-airlock", "name": "Aft EVA airlock", "box": {"x": 443, "y": -8, "z": 0, "w": 16, "d": 17}, "features": {"windows": [], "airlock": {"axis": 0, "side": 1, "width": 6}}}
+    {"id": "aft-eva-airlock", "name": "Aft EVA airlock", "box": {"x": 443, "y": -8, "z": 0, "w": 16, "d": 17}, "features": {"wall_inserts": [{"kind": "kDoor", "axis": 0, "side": 1, "width": 6, "offset": 5, "sill": 0, "height": 10, "blocks": [{"primitive": "Reactor", "cell": [1, 1, 1], "size": [4, 4, 4]}, {"primitive": "AirlockControllerWithoutEqualization", "cell": [5, 1, 1], "size": [1, 1, 1]}, {"primitive": "WallHazard", "cell": [-1, 5, 11], "size": [6, 1, 2], "orientation": "kFacePosYUpPosZ"}, {"primitive": "WallHazard", "cell": [14, 5, 11], "size": [6, 1, 2], "orientation": "kFacePosYUpPosZ"}]}]}}
   ],
   "edges": [
     {"id": "bridge-command", "from": "bridge", "to": "command", "properties": {"kind": "Passage", "width": 12}},

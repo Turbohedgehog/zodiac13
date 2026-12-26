@@ -43,6 +43,7 @@
 
 #include <primitives_generated.h>
 
+#include <z13/components/station/graph_replacement.h>
 #include <z13/components/station/block_change_reader.h>
 #include <z13/components/station/block_changes.h>
 #include <z13/components/station/building.h>
@@ -83,6 +84,7 @@ constexpr float kCeilingPush = 1e-3f;
 void RegisterComponents(flecs::world world) {
   z13::flecs_tools::RegisterComponents<PhysicsWorld, RigidBody, SweepOrigin, z13::PhysicsTuning, z13::BuildingTuning,
                                         z13::kinematic::KinematicBody>(world);
+  world.component<z13::kinematic::KinematicBody>().add<z13::station::BlocksGraphReplacement>();
 }
 
 using BlockQuery = flecs::query<const z13::station::Block>;

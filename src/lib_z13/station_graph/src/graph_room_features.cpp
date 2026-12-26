@@ -25,16 +25,11 @@ std::expected<std::vector<station::WallOpening>, std::string> RoomFeatureOpening
   }
   const int along = 1 - axis;
   const int length = room.box.size[along];
-  for (const auto& window : features.windows) {
-    if (window.axis == axis && window.side == (upper ? 1 : -1)) {
-      openings.push_back({.kind = station::OpeningKind::kWindow, .offset = window.offset - kWallMargin,
-                          .width = window.width, .sill = window.sill, .height = window.height});
+  for (const auto& insert : features.wall_inserts) {
+    if (insert.axis == axis && insert.side == (upper ? 1 : -1)) {
+      openings.push_back({.kind = insert.kind, .offset = insert.offset - kWallMargin,
+                          .width = insert.width, .sill = insert.sill, .height = insert.height});
     }
-  }
-  if (features.airlock && features.airlock->axis == axis && features.airlock->side == (upper ? 1 : -1)) {
-    const int width = features.airlock->width;
-    openings.push_back({.kind = station::OpeningKind::kDoor, .offset = (length - width) / 2 - kWallMargin,
-                        .width = width, .sill = 0, .height = kFeatureDoorHeight});
   }
   if (features.twist && axis == 1) {
     const auto& twist = *features.twist;
@@ -63,17 +58,12 @@ std::expected<void, std::string> ValidateRoomFeatures(const Node& room, int heig
   }
   const auto& f = *room.features;
   const auto valid_side = [](int axis, int side) { return (axis == 0 || axis == 1) && (side == -1 || side == 1); };
-  for (const auto& w : f.windows) {
-    if (!valid_side(w.axis, w.side) || w.offset < 2 || w.width <= 0 ||
-        w.offset > room.box.size[1 - w.axis] - 2 - w.width || w.sill < 0 || w.height <= 0 ||
-        w.sill > height - w.height) {
-      return std::unexpected(std::format("room '{}' has an invalid window", room.id));
+  for (const auto& insert : f.wall_inserts) {
+    if (!valid_side(insert.axis, insert.side) || insert.offset < 2 || insert.width <= 0 ||
+        insert.offset > room.box.size[1 - insert.axis] - 2 - insert.width || insert.sill < 0 ||
+        insert.height <= 0 || insert.sill > height - insert.height) {
+      return std::unexpected(std::format("room '{}' has an invalid wall insert", room.id));
     }
-  }
-  if (f.airlock && (!valid_side(f.airlock->axis, f.airlock->side) || f.airlock->width <= 0 ||
-      f.airlock->width > room.box.size[1 - f.airlock->axis] - 4 || height < kFeatureDoorHeight ||
-      room.box.size.minCoeff() < 10)) {
-    return std::unexpected(std::format("room '{}' has an invalid airlock", room.id));
   }
   if (f.twist && (f.twist->chamfer < 2 || f.twist->chamfer * 2 >= height || f.twist->panel_run < 6 ||
       f.twist->steps < 2 || f.twist->steps > 4096 || !std::isfinite(f.twist->gravity) || f.twist->gravity < 0 ||

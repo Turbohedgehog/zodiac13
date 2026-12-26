@@ -31,12 +31,11 @@
 #include <primitives/palette.h>
 #include <primitives/wall_bend.h>
 #include <station_graph/graph_preview.h>
-#include <z13/components/gameplay/access.h>
 #include <z13/components/gameplay/gameplay.h>
-#include <z13/components/gameplay/kinematic_body.h>
 #include <z13/components/gameplay/net.h>
 #include <z13/components/gameplay/player_parts.h>
 #include <z13/components/station/block_changes.h>
+#include <z13/components/station/graph_replacement.h>
 #include <z13/components/station/grid_pose.h>
 #include <z13/components/station/spawn_point.h>
 #include <z13/components/station/station_mode.h>
@@ -47,6 +46,7 @@
 #include "build_validation.h"
 #include "graph_blueprint.h"
 #include "graph_circle_docks.h"
+#include "graph_room_inserts.h"
 #include "graph_scene_placement.h"
 
 namespace z13::building {
@@ -141,10 +141,12 @@ Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const p
   if (!world.has<gameplay::Gameplay>() || !world.has<station::StationMode>() || !grid.is_valid()) {
     return std::unexpected("start an offline station scene before applying a graph");
   }
-  if (world.count<station::Grid>() != 1 || world.count<station::Dock>() != 0 ||
-      world.count<conduit::Conduit>() != 0 || world.count<inventory::AccessLock>() != 0 ||
-      world.count<kinematic::KinematicBody>() != 0) {
-    return std::unexpected("the graph can replace a single-grid scene without docks, conduits, locks or moving bodies");
+  bool has_blocker = false;
+  world.query_builder<>().with<station::BlocksGraphReplacement>().build().each([&](flecs::entity component) {
+    has_blocker = has_blocker || world.count(component) != 0;
+  });
+  if (world.count<station::Grid>() != 1 || has_blocker) {
+    return std::unexpected("the graph requires a single-grid scene without entities blocking layout replacement");
   }
   if (!std::isfinite(physics.eye_height) || physics.eye_height <= 0.f) {
     return std::unexpected("the player needs a positive eye height");
@@ -156,6 +158,11 @@ Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const p
   auto blueprint = graph::BuildGraphBlueprint(edit.graph, edit.schema, palette, building.max_block_cells, &slabs);
   if (!blueprint) {
     return std::unexpected(blueprint.error());
+  }
+  for (const auto& room : edit.graph.nodes) {
+    if (auto inserted = graph::AppendWallInsertBlocks(room, palette, blueprint->grid.id, blueprint->blocks); !inserted) {
+      return std::unexpected(inserted.error());
+    }
   }
   if (const auto refused = BlueprintJointRefusals(blueprint->walls, building); !refused.empty()) {
     return std::unexpected(refused.front());
@@ -218,6 +225,7 @@ void RegisterGraphSceneSystem(flecs::world& world) {
   OnRegisterComponents(world, [](flecs::world& w) {
     flecs_tools::RegisterComponent<graph::GraphSceneEdit>(w);
     flecs_tools::RegisterComponent<graph::GraphPreview>(w);
+    flecs_tools::RegisterComponent<station::BlocksGraphReplacement>(w);
   });
   OnInitSystems(world, [](flecs::world& w) {
     w.observer<graph::GraphPreview, const primitives::BlockPalette, const BuildingTuning>("GraphSceneSystem::Preview")
