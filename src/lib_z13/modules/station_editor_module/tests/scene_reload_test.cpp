@@ -35,7 +35,7 @@
 #include <z13/components/station/block.h>
 #include <z13/components/station/door.h>
 #include <z13_tests/shipped_station.h>
-#include <station_graph/graph_blueprint.h>
+#include "../../building_module/src/graph_blueprint.h"
 #include <station_graph/graph_json.h>
 #include <station_graph/property_schema.h>
 #include <z13_settings/building_tuning.h>

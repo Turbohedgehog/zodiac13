@@ -26,7 +26,6 @@
 
 namespace z13::editor::graph {
 
-// Cells at the middle of each door opening on a vertical wall.
 std::vector<Eigen::Vector3i> DoorCells(const building::primitives::BlueprintGridPart& grid);
 std::vector<Eigen::Vector3i> DockCells(station::GridId grid, std::span<const station::Dock> docks);
 

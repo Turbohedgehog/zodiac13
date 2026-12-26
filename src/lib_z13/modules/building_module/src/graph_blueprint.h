@@ -18,14 +18,18 @@
 
 #include <primitives/blueprint.h>
 
-#include "station_graph/graph.h"
-#include "station_graph/property_schema.h"
+#include <station_graph/graph.h>
+#include <station_graph/property_schema.h>
 
 namespace z13::editor::graph {
 
-std::expected<station::Grid, std::string> GraphGrid(const Graph& graph);
+struct GeneratedSlabRange {
+  std::size_t begin {};
+  std::size_t end {};
+};
 
 std::expected<building::primitives::BlueprintGridPart, std::string> BuildGraphBlueprint(
-    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette, int max_block_cells);
+    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette, int max_block_cells,
+    GeneratedSlabRange* slabs = nullptr);
 
 }  // namespace z13::editor::graph

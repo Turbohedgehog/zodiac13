@@ -16,15 +16,20 @@
 
 #pragma once
 
+#include <expected>
 #include <optional>
 #include <string_view>
 
 #include <Eigen/Dense>
 
+#include <z13/components/station/grid.h>
+
 #include "station_graph/graph.h"
 #include "station_graph/property_schema.h"
 
 namespace z13::editor::graph {
+
+std::expected<station::Grid, std::string> GraphGrid(const Graph& graph);
 
 inline constexpr std::string_view kHeightProperty = "height";
 

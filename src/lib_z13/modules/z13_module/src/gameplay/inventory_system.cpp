@@ -31,6 +31,7 @@
 #include <lib_core/utils/asset_source.h>
 #include <lib_core/utils/log.h>
 #include <lib_core/world/lifecycle.h>
+#include <z13/components/station/graph_replacement.h>
 #include <z13/components/input/action_listener.h>
 #include <z13/components/input/action_map.h>
 #include <z13/components/station/building.h>
@@ -186,6 +187,7 @@ void RegisterComponents(flecs::world world) {
   z13::flecs_tools::RegisterComponents<
       Item, ItemCaption, CarriedBy, Hotbar, StarterKitGiven, ActiveItem, InventoryActionIds, Pass,
       AccessRequirement, AccessLock, PlayerRole, Roles>(world);
+  world.component<AccessLock>().add<z13::station::BlocksGraphReplacement>();
 }
 
 void RegisterPhases(flecs::world world) {

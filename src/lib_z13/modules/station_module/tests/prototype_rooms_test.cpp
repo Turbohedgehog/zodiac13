@@ -30,7 +30,7 @@
 #include <rooms/room_builder.h>
 #include <rooms/room_cache.h>
 #include <station_graph/graph.h>
-#include <station_graph/graph_blueprint.h>
+#include "../../building_module/src/graph_blueprint.h"
 #include <z13_tests/shipped_station.h>
 
 #include "../../building_module/src/blueprint_walls.h"
@@ -98,11 +98,12 @@ TEST(GeneratedPrototypeRoomsTest, GraphBuildsDistinctSealedRoomsAndTheirPortals)
   ASSERT_TRUE(schema) << schema.error();
   ASSERT_TRUE(palette) << palette.error();
 
-  auto blueprint = editor::graph::BuildGraphBlueprint(*graph, *schema, *palette, BuildingTuning {}.max_block_cells);
+  editor::graph::GeneratedSlabRange slabs;
+  auto blueprint = editor::graph::BuildGraphBlueprint(*graph, *schema, *palette, BuildingTuning {}.max_block_cells, &slabs);
   ASSERT_TRUE(blueprint) << blueprint.error();
   const auto panels = building::BlueprintPanels(blueprint->walls, *palette, BuildingTuning {}, blueprint->openings);
   ASSERT_TRUE(panels) << panels.error();
-  building::ClipGraphSlabs(*blueprint, *panels, *palette);
+  building::ClipGraphSlabs(*blueprint, slabs, *panels, *palette);
   blueprint->blocks.insert(blueprint->blocks.end(), panels->begin(), panels->end());
   const auto built = rooms::BuildRooms(z13::testing::RoomSourcesOf(blueprint->blocks, *palette));
   ASSERT_TRUE(built) << built.error();
