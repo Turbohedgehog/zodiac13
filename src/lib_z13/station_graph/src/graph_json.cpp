@@ -101,7 +101,7 @@ bool IsFinite(double value) {
 bool CheckRoute(const Route& route, std::set<std::string>& ids) {
   return !route.id.empty() && ids.insert(route.id).second && !route.name.empty() && route.nodes.size() >= 2 &&
          IsFinite(route.profile_width) && route.profile_width > 0 && IsFinite(route.profile_height) &&
-         route.profile_height > 0 && route.lamp_count >= 0 && route.lamp_count <= static_cast<int>(route.nodes.size());
+         route.profile_height > 0 && route.lamp_count >= 0 && static_cast<std::size_t>(route.lamp_count) <= route.nodes.size();
 }
 
 bool CheckRouteNode(const RouteNode& node, std::set<std::string>& ids) {

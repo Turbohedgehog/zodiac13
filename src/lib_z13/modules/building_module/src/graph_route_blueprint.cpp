@@ -41,6 +41,7 @@ using Polygon = std::vector<Point>;
 constexpr double kTolerance = 1e-6;
 constexpr int kShellCells = 2;
 constexpr int kPlateCells = 1;
+constexpr std::size_t kMinClosedRouteNodes = 3;
 constexpr double kPoseTolerance = 1e-5;
 
 bool MatchesRoutePose(const RoutePose& pose, const Eigen::Vector3d& center, const Eigen::Vector3d& radial,
@@ -50,9 +51,9 @@ bool MatchesRoutePose(const RoutePose& pose, const Eigen::Vector3d& center, cons
          (pose.orientation.col(2) - axis).norm() <= kPoseTolerance;
 }
 
-bool HasValidRouteProfile(const Route& route, int samples) {
+bool HasValidRouteProfile(const Route& route, std::size_t samples) {
   return std::isfinite(route.profile_width) && std::isfinite(route.profile_height) &&
-         route.profile_height > 0 && route.lamp_count >= 0 && route.lamp_count <= samples;
+         route.profile_height > 0 && route.lamp_count >= 0 && static_cast<std::size_t>(route.lamp_count) <= samples;
 }
 
 bool FitsShellGrid(double inner_cells, double width_cells, int max_width_cells, double furthest_cell) {
@@ -168,7 +169,7 @@ Eigen::Vector3d Angles(const Eigen::Matrix3d& rotation) {
 }  // namespace
 
 std::optional<Eigen::Vector3d> RouteCenter(const Route& route) {
-  if (route.nodes.size() < 8 || route.nodes.size() > 256) {
+  if (route.nodes.size() < kMinClosedRouteNodes) {
     return std::nullopt;
   }
   Eigen::Vector3d center = Eigen::Vector3d::Zero();
@@ -210,7 +211,7 @@ std::expected<void, std::string> AppendRouteShell(
   const Eigen::Vector3d axis = first.orientation.col(2);
   const Eigen::Vector3d start = first.orientation.col(0);
   const double radius = (first.position - center).norm();
-  const int samples = static_cast<int>(route.nodes.size());
+  const std::size_t samples = route.nodes.size();
   if (!HasValidRouteProfile(route, samples)) {
     return std::unexpected("invalid route profile");
   }
@@ -253,7 +254,7 @@ std::expected<void, std::string> AppendRouteShell(
   };
   std::array<std::vector<Point>, 4> rims;
   const std::array<double, 4> radii {inner, outer, inner - kShellCells * cell, outer + kShellCells * cell};
-  for (int i = 0; i < samples; ++i) {
+  for (std::size_t i = 0; i < samples; ++i) {
     const Eigen::Vector3d radial = Eigen::AngleAxisd(step / 2, axis) * PoseOf(route.nodes[i]).orientation.col(0);
     for (size_t r = 0; r < radii.size(); ++r) {
       rims[r].push_back(point(radii[r], radial));
@@ -269,8 +270,8 @@ std::expected<void, std::string> AppendRouteShell(
   building::primitives::BlueprintGridPart part;
   const PrismFrame frame {.x_axis = u, .y_axis = axial, .z_axis = v};
   const auto stick = static_cast<station::WallAxis>(axial);
-  for (int i = 0; i < samples; ++i) {
-    const int next = (i + 1) % samples;
+  for (std::size_t i = 0; i < samples; ++i) {
+    const std::size_t next = (i + 1) % samples;
     const RoutePose facet = PoseOf(route.nodes[next]);
     for (int r = 0; r < 2; ++r) {
       const int direction = r == 0 ? -1 : 1;
