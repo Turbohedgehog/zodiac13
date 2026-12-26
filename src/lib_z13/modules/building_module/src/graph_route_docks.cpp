@@ -13,7 +13,8 @@
  * limitations under the License.
  */
 
-#include "graph_circle_docks.h"
+#include "graph_route_docks.h"
+#include "graph_route_blueprint.h"
 
 #include <algorithm>
 #include <array>
@@ -36,6 +37,33 @@ constexpr int kRingOverlap = 6;
 constexpr int kSlab = 1;
 constexpr double kTolerance = 1e-6;
 
+using building::primitives::WallGeometry;
+
+bool CoversHatch(const WallGeometry& wall, int x, int y, int z) {
+  return wall.stick_a.axis == station::WallAxis::kZ && wall.node_a.x() == x && wall.node_b.x() == x &&
+         wall.node_a.z() == z && wall.node_b.z() == z && wall.node_a.y() < y + kDoorSpan + 1 &&
+         wall.node_b.y() > y - 1 && wall.node_a.y() < wall.node_b.y();
+}
+
+bool ContinuesHatchWall(const WallGeometry& wall, const WallGeometry& base, int previous_end) {
+  return wall.node_a.y() == previous_end && wall.thickness == base.thickness &&
+         wall.stick_a == base.stick_a && wall.stick_b == base.stick_b;
+}
+
+bool IsGridCoordinate(double value) {
+  return std::isfinite(value) && std::abs(value - std::round(value)) <= kTolerance;
+}
+
+bool FitsDockGrid(double x, double y, double outer) {
+  return IsGridCoordinate(x) && IsGridCoordinate(y) && IsGridCoordinate(outer) &&
+         std::abs(x) + std::abs(y) + std::abs(outer) <= std::numeric_limits<int>::max() / 2;
+}
+
+bool RoomMeetsDock(const RoomBox& box, int wall_x, int ring_x, int door_y) {
+  return wall_x + 1 == ring_x && door_y > box.origin.y() &&
+         door_y + kDoorSpan < box.origin.y() + box.size.y() && ring_x > box.origin.x() + kLeadIn;
+}
+
 std::expected<int, std::string> AddHatch(
     building::primitives::BlueprintGridPart& part, int x, int y, int z) {
   if (part.walls.size() != part.openings.size()) {
@@ -44,14 +72,12 @@ std::expected<int, std::string> AddHatch(
   std::vector<size_t> selected;
   for (size_t i = 0; i < part.walls.size(); ++i) {
     const auto& w = part.walls[i];
-    if (w.stick_a.axis == station::WallAxis::kZ && w.node_a.x() == x && w.node_b.x() == x &&
-        w.node_a.z() == z && w.node_b.z() == z && w.node_a.y() < y + kDoorSpan + 1 &&
-        w.node_b.y() > y - 1 && w.node_a.y() < w.node_b.y()) {
+    if (CoversHatch(w, x, y, z)) {
       selected.push_back(i);
     }
   }
   if (selected.empty()) {
-    return std::unexpected("circle dock has no wall");
+    return std::unexpected("route dock has no wall");
   }
   std::ranges::sort(selected, [&](size_t a, size_t b) {
     return part.walls[a].node_a.y() < part.walls[b].node_a.y();
@@ -62,21 +88,20 @@ std::expected<int, std::string> AddHatch(
   std::vector<station::WallOpening> openings;
   for (size_t i : selected) {
     const auto& w = part.walls[i];
-    if (w.node_a.y() != high || w.thickness != base.thickness ||
-        w.stick_a != base.stick_a || w.stick_b != base.stick_b) {
-      return std::unexpected("circle dock crosses incompatible wall pieces");
+    if (!ContinuesHatchWall(w, base, high)) {
+      return std::unexpected("route dock crosses incompatible wall pieces");
     }
     high = w.node_b.y();
     for (auto opening : part.openings[i]) {
       opening.offset += w.node_a.y() - low;
       if (opening.offset < y - low + kDoorSpan && y - low < opening.offset + opening.width) {
-        return std::unexpected("circle dock overlaps an existing opening");
+        return std::unexpected("route dock overlaps an existing opening");
       }
       openings.push_back(opening);
     }
   }
   if (low >= y || high <= y + kDoorSpan || base.stick_a.length < kDoorSpan) {
-    return std::unexpected("circle dock does not fit its wall");
+    return std::unexpected("route dock does not fit its wall");
   }
   openings.push_back({.kind = station::OpeningKind::kPassage, .offset = y - low,
                       .width = kDoorSpan, .height = kDoorSpan});
@@ -97,7 +122,7 @@ std::expected<int, std::string> AddHatch(
       }
     }
     if (last <= first) {
-      return std::unexpected("circle dock cannot be split into wall panels");
+      return std::unexpected("route dock cannot be split into wall panels");
     }
     auto wall = base;
     wall.node_a.y() = low + first;
@@ -117,7 +142,7 @@ std::expected<int, std::string> AddHatch(
   part.openings = std::move(rebuilt.openings);
   return base.stick_a.length;
 }
-void AddTransition(CircleDocks& result, const Node& room, int ring_x,
+void AddTransition(building::primitives::SceneBlueprint& result, const Node& room, int ring_x,
                    int center_y, int outer_cells, int side, int height, double gravity) {
   const double cell = station::kCellSize;
   const int a = std::min(side * room.box.origin.y(), side * (room.box.origin.y() + room.box.size.y()));
@@ -147,62 +172,68 @@ void AddTransition(CircleDocks& result, const Node& room, int ring_x,
 
 }  // namespace
 
-std::expected<CircleDocks, std::string> BuildCircleDocks(
-    const Graph& graph, building::primitives::BlueprintGridPart& main,
+z13::Status AppendRouteDocks(
+    const Graph& graph, building::primitives::SceneBlueprint& scene,
     const building::primitives::Palette& palette, station::GridId first_grid) {
+  if (graph.routes.empty()) {
+    return {};
+  }
   if (first_grid == station::kMainGrid ||
-      graph.circles.size() > std::numeric_limits<station::GridId>::max() - first_grid) {
-    return std::unexpected("invalid circle grid id");
+      graph.routes.size() > std::numeric_limits<station::GridId>::max() - first_grid) {
+    return std::unexpected("invalid route grid id");
   }
   const auto door = palette.Find("WallDoor");
-  if (!graph.circles.empty() && !door) {
+  if (!graph.routes.empty() && !door) {
     return std::unexpected("the station palette needs WallDoor");
   }
-  auto edited = main;
-  CircleDocks result;
+  building::primitives::SceneBlueprint result {.main = scene.main};
+  auto& edited = result.main;
   const double cell = station::kCellSize;
-  for (size_t ci = 0; ci < graph.circles.size(); ++ci) {
-    const auto& circle = graph.circles[ci];
-    // The dock construction uses the two lateral cardinal points of an X-axis ring.
-    if (circle.axis != std::array<double, 3>{1, 0, 0} || circle.samples <= 0) {
-      return std::unexpected("circle docks require a positive X axis");
+  for (std::size_t ci = 0; ci < graph.routes.size(); ++ci) {
+    const auto& route = graph.routes[ci];
+    const auto center_value = RouteCenter(route);
+    if (!center_value) {
+      return std::unexpected("route docks require a closed planar route");
     }
-    const double x_cell = (circle.center[0] - circle.profile_width / 2) / cell;
-    const double y_cell = circle.center[1] / cell;
-    const double outer = (circle.radius + circle.profile_height / 2) / cell;
-    if (!std::isfinite(x_cell) || !std::isfinite(y_cell) || !std::isfinite(outer) ||
-        std::abs(x_cell - std::round(x_cell)) > kTolerance ||
-        std::abs(y_cell - std::round(y_cell)) > kTolerance ||
-        std::abs(outer - std::round(outer)) > kTolerance ||
-        std::abs(x_cell) + std::abs(y_cell) + std::abs(outer) > std::numeric_limits<int>::max() / 2) {
-      return std::unexpected("circle dock dimensions must be on the grid");
+    const Eigen::Vector3d center = *center_value;
+    const auto first = PoseOf(route.nodes.front());
+    const Eigen::Vector3d axis = first.orientation.col(2);
+    const double radius = (first.position - center).norm();
+    if ((axis - Eigen::Vector3d::UnitX()).norm() > kTolerance) {
+      return std::unexpected("route docks require a positive X axis");
+    }
+    const double x_cell = (center.x() - route.profile_width / 2) / cell;
+    const double y_cell = center.y() / cell;
+    const double outer = (radius + route.profile_height / 2) / cell;
+    if (!FitsDockGrid(x_cell, y_cell, outer)) {
+      return std::unexpected("route dock dimensions must be on the grid");
     }
     const int ring_x = static_cast<int>(std::round(x_cell));
     const int center_y = static_cast<int>(std::round(y_cell));
     const int outer_cells = static_cast<int>(std::round(outer));
     const auto grid_id = first_grid + static_cast<station::GridId>(ci);
-    std::vector<CircleClip> clips;
-    for (const auto& connection : circle.connections) {
-      const auto room_index = FindNode(graph, connection.room);
-      if (!room_index || connection.sample < 0 || connection.sample >= circle.samples) {
-        return std::unexpected("invalid circle connection");
+    std::vector<RouteClip> clips;
+    for (const auto& connection : route.links) {
+      auto room_index = FindNode(graph, connection.from);
+      auto node = std::ranges::find(route.nodes, connection.to, &RouteNode::id);
+      if (!room_index || node == route.nodes.end()) {
+        room_index = FindNode(graph, connection.to);
+        node = std::ranges::find(route.nodes, connection.from, &RouteNode::id);
+      }
+      if (!room_index || node == route.nodes.end()) {
+        continue;
       }
       const auto& room = graph.nodes[*room_index];
-      const double angle = 2 * std::numbers::pi * connection.sample / circle.samples;
-      const Eigen::Vector3d axis {circle.axis[0], circle.axis[1], circle.axis[2]};
-      const Eigen::Vector3d start {circle.radial_start[0], circle.radial_start[1], circle.radial_start[2]};
-      const Eigen::Vector3d radial = std::cos(angle) * start + std::sin(angle) * axis.cross(start);
+      const Eigen::Vector3d radial = PoseOf(*node).orientation.col(0);
       if (std::abs(std::abs(radial.y()) - 1) > kTolerance) {
-        return std::unexpected("circle docks must meet the lateral cardinal points");
+        return std::unexpected("route docks must meet the lateral cardinal points");
       }
       const int side = radial.y() > 0 ? 1 : -1;
       const int wall_x = room.box.origin.x() + room.box.size.x() - 1;
       const int door_y = center_y + (side > 0 ? outer_cells - kDoorSpan : -outer_cells);
       const int door_z = room.box.origin.z() + kSlab;
-      if (wall_x + 1 != ring_x || door_y <= room.box.origin.y() ||
-          door_y + kDoorSpan >= room.box.origin.y() + room.box.size.y() ||
-          ring_x <= room.box.origin.x() + kLeadIn) {
-        return std::unexpected(std::format("room '{}' does not meet its circle dock", room.id));
+      if (!RoomMeetsDock(room.box, wall_x, ring_x, door_y)) {
+        return std::unexpected(std::format("room '{}' does not meet its route dock", room.id));
       }
       const auto hatch = AddHatch(edited, wall_x, door_y, door_z);
       if (!hatch) {
@@ -219,30 +250,29 @@ std::expected<CircleDocks, std::string> BuildCircleDocks(
                                                                  door_z + kDoorSpan / 2}},
                               .b = {.grid = grid_id, .cell = {ring_x + kSlab, door_y + kDoorSpan / 2,
                                                               door_z + kDoorSpan / 2}}});
-      AddTransition(result, room, ring_x, center_y, outer_cells, side, height, circle.gravity);
+      const double gravity = node->gravity ? Eigen::Map<const Eigen::Vector3d>(node->gravity->data()).norm() : 0.;
+      AddTransition(result, room, ring_x, center_y, outer_cells, side, height, gravity);
     }
-    auto shell = BuildCircleBlueprint(circle, clips, palette);
-    if (!shell) {
+    if (auto shell = AppendRouteShell(route, clips, palette, result, grid_id); !shell) {
       return std::unexpected(shell.error());
     }
-    shell->part.grid.id = grid_id;
-    for (auto& block : shell->part.blocks) {
-      block.grid = grid_id;
-    }
+    auto& shell = result.grids.back();
     for (size_t i = 0; i < clips.size(); ++i) {
       const auto& clip = clips[i];
       const int side = clip.origin.x() >= center_y ? 1 : -1;
-      shell->part.blocks.push_back({.spec = {.type_id = door->get().id, .size = {kDoorSpan, kDoorSpan, 1},
+      shell.blocks.push_back({.spec = {.type_id = door->get().id, .size = {kDoorSpan, kDoorSpan, 1},
                                             .orientation = side > 0 ? station::Orientation::kFacePosZUpPosX
                                                                     : station::Orientation::kFaceNegZUpPosX},
                                     .cell = {ring_x, clip.origin.x(), clip.origin.y()}, .grid = grid_id});
     }
-    result.grids.push_back(std::move(shell->part));
-    result.gravity.insert(result.gravity.end(), std::make_move_iterator(shell->gravity.begin()),
-                          std::make_move_iterator(shell->gravity.end()));
   }
-  main = std::move(edited);
-  return result;
+  scene.main = std::move(result.main);
+  scene.grids.insert(scene.grids.end(), std::make_move_iterator(result.grids.begin()),
+                     std::make_move_iterator(result.grids.end()));
+  scene.docks.insert(scene.docks.end(), result.docks.begin(), result.docks.end());
+  scene.gravity.insert(scene.gravity.end(), std::make_move_iterator(result.gravity.begin()),
+                       std::make_move_iterator(result.gravity.end()));
+  return {};
 }
 
 }  // namespace z13::editor::graph

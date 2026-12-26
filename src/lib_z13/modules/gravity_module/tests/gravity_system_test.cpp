@@ -121,11 +121,10 @@ class GravitySystemTest : public ::testing::Test {
 
 Eigen::Vector3f RingStart() {
   const auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene).value();
-  const auto& ring = graph.circles.front();
-  const Eigen::Vector3d center = Eigen::Map<const Eigen::Vector3d>(ring.center.data());
-  const Eigen::Vector3d radial = Eigen::Map<const Eigen::Vector3d>(ring.radial_start.data());
-  const double distance = ring.radius + ring.profile_height / 2 - kTuning.eye_height;
-  return (center + radial * distance).cast<float>();
+  const auto& ring = graph.routes.front();
+  const auto pose = z13::editor::graph::PoseOf(ring.nodes.front());
+  const double distance = ring.profile_height / 2 - kTuning.eye_height;
+  return (pose.position + pose.orientation.col(0) * distance).cast<float>();
 }
 
 TEST(DiscoveryRingTest, TheGalleryIsSealedAndTheBridgeHasDefaultGravity) {

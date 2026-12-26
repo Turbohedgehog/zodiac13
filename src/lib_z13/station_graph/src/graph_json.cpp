@@ -65,7 +65,7 @@ struct GraphJson {
   std::vector<NodeJson> nodes;
   std::vector<EdgeJson> edges;
   std::optional<std::vector<GraphFrame>> frames;
-  std::optional<std::vector<CircularTrajectory>> circles;
+  std::optional<std::vector<Route>> routes;
   std::optional<std::vector<DisplayNode>> display_nodes;
   std::optional<std::vector<DisplayEdge>> display_edges;
 };
@@ -92,6 +92,35 @@ NodeJson JsonOf(const Node& node) {
           .frame = node.frame,
           .section = node.section,
           .features = node.features};
+}
+
+bool IsFinite(double value) {
+  return std::isfinite(value);
+}
+
+bool CheckRoute(const Route& route, std::set<std::string>& ids) {
+  return !route.id.empty() && ids.insert(route.id).second && !route.name.empty() && route.nodes.size() >= 2 &&
+         IsFinite(route.profile_width) && route.profile_width > 0 && IsFinite(route.profile_height) &&
+         route.profile_height > 0 && route.lamp_count >= 0 && static_cast<std::size_t>(route.lamp_count) <= route.nodes.size();
+}
+
+bool CheckRouteNode(const RouteNode& node, std::set<std::string>& ids) {
+  constexpr double kQuaternionTolerance = 1e-6;
+  const auto& q = node.rotation;
+  const double norm_squared = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+  return !node.id.empty() && ids.insert(node.id).second && std::ranges::all_of(node.position, IsFinite) &&
+         std::ranges::all_of(q, IsFinite) && std::abs(norm_squared - 1) <= kQuaternionTolerance &&
+         (!node.gravity || std::ranges::all_of(*node.gravity, IsFinite));
+}
+
+bool CheckRouteLink(const RouteLink& link, const Route& route, const std::set<std::string_view>& rooms,
+                    std::set<std::pair<std::string, std::string>>& links) {
+  const auto local = [&route](std::string_view id) {
+    return std::ranges::any_of(route.nodes, [id](const RouteNode& node) { return node.id == id; });
+  };
+  return link.from != link.to && (local(link.from) || rooms.contains(link.from)) &&
+         (local(link.to) || rooms.contains(link.to)) && (local(link.from) || local(link.to)) &&
+         links.emplace(link.from, link.to).second;
 }
 
 z13::Status Validate(const Graph& graph) {
@@ -148,33 +177,22 @@ z13::Status Validate(const Graph& graph) {
   for (const auto& node : graph.display_nodes) {
     display_ids.insert(node.id);
   }
-  std::set<std::string> circle_ids;
-  constexpr double kDirectionTolerance = 1e-6;
-  for (const auto& circle : graph.circles) {
-    const auto finite = [](double x) { return std::isfinite(x); };
-    const Eigen::Vector3d axis = Eigen::Map<const Eigen::Vector3d>(circle.axis.data());
-    const Eigen::Vector3d radial = Eigen::Map<const Eigen::Vector3d>(circle.radial_start.data());
-    if (circle.id.empty() || !circle_ids.insert(circle.id).second || circle.name.empty() ||
-        !std::ranges::all_of(circle.center, finite) || !std::ranges::all_of(circle.axis, finite) ||
-        !std::ranges::all_of(circle.radial_start, finite) ||
-        std::abs(axis.squaredNorm() - 1) > kDirectionTolerance ||
-        std::abs(radial.squaredNorm() - 1) > kDirectionTolerance || std::abs(axis.dot(radial)) > kDirectionTolerance ||
-        circle.samples < kMinCircleSamples || circle.samples > kMaxCircleSamples ||
-        circle.lamp_count < 0 || circle.lamp_count > circle.samples ||
-        !finite(circle.radius) || circle.radius <= 0 || !finite(circle.profile_width) || circle.profile_width <= 0 ||
-        !finite(circle.profile_height) || circle.profile_height <= 0 || !finite(circle.gravity) || circle.gravity < 0) {
-      return std::unexpected(std::format("invalid circular trajectory '{}'", circle.id));
+  std::set<std::string> route_ids;
+  for (const auto& route : graph.routes) {
+    if (!CheckRoute(route, route_ids)) {
+      return std::unexpected(std::format("invalid route '{}'", route.id));
     }
-    for (int i = 0; i < circle.samples; ++i) {
-      if (!display_ids.insert(CircleSampleId(circle, i)).second) {
-        return std::unexpected(std::format("duplicate sample ID for '{}'", circle.id));
+    for (const auto& node : route.nodes) {
+      if (!CheckRouteNode(node, display_ids)) {
+        return std::unexpected(std::format("invalid route node '{}'", node.id));
       }
     }
-    std::set<std::string> connected;
-    for (const auto& connection : circle.connections) {
-      if (!nodes.contains(connection.room) || connection.sample < 0 || connection.sample >= circle.samples ||
-          !connected.insert(connection.room).second) {
-        return std::unexpected(std::format("invalid connection for '{}'", circle.id));
+  }
+  for (const auto& route : graph.routes) {
+    std::set<std::pair<std::string, std::string>> links;
+    for (const auto& link : route.links) {
+      if (!CheckRouteLink(link, route, nodes, links)) {
+        return std::unexpected(std::format("invalid link in route '{}'", route.id));
       }
     }
   }
@@ -192,7 +210,7 @@ std::expected<Graph, std::string> ParseGraph(std::string_view json) {
     return std::unexpected(std::format("graph version {}, expected {}", parsed->version, kGraphVersion));
   }
   Graph graph;
-  graph.circles = parsed->circles.value_or(std::vector<CircularTrajectory> {});
+  graph.routes = parsed->routes.value_or(std::vector<Route> {});
   graph.display_nodes = parsed->display_nodes.value_or(std::vector<DisplayNode> {});
   graph.display_edges = parsed->display_edges.value_or(std::vector<DisplayEdge> {});
   graph.frames = parsed->frames.value_or(std::vector<GraphFrame> {});
@@ -211,8 +229,8 @@ std::expected<Graph, std::string> ParseGraph(std::string_view json) {
 
 std::string WriteGraph(const Graph& graph) {
   GraphJson json {.version = kGraphVersion};
-  if (!graph.circles.empty()) {
-    json.circles = graph.circles;
+  if (!graph.routes.empty()) {
+    json.routes = graph.routes;
   }
   if (!graph.display_nodes.empty()) {
     json.display_nodes = graph.display_nodes;

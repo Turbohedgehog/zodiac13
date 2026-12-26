@@ -136,9 +136,9 @@ void AddNodeMarker(z13::station::OverlayLayer& layer, const Eigen::Vector3f& cen
   }
 }
 
-void AddCircleWalls(flecs::world world, z13::station::OverlayLayer& layer, const graph::Graph& graph,
+void AddRouteWalls(flecs::world world, z13::station::OverlayLayer& layer, const graph::Graph& graph,
                     const Eigen::Isometry3f& pose) {
-  if (graph.circles.empty()) {
+  if (graph.routes.empty()) {
     return;
   }
   const z13::ImmediateScope immediate(world);
@@ -184,7 +184,7 @@ void Fill(flecs::world world, z13::station::OverlayLayer& layer, const graph::Gr
       AddBox(layer, *wall, picked ? kSelectedColor : ColorOfKind(edge, schema), pose);
     }
   }
-  AddCircleWalls(world, layer, graph, pose);
+  AddRouteWalls(world, layer, graph, pose);
   const auto topology = graph::BuildDisplayTopology(graph);
   // Display nodes use graph-local meters, while overlay coordinates use cells.
   const auto display_position = [&](std::string_view id) -> std::optional<Eigen::Vector3f> {

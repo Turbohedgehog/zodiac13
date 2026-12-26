@@ -30,6 +30,7 @@
 #include <lib_core/world/lifecycle.h>
 #include <primitives/palette.h>
 #include <primitives/wall_bend.h>
+#include <station_graph/graph_geometry.h>
 #include <station_graph/graph_preview.h>
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/gameplay/net.h>
@@ -45,7 +46,7 @@
 #include "blueprint_walls.h"
 #include "build_validation.h"
 #include "graph_blueprint.h"
-#include "graph_circle_docks.h"
+#include "graph_route_docks.h"
 #include "graph_room_inserts.h"
 #include "graph_scene_placement.h"
 
@@ -151,8 +152,10 @@ Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const p
   if (!std::isfinite(physics.eye_height) || physics.eye_height <= 0.f) {
     return std::unexpected("the player needs a positive eye height");
   }
-  if (!edit.graph.circles.empty()) {
-    return std::unexpected("applying circular trajectories requires multi-grid graph placement");
+  if (!edit.graph.routes.empty() || std::ranges::any_of(edit.graph.nodes, [](const graph::Node& room) {
+        return room.features && room.features->gravity_route.has_value();
+      })) {
+    return std::unexpected("applying routes requires multi-zone graph placement");
   }
   graph::GeneratedSlabRange slabs;
   auto blueprint = graph::BuildGraphBlueprint(edit.graph, edit.schema, palette, building.max_block_cells, &slabs);
@@ -162,6 +165,9 @@ Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const p
   for (const auto& room : edit.graph.nodes) {
     if (auto inserted = graph::AppendWallInsertBlocks(room, palette, blueprint->grid.id, blueprint->blocks); !inserted) {
       return std::unexpected(inserted.error());
+    }
+    if (auto panels = graph::AppendRoomPanels(room, graph::HeightOf(room, edit.schema), palette, *blueprint); !panels) {
+      return std::unexpected(panels.error());
     }
   }
   if (const auto refused = BlueprintJointRefusals(blueprint->walls, building); !refused.empty()) {
@@ -201,11 +207,11 @@ void BuildPreview(graph::GraphPreview& preview, const primitives::Palette& palet
   if (!main) {
     return;
   }
-  const auto circles = graph::BuildCircleDocks(preview.graph, *main, palette);
-  if (!circles) {
+  primitives::SceneBlueprint scene {.main = std::move(*main)};
+  if (auto routes = graph::AppendRouteDocks(preview.graph, scene, palette); !routes) {
     return;
   }
-  for (const auto& part : circles->grids) {
+  for (const auto& part : scene.grids) {
     auto pose = station::GridToWorld(part.grid);
     pose.translation() = part.grid.origin.cast<float>();
     for (const auto& wall : part.walls) {

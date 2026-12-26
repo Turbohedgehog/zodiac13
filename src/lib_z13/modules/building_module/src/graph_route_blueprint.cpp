@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-#include "graph_circle_blueprint.h"
+#include "graph_route_blueprint.h"
 
 #include <algorithm>
 #include <array>
@@ -41,6 +41,25 @@ using Polygon = std::vector<Point>;
 constexpr double kTolerance = 1e-6;
 constexpr int kShellCells = 2;
 constexpr int kPlateCells = 1;
+constexpr std::size_t kMinClosedRouteNodes = 3;
+constexpr double kPoseTolerance = 1e-5;
+
+bool MatchesRoutePose(const RoutePose& pose, const Eigen::Vector3d& center, const Eigen::Vector3d& radial,
+                      const Eigen::Vector3d& axis, double radius) {
+  return (pose.position - center - radius * radial).norm() <= kPoseTolerance &&
+         (pose.orientation.col(0) - radial).norm() <= kPoseTolerance &&
+         (pose.orientation.col(2) - axis).norm() <= kPoseTolerance;
+}
+
+bool HasValidRouteProfile(const Route& route, std::size_t samples) {
+  return std::isfinite(route.profile_width) && std::isfinite(route.profile_height) &&
+         route.profile_height > 0 && route.lamp_count >= 0 && static_cast<std::size_t>(route.lamp_count) <= samples;
+}
+
+bool FitsShellGrid(double inner_cells, double width_cells, int max_width_cells, double furthest_cell) {
+  return inner_cells > kShellCells && width_cells >= 2 * kPlateCells + 1 && width_cells <= max_width_cells &&
+         furthest_cell <= std::numeric_limits<int>::max() / 2;
+}
 
 int Cross(const Point& a, const Point& b, const Point& c) {
   const auto ab = (b - a).cast<int64_t>().eval();
@@ -69,7 +88,7 @@ Polygon Clip(const Polygon& polygon, int axis, int line, int sign) {
   return result;
 }
 
-std::vector<Polygon> Subtract(Polygon polygon, const CircleClip& clip) {
+std::vector<Polygon> Subtract(Polygon polygon, const RouteClip& clip) {
   const Point high = clip.origin + clip.size;
   Point lower = polygon.front();
   Point upper = polygon.front();
@@ -107,7 +126,7 @@ Polygon Corners(const Polygon& polygon) {
 }
 
 std::expected<void, std::string> AddPlate(
-    CircleBlueprint& result, const Polygon& polygon, const PrismFrame& frame, int axial,
+    building::primitives::BlueprintGridPart& part, const Polygon& polygon, const PrismFrame& frame, int axial,
     const building::primitives::Palette& palette) {
   const Polygon corners = Corners(polygon);
   if (corners.size() < 3) {
@@ -122,7 +141,7 @@ std::expected<void, std::string> AddPlate(
     if (!block) {
       return std::unexpected(block.error());
     }
-    result.part.blocks.push_back(*block);
+    part.blocks.push_back(*block);
     return {};
   };
   if (corners.size() <= 4) {
@@ -137,14 +156,6 @@ std::expected<void, std::string> AddPlate(
   return {};
 }
 
-Eigen::Vector3d Vector(const std::array<double, 3>& v) {
-  return {v[0], v[1], v[2]};
-}
-
-Eigen::Vector3d Radial(const Eigen::Vector3d& start, const Eigen::Vector3d& axis, double angle) {
-  return std::cos(angle) * start + std::sin(angle) * axis.cross(start);
-}
-
 Eigen::Vector3d Angles(const Eigen::Matrix3d& rotation) {
   constexpr double kDegrees = 180.0 / std::numbers::pi;
   const double horizontal = std::hypot(rotation(0, 0), rotation(1, 0));
@@ -157,37 +168,67 @@ Eigen::Vector3d Angles(const Eigen::Matrix3d& rotation) {
 
 }  // namespace
 
-std::expected<CircleBlueprint, std::string> BuildCircleBlueprint(
-    const CircularTrajectory& circle, std::span<const CircleClip> clips,
-    const building::primitives::Palette& palette) {
-  const Eigen::Vector3d center = Vector(circle.center);
-  const Eigen::Vector3d axis = Vector(circle.axis);
-  const Eigen::Vector3d start = Vector(circle.radial_start);
-  if (!center.allFinite() || !axis.allFinite() || !start.allFinite() ||
-      std::abs(axis.norm() - 1) > kTolerance || std::abs(start.norm() - 1) > kTolerance ||
-      std::abs(axis.dot(start)) > kTolerance || !std::isfinite(circle.radius) ||
-      !std::isfinite(circle.profile_width) || !std::isfinite(circle.profile_height) ||
-      !std::isfinite(circle.gravity) || circle.gravity < 0 ||
-      circle.samples < kMinCircleSamples || circle.samples > kMaxCircleSamples ||
-      circle.lamp_count < 0 || circle.lamp_count > circle.samples) {
-    return std::unexpected("invalid circular trajectory");
+std::optional<Eigen::Vector3d> RouteCenter(const Route& route) {
+  if (route.nodes.size() < kMinClosedRouteNodes) {
+    return std::nullopt;
+  }
+  Eigen::Vector3d center = Eigen::Vector3d::Zero();
+  for (const auto& node : route.nodes) {
+    center += PoseOf(node).position;
+  }
+  center /= static_cast<double>(route.nodes.size());
+  const auto first = PoseOf(route.nodes.front());
+  const double radius = (first.position - center).norm();
+  if (!center.allFinite() || !std::isfinite(radius) || radius <= kPoseTolerance) {
+    return std::nullopt;
+  }
+  const double step = 2 * std::numbers::pi / route.nodes.size();
+  const Eigen::Vector3d axis = first.orientation.col(2);
+  const Eigen::Vector3d radial = first.orientation.col(0);
+  for (std::size_t i = 0; i < route.nodes.size(); ++i) {
+    const auto pose = PoseOf(route.nodes[i]);
+    const Eigen::Vector3d expected = Eigen::AngleAxisd(i * step, axis) * radial;
+    const auto& next = route.nodes[(i + 1) % route.nodes.size()].id;
+    const bool linked = std::ranges::any_of(route.links, [&](const RouteLink& link) {
+      return link.from == route.nodes[i].id && link.to == next;
+    });
+    if (!linked || !MatchesRoutePose(pose, center, expected, axis, radius)) {
+      return std::nullopt;
+    }
+  }
+  return center;
+}
+
+std::expected<void, std::string> AppendRouteShell(
+    const Route& route, std::span<const RouteClip> clips, const building::primitives::Palette& palette,
+    building::primitives::SceneBlueprint& scene, station::GridId grid) {
+  const auto center_value = RouteCenter(route);
+  if (!center_value) {
+    return std::unexpected("the shell needs a uniformly sampled closed planar route");
+  }
+  const Eigen::Vector3d center = *center_value;
+  const auto first = PoseOf(route.nodes.front());
+  const Eigen::Vector3d axis = first.orientation.col(2);
+  const Eigen::Vector3d start = first.orientation.col(0);
+  const double radius = (first.position - center).norm();
+  const std::size_t samples = route.nodes.size();
+  if (!HasValidRouteProfile(route, samples)) {
+    return std::unexpected("invalid route profile");
   }
   Eigen::Index axial_index;
   axis.cwiseAbs().maxCoeff(&axial_index);
   const int axial = static_cast<int>(axial_index);
   if ((axis.cwiseAbs() - Eigen::Vector3d::Unit(axial)).norm() > kTolerance) {
-    return std::unexpected("the circle axis must follow a grid axis");
+    return std::unexpected("the route axis must follow a grid axis");
   }
   const int u = (axial + 1) % 3;
   const int v = (axial + 2) % 3;
   const double cell = station::kCellSize;
-  const double inner = circle.radius - circle.profile_height / 2;
-  const double outer = circle.radius + circle.profile_height / 2;
-  const double width_cells = circle.profile_width / cell;
-  if (inner <= kShellCells * cell || circle.profile_height <= 0 ||
-      width_cells < 2 * kPlateCells + 1 || width_cells > palette.max_size_cells ||
-      center.cwiseAbs().maxCoeff() / cell + outer / cell + width_cells >
-          std::numeric_limits<int>::max() / 2) {
+  const double inner = radius - route.profile_height / 2;
+  const double outer = radius + route.profile_height / 2;
+  const double width_cells = route.profile_width / cell;
+  const double furthest_cell = center.cwiseAbs().maxCoeff() / cell + outer / cell + width_cells;
+  if (!FitsShellGrid(inner / cell, width_cells, palette.max_size_cells, furthest_cell)) {
     return std::unexpected("unsupported circular profile");
   }
   const double axial_center = center[axial] / cell;
@@ -195,27 +236,28 @@ std::expected<CircleBlueprint, std::string> BuildCircleBlueprint(
   const double upper = axial_center + width_cells / 2;
   if (std::abs(lower - std::nearbyint(lower)) > kTolerance ||
       std::abs(upper - std::nearbyint(upper)) > kTolerance) {
-    return std::unexpected("the circle sides must lie on grid planes");
+    return std::unexpected("the route sides must lie on grid planes");
   }
   const int low = static_cast<int>(std::nearbyint(lower));
   const int high = static_cast<int>(std::nearbyint(upper));
   for (const auto& clip : clips) {
     if ((clip.size.array() <= 0).any() ||
         (clip.origin.cast<int64_t>() + clip.size.cast<int64_t>()).maxCoeff() > std::numeric_limits<int>::max()) {
-      return std::unexpected("invalid circle side clip");
+      return std::unexpected("invalid route side clip");
     }
   }
 
-  const double step = 2 * std::numbers::pi / circle.samples;
-  auto point = [&](double radius, double angle) -> Point {
-    const Eigen::Vector3d p = (center + radius * Radial(start, axis, angle)) / cell;
+  const double step = 2 * std::numbers::pi / samples;
+  auto point = [&](double radius, const Eigen::Vector3d& radial) -> Point {
+    const Eigen::Vector3d p = (center + radius * radial) / cell;
     return {static_cast<int>(std::nearbyint(p[u])), static_cast<int>(std::nearbyint(p[v]))};
   };
   std::array<std::vector<Point>, 4> rims;
   const std::array<double, 4> radii {inner, outer, inner - kShellCells * cell, outer + kShellCells * cell};
-  for (size_t r = 0; r < radii.size(); ++r) {
-    for (int i = 0; i < circle.samples; ++i) {
-      rims[r].push_back(point(radii[r], (i + 0.5) * step));
+  for (std::size_t i = 0; i < samples; ++i) {
+    const Eigen::Vector3d radial = Eigen::AngleAxisd(step / 2, axis) * PoseOf(route.nodes[i]).orientation.col(0);
+    for (size_t r = 0; r < radii.size(); ++r) {
+      rims[r].push_back(point(radii[r], radial));
     }
   }
   auto lift = [&](const Point& p) -> Eigen::Vector3i {
@@ -225,13 +267,12 @@ std::expected<CircleBlueprint, std::string> BuildCircleBlueprint(
     result[v] = p.y();
     return result;
   };
-  CircleBlueprint result;
+  building::primitives::BlueprintGridPart part;
   const PrismFrame frame {.x_axis = u, .y_axis = axial, .z_axis = v};
   const auto stick = static_cast<station::WallAxis>(axial);
-  for (int i = 0; i < circle.samples; ++i) {
-    const double a = (i + 0.5) * step;
-    const double b = (i + 1.5) * step;
-    const int next = (i + 1) % circle.samples;
+  for (std::size_t i = 0; i < samples; ++i) {
+    const std::size_t next = (i + 1) % samples;
+    const RoutePose facet = PoseOf(route.nodes[next]);
     for (int r = 0; r < 2; ++r) {
       const int direction = r == 0 ? -1 : 1;
       const Point first = rims[r][i];
@@ -239,15 +280,15 @@ std::expected<CircleBlueprint, std::string> BuildCircleBlueprint(
       auto na = lift(first);
       auto nb = lift(second);
       if (na == nb) {
-        return std::unexpected("circle facets collapse on the grid");
+        return std::unexpected("route facets collapse on the grid");
       }
       const auto axes = building::primitives::PlanAxesOf(stick, nb - na);
-      const Eigen::Vector3d outward = direction * Radial(start, axis, (a + b) / 2);
+      const Eigen::Vector3d outward = direction * facet.orientation.col(0);
       const int thickness = outward[axes.minor] >= 0 ? kShellCells : -kShellCells;
       const int length = high - low - 2 * kPlateCells;
-      result.part.walls.push_back({.node_a = na, .node_b = nb, .stick_a = {.axis = stick, .length = length},
+      part.walls.push_back({.node_a = na, .node_b = nb, .stick_a = {.axis = stick, .length = length},
                                    .stick_b = {.axis = stick, .length = length}, .thickness = thickness});
-      result.part.openings.emplace_back();
+      part.openings.emplace_back();
     }
 
     const Polygon outline {rims[2][i], rims[3][i], rims[3][next], rims[2][next]};
@@ -261,55 +302,61 @@ std::expected<CircleBlueprint, std::string> BuildCircleBlueprint(
       pieces = std::move(next);
     }
     for (const auto& piece : pieces) {
-      if (auto status = AddPlate(result, piece, frame, low, palette); !status) {
+      if (auto status = AddPlate(part, piece, frame, low, palette); !status) {
         return std::unexpected(status.error());
       }
     }
-    if (auto status = AddPlate(result, outline, frame, high - kPlateCells, palette); !status) {
+    if (auto status = AddPlate(part, outline, frame, high - kPlateCells, palette); !status) {
       return std::unexpected(status.error());
     }
 
-    const double angle = i * step;
-    const Eigen::Vector3d radial = Radial(start, axis, angle);
-    Eigen::Matrix3d rotation;
-    rotation.col(0) = radial;
-    rotation.col(1) = axis.cross(radial);
-    rotation.col(2) = axis;
+    const RoutePose pose = PoseOf(route.nodes[i]);
     building::primitives::BlueprintGravityZone zone;
     zone.zone.id = static_cast<uint32_t>(i);
-    zone.zone.origin = center - axis * circle.profile_width / 2;
-    zone.zone.angles = Angles(rotation);
-    zone.zone.gravity = circle.gravity * radial;
-    zone.zone.height = circle.profile_width;
-    zone.zone.transition_width = circle.radius * std::sin(step);
+    zone.zone.origin = center - axis * route.profile_width / 2;
+    zone.zone.angles = Angles(pose.orientation);
+    if (!route.nodes[i].gravity) {
+      return std::unexpected("route shell nodes need gravity");
+    }
+    zone.zone.gravity = Eigen::Map<const Eigen::Vector3d>(route.nodes[i].gravity->data());
+    zone.zone.height = route.profile_width;
+    zone.zone.transition_width = radius * std::sin(step);
     for (const auto [radius, offset] : std::array<std::pair<double, double>, 4>{{
              {inner - kShellCells * cell, -step}, {outer + kShellCells * cell, -step},
              {outer + kShellCells * cell, step}, {inner - kShellCells * cell, step}}}) {
       zone.footprint.emplace_back(radius * std::cos(offset), radius * std::sin(offset));
     }
-    result.gravity.push_back(std::move(zone));
+    scene.gravity.push_back(std::move(zone));
   }
-  if (circle.lamp_count == 0) {
-    return result;
+  const auto finish = [&]() -> std::expected<void, std::string> {
+    part.grid.id = grid;
+    for (auto& block : part.blocks) {
+      block.grid = grid;
+    }
+    scene.grids.push_back(std::move(part));
+    return {};
+  };
+  if (route.lamp_count == 0) {
+    return finish();
   }
   const auto lamp = palette.Find("Lamp");
   if (!lamp || lamp->get().min_size.z() != 1) {
-    return std::unexpected("the circle needs a one-cell-thick Lamp");
+    return std::unexpected("the route needs a one-cell-thick Lamp");
   }
   const Eigen::Vector3i size = lamp->get().min_size;
   const std::array<station::Orientation, 3> orientations {
       station::Orientation::kFacePosYUpPosX, station::Orientation::kFacePosZUpPosY,
       station::Orientation::kFacePosXUpPosZ};
-  for (int i = 0; i < circle.lamp_count; ++i) {
-    const Point position = point(circle.radius, i * 2 * std::numbers::pi / circle.lamp_count);
+  for (int i = 0; i < route.lamp_count; ++i) {
+    const Point position = point(radius, Eigen::AngleAxisd(i * 2 * std::numbers::pi / route.lamp_count, axis) * start);
     Eigen::Vector3i cell_position;
     cell_position[axial] = high - 2 * kPlateCells;
     cell_position[u] = position.x() - size.x() / 2;
     cell_position[v] = position.y() - size.y() / 2;
-    result.part.blocks.push_back({.spec = {.type_id = lamp->get().id, .size = size,
+    part.blocks.push_back({.spec = {.type_id = lamp->get().id, .size = size,
                                           .orientation = orientations[axial]}, .cell = cell_position});
   }
-  return result;
+  return finish();
 }
 
 }  // namespace z13::editor::graph

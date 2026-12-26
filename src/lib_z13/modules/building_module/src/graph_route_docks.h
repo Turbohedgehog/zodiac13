@@ -15,23 +15,14 @@
 
 #pragma once
 
-#include <expected>
-#include <string>
-#include <vector>
-
-#include "graph_circle_blueprint.h"
+#include <lib_core/utils/status.h>
+#include <primitives/blueprint.h>
+#include <primitives/palette.h>
+#include <station_graph/graph.h>
 
 namespace z13::editor::graph {
 
-struct CircleDocks {
-  std::vector<building::primitives::BlueprintGridPart> grids;
-  std::vector<station::Dock> docks;
-  std::vector<building::primitives::BlueprintGravityZone> gravity;
-};
-
-// Adds the main-grid hatches and doors after all connections have been checked.
-std::expected<CircleDocks, std::string> BuildCircleDocks(
-    const Graph& graph, building::primitives::BlueprintGridPart& main,
-    const building::primitives::Palette& palette, station::GridId first_grid = 1);
+z13::Status AppendRouteDocks(const Graph& graph, building::primitives::SceneBlueprint& scene,
+                            const building::primitives::Palette& palette, station::GridId first_grid = 1);
 
 }  // namespace z13::editor::graph

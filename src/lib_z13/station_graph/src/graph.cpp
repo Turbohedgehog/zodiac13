@@ -17,41 +17,23 @@
 #include "station_graph/graph.h"
 
 #include <algorithm>
-#include <cmath>
 #include <format>
-#include <numbers>
 
-#include <Eigen/Geometry>
+#include "station_graph/route_nodes.h"
 
 namespace z13::editor::graph {
 
-std::string CircleSampleId(const CircularTrajectory& circle, int sample) {
-  return std::format("{}-{:02}", circle.id, sample);
-}
-
 DisplayTopology BuildDisplayTopology(const Graph& graph) {
   DisplayTopology topology {graph.display_nodes, graph.display_edges};
-  for (const auto& circle : graph.circles) {
-    if (circle.samples < kMinCircleSamples || circle.samples > kMaxCircleSamples) {
-      continue;
+  for (const auto& route : graph.routes) {
+    for (std::size_t i = 0; i < route.nodes.size(); ++i) {
+      const auto& node = route.nodes[i];
+      const auto& p = node.position;
+      topology.nodes.push_back({.id = node.id, .name = std::format("{} {:02}", route.name, i + 1),
+                                .position = p});
     }
-    const Eigen::Vector3d center = Eigen::Map<const Eigen::Vector3d>(circle.center.data());
-    const Eigen::Vector3d axis = Eigen::Map<const Eigen::Vector3d>(circle.axis.data());
-    const Eigen::Vector3d radial = Eigen::Map<const Eigen::Vector3d>(circle.radial_start.data());
-    const Eigen::Vector3d tangent = axis.cross(radial);
-    const auto id = [&](int i) { return CircleSampleId(circle, i); };
-    for (int i = 0; i < circle.samples; ++i) {
-      const double angle = 2 * std::numbers::pi * i / circle.samples;
-      const Eigen::Vector3d position = center + circle.radius * (std::cos(angle) * radial + std::sin(angle) * tangent);
-      topology.nodes.push_back({.id = id(i), .name = std::format("{} {:02}", circle.name, i + 1),
-                                .position = {position.x(), position.y(), position.z()}});
-      topology.edges.push_back({.from = id(i), .to = id((i + 1) % circle.samples)});
-    }
-    for (const auto& connection : circle.connections) {
-      if (connection.sample < 0 || connection.sample >= circle.samples) {
-        continue;
-      }
-      topology.edges.push_back({.from = connection.room, .to = id(connection.sample)});
+    for (const auto& link : route.links) {
+      topology.edges.push_back({.from = link.from, .to = link.to});
     }
   }
   return topology;

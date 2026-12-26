@@ -20,10 +20,22 @@
 
 #include <station_graph/graph_geometry.h>
 #include <station_graph/graph_pick.h>
+#include <station_graph/route_nodes.h>
 #include <z13_tests/shipped_station.h>
 
 namespace z13::editor::graph {
 namespace {
+
+TEST(RouteNodesTest, PoseUsesTheStoredRotationAndPosition) {
+  constexpr double kHalfSqrtTwo = 0.7071067811865476;
+  const RouteNode node {.id = "node", .position = {1, 2, 3},
+                        .rotation = {kHalfSqrtTwo, 0, 0, kHalfSqrtTwo}};
+  const RoutePose pose = PoseOf(node);
+  EXPECT_EQ(pose.position, Eigen::Vector3d(1, 2, 3));
+  EXPECT_TRUE(pose.orientation.col(0).isApprox(Eigen::Vector3d::UnitY()));
+  EXPECT_TRUE(pose.orientation.col(1).isApprox(-Eigen::Vector3d::UnitX()));
+  EXPECT_TRUE(pose.orientation.col(2).isApprox(Eigen::Vector3d::UnitZ()));
+}
 
 constexpr int kRoomCells = 12;
 constexpr int kTallHeight = 20;

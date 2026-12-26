@@ -26,7 +26,8 @@
 #include <lib_core/utils/file_io.h>
 #include <station_graph/graph_geometry.h>
 #include "../../../../lib_z13/modules/building_module/src/graph_blueprint.h"
-#include "../../../../lib_z13/modules/building_module/src/graph_circle_blueprint.h"
+#include "../../../../lib_z13/modules/building_module/src/graph_route_blueprint.h"
+#include "../../../../lib_z13/modules/building_module/src/graph_route_docks.h"
 #include <station_graph/graph_json.h>
 #include <z13/components/station/grid_pose.h>
 #include <z13_tests/shipped_station.h>
@@ -52,21 +53,24 @@ TEST(GraphJsonTest, TheShippedPrototypeGraphReadsAndWritesBackTheSame) {
   EXPECT_EQ(*again, *graph);
 }
 
-TEST(GraphJsonTest, DiscoveryOneStoresTheRingAndBothApproachesAsATrajectory) {
+TEST(GraphJsonTest, DiscoveryOneStoresTheRingAndBothApproachesAsARoute) {
   const auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
   ASSERT_TRUE(graph) << graph.error();
-  ASSERT_EQ(graph->circles.size(), 1U);
-  const auto& ring = graph->circles.front();
-  EXPECT_EQ(ring.samples, 32);
-  ASSERT_EQ(ring.connections.size(), 2U);
-  EXPECT_NE(ring.connections.front().room, ring.connections.back().room);
-  EXPECT_NE(ring.connections.front().sample, ring.connections.back().sample);
+  ASSERT_EQ(graph->routes.size(), 1U);
+  const auto& ring = graph->routes.front();
+  ASSERT_EQ(ring.nodes.size(), 32U);
+  ASSERT_EQ(ring.links.size(), 34U);
   EXPECT_TRUE(graph->display_nodes.empty());
   EXPECT_TRUE(graph->display_edges.empty());
 
   const auto topology = BuildDisplayTopology(*graph);
-  EXPECT_EQ(topology.nodes.size(), 32U);
-  EXPECT_EQ(topology.edges.size(), 34U);
+  ASSERT_EQ(topology.nodes.size(), 32U);
+  ASSERT_EQ(topology.edges.size(), 34U);
+  EXPECT_EQ(topology.nodes.front().id, "ring-00");
+  EXPECT_EQ(topology.nodes.back().id, "ring-31");
+  EXPECT_EQ(topology.edges[31], (DisplayEdge {.from = "ring-31", .to = "ring-00"}));
+  EXPECT_EQ(topology.edges[32], (DisplayEdge {.from = "centrifuge-airlock", .to = "ring-08"}));
+  EXPECT_EQ(topology.edges[33], (DisplayEdge {.from = "port-centrifuge", .to = "ring-24"}));
 
   const auto again = ParseGraph(WriteGraph(*graph));
   ASSERT_TRUE(again) << again.error();
@@ -118,8 +122,9 @@ TEST(GraphBlueprintTest, DiscoveryOneRingWallsMatchTheShippedBlueprint) {
   const auto palette = z13::testing::ShippedPalette();
   ASSERT_TRUE(graph) << graph.error();
   ASSERT_TRUE(palette) << palette.error();
-  ASSERT_EQ(graph->circles.size(), 1U);
-  const auto built = BuildCircleBlueprint(graph->circles.front(), {}, *palette);
+  ASSERT_EQ(graph->routes.size(), 1U);
+  building::primitives::SceneBlueprint scene;
+  const auto built = AppendRouteShell(graph->routes.front(), {}, *palette, scene, 1);
   const auto fixture = std::filesystem::path(Z13_SOURCE_ASSETS_DIR).parent_path() /
                        "docs/station-layout/discovery-one-reference.json";
   const auto shipped = z13::ReadFile(fixture).and_then([&](const std::string& json) {
@@ -146,9 +151,29 @@ TEST(GraphBlueprintTest, DiscoveryOneRingWallsMatchTheShippedBlueprint) {
     }
     return result;
   };
-  EXPECT_EQ(built->part.walls.size(), shipped->front().walls.size());
-  EXPECT_EQ(endpoints(built->part), endpoints(shipped->front()));
-  EXPECT_EQ(built->gravity.size(), static_cast<std::size_t>(graph->circles.front().samples));
+  ASSERT_EQ(scene.grids.size(), 1U);
+  EXPECT_EQ(scene.grids.front().walls.size(), shipped->front().walls.size());
+  EXPECT_EQ(endpoints(scene.grids.front()), endpoints(shipped->front()));
+  EXPECT_EQ(scene.gravity.size(), graph->routes.front().nodes.size());
+}
+
+TEST(GraphBlueprintTest, DiscoveryOneRouteConnectsBothApproaches) {
+  const auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(graph) << graph.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  auto main = BuildGraphBlueprint(*graph, *schema, *palette, BuildingTuning {}.max_block_cells);
+  ASSERT_TRUE(main) << main.error();
+  building::primitives::SceneBlueprint scene {.main = std::move(*main)};
+  const auto docks = AppendRouteDocks(*graph, scene, *palette);
+  ASSERT_TRUE(docks) << docks.error();
+  ASSERT_EQ(scene.grids.size(), 1U);
+  ASSERT_EQ(scene.docks.size(), 2U);
+  EXPECT_EQ(scene.docks[0].b.grid, scene.grids[0].grid.id);
+  EXPECT_EQ(scene.docks[1].b.grid, scene.grids[0].grid.id);
+  EXPECT_NE(scene.docks[0].b.cell, scene.docks[1].b.cell);
 }
 
 TEST(GraphBlueprintTest, ConvertsAFramePoseToGridAxes) {

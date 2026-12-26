@@ -25,8 +25,8 @@ z13_add_plugin(
   src/build_commands.cpp
   src/build_grids.cpp
   src/build_validation.cpp
-  src/graph_circle_blueprint.cpp
-  src/graph_circle_docks.cpp
+  src/graph_route_blueprint.cpp
+  src/graph_route_docks.cpp
   src/graph_station_blueprint.cpp
   src/graph_wiring.cpp
   src/graph_blueprint.cpp

@@ -386,7 +386,7 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
       }
     }
   }
-  if (!graph.circles.empty()) {
+  if (!graph.routes.empty()) {
     if (const auto stitched = StitchJunctions(result); !stitched) {
       return std::unexpected(stitched.error());
     }
