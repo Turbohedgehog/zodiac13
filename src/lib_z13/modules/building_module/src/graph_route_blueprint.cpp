@@ -41,6 +41,24 @@ using Polygon = std::vector<Point>;
 constexpr double kTolerance = 1e-6;
 constexpr int kShellCells = 2;
 constexpr int kPlateCells = 1;
+constexpr double kPoseTolerance = 1e-5;
+
+bool MatchesRoutePose(const RoutePose& pose, const Eigen::Vector3d& center, const Eigen::Vector3d& radial,
+                      const Eigen::Vector3d& axis, double radius) {
+  return (pose.position - center - radius * radial).norm() <= kPoseTolerance &&
+         (pose.orientation.col(0) - radial).norm() <= kPoseTolerance &&
+         (pose.orientation.col(2) - axis).norm() <= kPoseTolerance;
+}
+
+bool HasValidRouteProfile(const Route& route, int samples) {
+  return std::isfinite(route.profile_width) && std::isfinite(route.profile_height) &&
+         route.profile_height > 0 && route.lamp_count >= 0 && route.lamp_count <= samples;
+}
+
+bool FitsShellGrid(double inner_cells, double width_cells, int max_width_cells, double furthest_cell) {
+  return inner_cells > kShellCells && width_cells >= 2 * kPlateCells + 1 && width_cells <= max_width_cells &&
+         furthest_cell <= std::numeric_limits<int>::max() / 2;
+}
 
 int Cross(const Point& a, const Point& b, const Point& c) {
   const auto ab = (b - a).cast<int64_t>().eval();
@@ -160,7 +178,6 @@ std::optional<Eigen::Vector3d> RouteCenter(const Route& route) {
   center /= static_cast<double>(route.nodes.size());
   const auto first = PoseOf(route.nodes.front());
   const double radius = (first.position - center).norm();
-  constexpr double kPoseTolerance = 1e-5;
   if (!center.allFinite() || !std::isfinite(radius) || radius <= kPoseTolerance) {
     return std::nullopt;
   }
@@ -174,9 +191,7 @@ std::optional<Eigen::Vector3d> RouteCenter(const Route& route) {
     const bool linked = std::ranges::any_of(route.links, [&](const RouteLink& link) {
       return link.from == route.nodes[i].id && link.to == next;
     });
-    if (!linked || (pose.position - center - radius * expected).norm() > kPoseTolerance ||
-        (pose.orientation.col(0) - expected).norm() > kPoseTolerance ||
-        (pose.orientation.col(2) - axis).norm() > kPoseTolerance) {
+    if (!linked || !MatchesRoutePose(pose, center, expected, axis, radius)) {
       return std::nullopt;
     }
   }
@@ -196,8 +211,7 @@ std::expected<void, std::string> AppendRouteShell(
   const Eigen::Vector3d start = first.orientation.col(0);
   const double radius = (first.position - center).norm();
   const int samples = static_cast<int>(route.nodes.size());
-  if (!std::isfinite(route.profile_width) || !std::isfinite(route.profile_height) ||
-      route.profile_height <= 0 || route.lamp_count < 0 || route.lamp_count > samples) {
+  if (!HasValidRouteProfile(route, samples)) {
     return std::unexpected("invalid route profile");
   }
   Eigen::Index axial_index;
@@ -212,10 +226,8 @@ std::expected<void, std::string> AppendRouteShell(
   const double inner = radius - route.profile_height / 2;
   const double outer = radius + route.profile_height / 2;
   const double width_cells = route.profile_width / cell;
-  if (inner <= kShellCells * cell || route.profile_height <= 0 ||
-      width_cells < 2 * kPlateCells + 1 || width_cells > palette.max_size_cells ||
-      center.cwiseAbs().maxCoeff() / cell + outer / cell + width_cells >
-          std::numeric_limits<int>::max() / 2) {
+  const double furthest_cell = center.cwiseAbs().maxCoeff() / cell + outer / cell + width_cells;
+  if (!FitsShellGrid(inner / cell, width_cells, palette.max_size_cells, furthest_cell)) {
     return std::unexpected("unsupported circular profile");
   }
   const double axial_center = center[axial] / cell;

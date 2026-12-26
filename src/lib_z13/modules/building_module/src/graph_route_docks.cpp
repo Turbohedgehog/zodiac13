@@ -37,6 +37,33 @@ constexpr int kRingOverlap = 6;
 constexpr int kSlab = 1;
 constexpr double kTolerance = 1e-6;
 
+using building::primitives::WallGeometry;
+
+bool CoversHatch(const WallGeometry& wall, int x, int y, int z) {
+  return wall.stick_a.axis == station::WallAxis::kZ && wall.node_a.x() == x && wall.node_b.x() == x &&
+         wall.node_a.z() == z && wall.node_b.z() == z && wall.node_a.y() < y + kDoorSpan + 1 &&
+         wall.node_b.y() > y - 1 && wall.node_a.y() < wall.node_b.y();
+}
+
+bool ContinuesHatchWall(const WallGeometry& wall, const WallGeometry& base, int previous_end) {
+  return wall.node_a.y() == previous_end && wall.thickness == base.thickness &&
+         wall.stick_a == base.stick_a && wall.stick_b == base.stick_b;
+}
+
+bool IsGridCoordinate(double value) {
+  return std::isfinite(value) && std::abs(value - std::round(value)) <= kTolerance;
+}
+
+bool FitsDockGrid(double x, double y, double outer) {
+  return IsGridCoordinate(x) && IsGridCoordinate(y) && IsGridCoordinate(outer) &&
+         std::abs(x) + std::abs(y) + std::abs(outer) <= std::numeric_limits<int>::max() / 2;
+}
+
+bool RoomMeetsDock(const RoomBox& box, int wall_x, int ring_x, int door_y) {
+  return wall_x + 1 == ring_x && door_y > box.origin.y() &&
+         door_y + kDoorSpan < box.origin.y() + box.size.y() && ring_x > box.origin.x() + kLeadIn;
+}
+
 std::expected<int, std::string> AddHatch(
     building::primitives::BlueprintGridPart& part, int x, int y, int z) {
   if (part.walls.size() != part.openings.size()) {
@@ -45,9 +72,7 @@ std::expected<int, std::string> AddHatch(
   std::vector<size_t> selected;
   for (size_t i = 0; i < part.walls.size(); ++i) {
     const auto& w = part.walls[i];
-    if (w.stick_a.axis == station::WallAxis::kZ && w.node_a.x() == x && w.node_b.x() == x &&
-        w.node_a.z() == z && w.node_b.z() == z && w.node_a.y() < y + kDoorSpan + 1 &&
-        w.node_b.y() > y - 1 && w.node_a.y() < w.node_b.y()) {
+    if (CoversHatch(w, x, y, z)) {
       selected.push_back(i);
     }
   }
@@ -63,8 +88,7 @@ std::expected<int, std::string> AddHatch(
   std::vector<station::WallOpening> openings;
   for (size_t i : selected) {
     const auto& w = part.walls[i];
-    if (w.node_a.y() != high || w.thickness != base.thickness ||
-        w.stick_a != base.stick_a || w.stick_b != base.stick_b) {
+    if (!ContinuesHatchWall(w, base, high)) {
       return std::unexpected("route dock crosses incompatible wall pieces");
     }
     high = w.node_b.y();
@@ -181,11 +205,7 @@ z13::Status AppendRouteDocks(
     const double x_cell = (center.x() - route.profile_width / 2) / cell;
     const double y_cell = center.y() / cell;
     const double outer = (radius + route.profile_height / 2) / cell;
-    if (!std::isfinite(x_cell) || !std::isfinite(y_cell) || !std::isfinite(outer)
-        || std::abs(x_cell - std::round(x_cell)) > kTolerance
-        || std::abs(y_cell - std::round(y_cell)) > kTolerance
-        || std::abs(outer - std::round(outer)) > kTolerance
-        || std::abs(x_cell) + std::abs(y_cell) + std::abs(outer) > std::numeric_limits<int>::max() / 2) {
+    if (!FitsDockGrid(x_cell, y_cell, outer)) {
       return std::unexpected("route dock dimensions must be on the grid");
     }
     const int ring_x = static_cast<int>(std::round(x_cell));
@@ -212,9 +232,7 @@ z13::Status AppendRouteDocks(
       const int wall_x = room.box.origin.x() + room.box.size.x() - 1;
       const int door_y = center_y + (side > 0 ? outer_cells - kDoorSpan : -outer_cells);
       const int door_z = room.box.origin.z() + kSlab;
-      if (wall_x + 1 != ring_x || door_y <= room.box.origin.y() ||
-          door_y + kDoorSpan >= room.box.origin.y() + room.box.size.y() ||
-          ring_x <= room.box.origin.x() + kLeadIn) {
+      if (!RoomMeetsDock(room.box, wall_x, ring_x, door_y)) {
         return std::unexpected(std::format("room '{}' does not meet its route dock", room.id));
       }
       const auto hatch = AddHatch(edited, wall_x, door_y, door_z);

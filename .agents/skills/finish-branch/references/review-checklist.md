@@ -26,7 +26,7 @@ See the [repository comment rules](../../../../AGENTS.md#comments) for when to k
 - Coordinate conversions with intermediate objects. Use a direct, explicitly typed conversion when it gives the same result.
 - Choices repeated across validation, serialization, defaults, or UI. Define the canonical values once and derive each consumer's choices from them.
 - Constants, keys and helpers defined twice (a struct built from settings in two places: give it one function).
-- A long `if` condition (a chain of `||`/`&&` over many operands that runs past a line or two): give it a name as a function (`HasAllNestedTables`, `HasSessionTables`) and call that.
+- Extract an `if` condition with more than three boolean operands joined by `&&` or `||` into a named predicate function. Count operands inside parentheses toward the same limit.
 - A comparison or equality written by hand where `operator== = default` would do.
 - Tuning numbers as constants instead of settings; magic numbers; an epsilon or tolerance written as a literal (`1e-5f`) in code or in a test's `EXPECT_NEAR`/`isApprox`: name it or use `z13::math::kEpsilon`. Explain what a non-obvious coefficient controls and why its value is appropriate.
 - The same element indexed two or three times in a row (`nodes_[i].a`, `nodes_[i].b`, `dirty_[i]` read and then written): one reference, or build the value and insert it whole.

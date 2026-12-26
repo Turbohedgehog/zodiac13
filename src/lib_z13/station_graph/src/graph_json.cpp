@@ -94,6 +94,35 @@ NodeJson JsonOf(const Node& node) {
           .features = node.features};
 }
 
+bool IsFinite(double value) {
+  return std::isfinite(value);
+}
+
+bool CheckRoute(const Route& route, std::set<std::string>& ids) {
+  return !route.id.empty() && ids.insert(route.id).second && !route.name.empty() && route.nodes.size() >= 2 &&
+         IsFinite(route.profile_width) && route.profile_width > 0 && IsFinite(route.profile_height) &&
+         route.profile_height > 0 && route.lamp_count >= 0 && route.lamp_count <= static_cast<int>(route.nodes.size());
+}
+
+bool CheckRouteNode(const RouteNode& node, std::set<std::string>& ids) {
+  constexpr double kQuaternionTolerance = 1e-6;
+  const auto& q = node.rotation;
+  const double norm_squared = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+  return !node.id.empty() && ids.insert(node.id).second && std::ranges::all_of(node.position, IsFinite) &&
+         std::ranges::all_of(q, IsFinite) && std::abs(norm_squared - 1) <= kQuaternionTolerance &&
+         (!node.gravity || std::ranges::all_of(*node.gravity, IsFinite));
+}
+
+bool CheckRouteLink(const RouteLink& link, const Route& route, const std::set<std::string_view>& rooms,
+                    std::set<std::pair<std::string, std::string>>& links) {
+  const auto local = [&route](std::string_view id) {
+    return std::ranges::any_of(route.nodes, [id](const RouteNode& node) { return node.id == id; });
+  };
+  return link.from != link.to && (local(link.from) || rooms.contains(link.from)) &&
+         (local(link.to) || rooms.contains(link.to)) && (local(link.from) || local(link.to)) &&
+         links.emplace(link.from, link.to).second;
+}
+
 z13::Status Validate(const Graph& graph) {
   auto schema = StationPropertySchema();
   if (!schema) {
@@ -149,20 +178,12 @@ z13::Status Validate(const Graph& graph) {
     display_ids.insert(node.id);
   }
   std::set<std::string> route_ids;
-  constexpr double kQuaternionTolerance = 1e-6;
-  const auto finite = [](double x) { return std::isfinite(x); };
   for (const auto& route : graph.routes) {
-    if (route.id.empty() || !route_ids.insert(route.id).second || route.name.empty() || route.nodes.size() < 2 ||
-        !finite(route.profile_width) || route.profile_width <= 0 || !finite(route.profile_height) ||
-        route.profile_height <= 0 || route.lamp_count < 0 || route.lamp_count > static_cast<int>(route.nodes.size())) {
+    if (!CheckRoute(route, route_ids)) {
       return std::unexpected(std::format("invalid route '{}'", route.id));
     }
     for (const auto& node : route.nodes) {
-      const auto& q = node.rotation;
-      const double norm_squared = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3];
-      if (node.id.empty() || !display_ids.insert(node.id).second || !std::ranges::all_of(node.position, finite) ||
-          !std::ranges::all_of(q, finite) || std::abs(norm_squared - 1) > kQuaternionTolerance ||
-          (node.gravity && !std::ranges::all_of(*node.gravity, finite))) {
+      if (!CheckRouteNode(node, display_ids)) {
         return std::unexpected(std::format("invalid route node '{}'", node.id));
       }
     }
@@ -170,12 +191,7 @@ z13::Status Validate(const Graph& graph) {
   for (const auto& route : graph.routes) {
     std::set<std::pair<std::string, std::string>> links;
     for (const auto& link : route.links) {
-      const auto local = [&route](std::string_view id) {
-        return std::ranges::any_of(route.nodes, [id](const RouteNode& node) { return node.id == id; });
-      };
-      if (link.from == link.to || !(local(link.from) || nodes.contains(link.from)) ||
-          !(local(link.to) || nodes.contains(link.to)) || !(local(link.from) || local(link.to)) ||
-          !links.emplace(link.from, link.to).second) {
+      if (!CheckRouteLink(link, route, nodes, links)) {
         return std::unexpected(std::format("invalid link in route '{}'", route.id));
       }
     }
