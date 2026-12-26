@@ -26,11 +26,13 @@ struct GravityZone {
   using State = void;
 
   uint32_t id {};
+  uint32_t gravity_route {};  // Zero denotes an ordinary frame.
   Eigen::Vector3d origin = Eigen::Vector3d::Zero();
   Eigen::Vector3d angles = Eigen::Vector3d::Zero();  // Yaw, pitch, roll in degrees.
   Eigen::Vector3d gravity = Eigen::Vector3d::Zero();  // World space.
   double height {};
   double transition_width {};
+  Eigen::Vector3d gravity_sample_position = Eigen::Vector3d::Zero();  // World space.
 };
 
 struct GravityZoneVertex {

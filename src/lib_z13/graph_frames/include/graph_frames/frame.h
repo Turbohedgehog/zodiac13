@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include <Eigen/Geometry>
@@ -29,6 +30,8 @@ struct Frame {
   double height {};
   double transition_width {};
   Eigen::Vector3d gravity = Eigen::Vector3d::Zero();  // world space
+  uint32_t gravity_route {};
+  Eigen::Vector3d gravity_sample_position = Eigen::Vector3d::Zero();
 };
 
 }  // namespace z13::graph_frames

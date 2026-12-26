@@ -23,7 +23,16 @@
 #include "graph_frames/field_sample.h"
 #include "graph_frames/frame.h"
 
+namespace z13::station {
+struct GravityZone;
+}
+
 namespace z13::graph_frames {
+
+Frame FrameOfZone(const station::GravityZone& zone);
+
+// A zero endpoint has no direction. Nonzero antipodal endpoints need an intermediate node.
+bool ValidGravityPair(const Eigen::Vector3d& first, const Eigen::Vector3d& second);
 
 std::optional<Eigen::Vector3d> Up(const FieldSample& sample);
 

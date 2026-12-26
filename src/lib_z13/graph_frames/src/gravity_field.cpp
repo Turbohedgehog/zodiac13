@@ -21,12 +21,16 @@
 #include <limits>
 #include <numeric>
 
+#include <z13/components/station/gravity_zone.h>
+#include <z13/components/station/grid_pose.h>
+
 namespace z13::graph_frames {
 namespace {
 
 constexpr double kGeometryEpsilon = std::numeric_limits<double>::epsilon();
 constexpr double kNearZeroEpsilon = 1e-5;
 constexpr double kUniqueOwnerEpsilonLimit = 0.5;
+constexpr double kDirectionTolerance = 1e-8;
 // Bound subdivision for volumes touching the boundary between pure and mixed ownership.
 constexpr unsigned int kOwnershipSubdivisionDepth = 12;
 
@@ -136,7 +140,100 @@ bool Owns(std::span<const Frame> frames, std::size_t owner, const Eigen::Aligned
          Owns(frames, owner, upper, threshold, subdivisions_left - 1);
 }
 
+Eigen::Vector3d InterpolateGravity(const Eigen::Vector3d& first, const Eigen::Vector3d& second, double t) {
+  if (t <= 0.0) {
+    return first;
+  }
+  if (t >= 1.0) {
+    return second;
+  }
+  const double a = first.stableNorm();
+  const double b = second.stableNorm();
+  if (!std::isfinite(a) || !std::isfinite(b)) {
+    return Eigen::Vector3d::Zero();
+  }
+  const double magnitude = (1.0 - t) * a + t * b;
+  if (a <= kGeometryEpsilon) {
+    return b <= kGeometryEpsilon ? Eigen::Vector3d::Zero().eval() : (magnitude / b * second).eval();
+  }
+  if (b <= kGeometryEpsilon) {
+    return (magnitude / a * first).eval();
+  }
+  const Eigen::Vector3d from = first / a;
+  const Eigen::Vector3d to = second / b;
+  const double dot = std::clamp(from.dot(to), -1.0, 1.0);
+  if (!std::isfinite(dot) || dot <= -1.0 + kDirectionTolerance) {
+    // Invalid imported data has no unique spherical path.
+    return (1.0 - t) * first + t * second;
+  }
+  if (dot >= 1.0 - kDirectionTolerance) {
+    return magnitude * ((1.0 - t) * from + t * to).normalized();
+  }
+  const Eigen::Vector3d tangent = to - dot * from;
+  const double tangent_length = tangent.norm();
+  if (tangent_length <= kGeometryEpsilon) {
+    return magnitude * from;
+  }
+  const double angle = std::atan2(tangent_length, dot);
+  return magnitude * (std::cos(t * angle) * from + std::sin(t * angle) * (tangent / tangent_length));
+}
+
+Eigen::Vector3d RouteGravity(std::span<const Frame> frames, std::span<const double> weights,
+                            const Eigen::Vector3d& point, std::size_t begin, std::size_t end) {
+  std::size_t first = end;
+  std::size_t last = end;
+  for (std::size_t i = begin; i < end; ++i) {
+    if (weights[i] > 0.0) {
+      if (first == end) {
+        first = i;
+      }
+      last = i;
+    }
+  }
+  if (first == end) {
+    return Eigen::Vector3d::Zero();
+  }
+  if (first == last) {
+    return frames[first].gravity;
+  }
+  const Eigen::Vector3d segment = frames[last].gravity_sample_position - frames[first].gravity_sample_position;
+  const double length_squared = segment.squaredNorm();
+  if (length_squared <= kGeometryEpsilon * kGeometryEpsilon) {
+    const double sum = weights[first] + weights[last];
+    return InterpolateGravity(frames[first].gravity, frames[last].gravity, weights[last] / sum);
+  }
+  const double t = std::clamp((point - frames[first].gravity_sample_position).dot(segment) / length_squared, 0.0, 1.0);
+  return InterpolateGravity(frames[first].gravity, frames[last].gravity, t);
+}
+
 }  // namespace
+
+Frame FrameOfZone(const station::GravityZone& zone) {
+  Frame frame;
+  frame.pose.translation() = zone.origin;
+  frame.pose.linear() = station::GridRotation(zone.angles.x(), zone.angles.y(), zone.angles.z());
+  frame.height = zone.height;
+  frame.transition_width = zone.transition_width;
+  frame.gravity = zone.gravity;
+  frame.gravity_route = zone.gravity_route;
+  frame.gravity_sample_position = zone.gravity_sample_position;
+  return frame;
+}
+
+bool ValidGravityPair(const Eigen::Vector3d& first, const Eigen::Vector3d& second) {
+  if (!first.allFinite() || !second.allFinite()) {
+    return false;
+  }
+  const double a = first.stableNorm();
+  const double b = second.stableNorm();
+  if (!std::isfinite(a) || !std::isfinite(b)) {
+    return false;
+  }
+  if (a <= kGeometryEpsilon || b <= kGeometryEpsilon) {
+    return true;
+  }
+  return (first / a).dot(second / b) > -1.0 + kDirectionTolerance;
+}
 
 std::optional<Eigen::Vector3d> Up(const FieldSample& sample) {
   const double magnitude = sample.gravity.stableNorm();
@@ -158,9 +255,24 @@ FieldSample Sample(std::span<const Frame> frames, const Eigen::Vector3d& point) 
     std::ranges::fill(sample.weights, 0.0);
     return sample;
   }
-  for (std::size_t i = 0; i < frames.size(); ++i) {
-    sample.weights[i] /= total;
-    sample.gravity += sample.weights[i] * frames[i].gravity;
+  for (double& weight : sample.weights) {
+    weight /= total;
+  }
+  for (std::size_t i = 0; i < frames.size();) {
+    const uint32_t route = frames[i].gravity_route;
+    if (route == 0) {
+      sample.gravity += sample.weights[i] * frames[i].gravity;
+      ++i;
+      continue;
+    }
+    const std::size_t begin = i;
+    double weight = 0.0;
+    while (i < frames.size() && frames[i].gravity_route == route) {
+      weight += sample.weights[i++];
+    }
+    if (weight > 0.0) {
+      sample.gravity += weight * RouteGravity(frames, sample.weights, point, begin, i);
+    }
   }
   return sample;
 }

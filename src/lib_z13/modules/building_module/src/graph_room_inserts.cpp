@@ -11,6 +11,7 @@
 #include <string_view>
 #include <utility>
 
+#include <graph_frames/gravity_field.h>
 #include <lib_core/utils/math.h>
 #include <primitives/palette.h>
 #include <primitives/panel_prism.h>
@@ -126,7 +127,16 @@ std::expected<void, std::string> AppendRoomGravity(
     if (!unique_id || !HasGravityOnRoomAxis(node, first, axis, extent[axis]) || !FollowsPreviousNode(route, i, axis)) {
       return std::unexpected(std::format("room '{}' needs ordered gravity nodes along a room axis", room.id));
     }
+    if (i > 0 && !graph_frames::ValidGravityPair(Eigen::Map<const Eigen::Vector3d>(route.nodes[i - 1].gravity->data()),
+                                                Eigen::Map<const Eigen::Vector3d>(node.gravity->data()))) {
+      return std::unexpected(std::format("room '{}' needs an intermediate gravity node between '{}' and '{}'",
+                                         room.id, route.nodes[i - 1].id, node.id));
+    }
   }
+  if (output.size() >= std::numeric_limits<std::uint32_t>::max()) {
+    return std::unexpected("too many gravity zones for a route ID");
+  }
+  const auto route_id = static_cast<std::uint32_t>(output.size() + 1);
   for (std::size_t i = 0; i < route.nodes.size(); ++i) {
     const double low = i > 0 ? route.nodes[i - 1].position[axis] : 0.;
     const double high = i + 1 < route.nodes.size() ? route.nodes[i + 1].position[axis] : extent[axis];
@@ -136,6 +146,8 @@ std::expected<void, std::string> AppendRoomGravity(
     max[axis] = origin[axis] + high;
     BlueprintGravityZone zone;
     zone.zone.gravity = Eigen::Map<const Eigen::Vector3d>(route.nodes[i].gravity->data());
+    zone.zone.gravity_route = route_id;
+    zone.zone.gravity_sample_position = origin + Eigen::Map<const Eigen::Vector3d>(route.nodes[i].position.data());
     zone.zone.origin.z() = origin.z();
     zone.zone.height = (height + 2) * cell;
     zone.zone.transition_width = (high - low) / 2;
