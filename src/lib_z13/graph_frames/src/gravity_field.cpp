@@ -152,7 +152,7 @@ Eigen::Vector3d InterpolateGravity(const Eigen::Vector3d& first, const Eigen::Ve
   if (!std::isfinite(a) || !std::isfinite(b)) {
     return Eigen::Vector3d::Zero();
   }
-  const double magnitude = (1.0 - t) * a + t * b;
+  const double magnitude = std::lerp(a, b, t);
   if (a <= kGeometryEpsilon) {
     return b <= kGeometryEpsilon ? Eigen::Vector3d::Zero().eval() : (magnitude / b * second).eval();
   }
@@ -164,18 +164,10 @@ Eigen::Vector3d InterpolateGravity(const Eigen::Vector3d& first, const Eigen::Ve
   const double dot = std::clamp(from.dot(to), -1.0, 1.0);
   if (!std::isfinite(dot) || dot <= -1.0 + kDirectionTolerance) {
     // Invalid imported data has no unique spherical path.
-    return (1.0 - t) * first + t * second;
+    return first.binaryExpr(second, [t](double x, double y) { return std::lerp(x, y, t); });
   }
-  if (dot >= 1.0 - kDirectionTolerance) {
-    return magnitude * ((1.0 - t) * from + t * to).normalized();
-  }
-  const Eigen::Vector3d tangent = to - dot * from;
-  const double tangent_length = tangent.norm();
-  if (tangent_length <= kGeometryEpsilon) {
-    return magnitude * from;
-  }
-  const double angle = std::atan2(tangent_length, dot);
-  return magnitude * (std::cos(t * angle) * from + std::sin(t * angle) * (tangent / tangent_length));
+  const Eigen::Quaterniond rotation = Eigen::Quaterniond::FromTwoVectors(from, to);
+  return magnitude * (Eigen::Quaterniond::Identity().slerp(t, rotation) * from);
 }
 
 Eigen::Vector3d RouteGravity(std::span<const Frame> frames, std::span<const double> weights,
