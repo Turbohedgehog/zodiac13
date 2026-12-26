@@ -3,7 +3,6 @@
 #include "station_graph/graph_room_features.h"
 
 #include <algorithm>
-#include <cmath>
 #include <format>
 
 namespace z13::editor::graph {
@@ -20,8 +19,8 @@ std::expected<std::vector<station::WallOpening>, std::string> RoomFeatureOpening
     return openings;
   }
   const auto& features = *room.features;
-  if (axis < 0 || axis > 1 || (features.twist && features.twist->panel_run < 6)) {
-    return std::unexpected("invalid room feature axis or panel run");
+  if (axis < 0 || axis > 1) {
+    return std::unexpected("invalid room feature axis");
   }
   const int along = 1 - axis;
   const int length = room.box.size[along];
@@ -29,15 +28,6 @@ std::expected<std::vector<station::WallOpening>, std::string> RoomFeatureOpening
     if (insert.axis == axis && insert.side == (upper ? 1 : -1)) {
       openings.push_back({.kind = static_cast<station::OpeningKind>(insert.kind), .offset = insert.offset - kWallMargin,
                           .width = insert.width, .sill = insert.sill, .height = insert.height});
-    }
-  }
-  if (features.twist && axis == 1) {
-    const auto& twist = *features.twist;
-    const int end = length - 1;
-    for (int start = 1; start < end - 4; start += twist.panel_run) {
-      openings.push_back({.kind = station::OpeningKind::kWindow, .offset = start + 1,
-                          .width = std::min(start + twist.panel_run, end) - start - 4,
-                          .sill = twist.chamfer, .height = height - 2 * twist.chamfer});
     }
   }
   std::ranges::sort(openings, {}, &station::WallOpening::offset);
@@ -65,11 +55,6 @@ std::expected<void, std::string> ValidateRoomFeatures(const Node& room, int heig
         insert.height <= 0 || insert.sill > height - insert.height) {
       return std::unexpected(std::format("room '{}' has an invalid wall insert", room.id));
     }
-  }
-  if (f.twist && (f.twist->chamfer < 2 || f.twist->chamfer * 2 >= height || f.twist->panel_run < 6 ||
-      f.twist->steps < 2 || f.twist->steps > 4096 || !std::isfinite(f.twist->gravity) || f.twist->gravity < 0 ||
-      room.box.size.y() < 2 * f.twist->chamfer + 4)) {
-    return std::unexpected(std::format("room '{}' has an invalid twist", room.id));
   }
   for (int axis = 0; axis < 2; ++axis) {
     for (bool upper : {false, true}) {

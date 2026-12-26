@@ -22,7 +22,7 @@
 #include <utility>
 
 #include "graph_blueprint.h"
-#include "graph_circle_docks.h"
+#include "graph_route_docks.h"
 #include "station_graph/graph_geometry.h"
 #include "station_graph/graph_json.h"
 #include "graph_room_inserts.h"
@@ -54,25 +54,27 @@ std::expected<SceneBlueprint, std::string> CompileStationGraph(std::string_view 
   if (!main) {
     return std::unexpected(main.error());
   }
-  const auto block_count = main->blocks.size();
-  auto circles = BuildCircleDocks(*source, *main, palette);
-  if (!circles) {
-    return std::unexpected(circles.error());
+  SceneBlueprint scene {.main = std::move(*main)};
+  const auto block_count = scene.main.blocks.size();
+  if (auto routes = AppendRouteDocks(*source, scene, palette); !routes) {
+    return std::unexpected(routes.error());
   }
   if (slabs) {
-    const auto inserted = main->blocks.size() - block_count;
+    const auto inserted = scene.main.blocks.size() - block_count;
     slabs->begin += inserted;
     slabs->end += inserted;
   }
-  SceneBlueprint scene {.main = std::move(*main), .grids = std::move(circles->grids), .docks = std::move(circles->docks),
-                        .gravity = std::move(circles->gravity)};
   for (const auto& room : source->nodes) {
-    auto features = BuildRoomFeatures(room, HeightOf(room, *schema), palette);
-    if (!features) {
-      return std::unexpected(features.error());
+    const int height = HeightOf(room, *schema);
+    if (auto inserts = AppendWallInsertBlocks(room, palette, scene.main.grid.id, scene.main.blocks); !inserts) {
+      return std::unexpected(inserts.error());
     }
-    Append(scene.main.blocks, std::move(features->blocks));
-    Append(scene.gravity, std::move(features->gravity_zones));
+    if (auto panels = AppendRoomPanels(room, height, palette, scene.main); !panels) {
+      return std::unexpected(panels.error());
+    }
+    if (auto gravity = AppendRoomGravity(room, height, scene.gravity); !gravity) {
+      return std::unexpected(gravity.error());
+    }
   }
   for (std::uint32_t i = 0; auto& gravity : scene.gravity) {
     gravity.zone.id = i++;

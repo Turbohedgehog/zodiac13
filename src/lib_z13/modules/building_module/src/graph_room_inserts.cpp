@@ -2,13 +2,16 @@
 // Licensed under the Apache License, Version 2.0.
 #include "graph_room_inserts.h"
 
-#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <format>
 #include <limits>
-#include <numbers>
+#include <set>
+#include <string_view>
+#include <utility>
 
+#include <lib_core/utils/math.h>
 #include <primitives/palette.h>
 #include <primitives/panel_prism.h>
 #include <primitives/triangle_panel.h>
@@ -47,67 +50,79 @@ std::expected<void, std::string> AppendWallInsertBlocks(const Node& room, const 
   return {};
 }
 
-std::expected<RoomFeatureOutput, std::string> BuildRoomFeatures(const Node& room, int height, const Palette& palette) {
-  RoomFeatureOutput result;
-  if (auto valid = ValidateRoomFeatures(room, height); !valid) {
-    return std::unexpected(valid.error());
+std::expected<void, std::string> AppendRoomPanels(
+    const Node& room, int height, const Palette& palette, BlueprintGridPart& part) {
+  if (!room.features || !room.features->panels) {
+    return {};
   }
-  if (!room.features) {
-    return result;
-  }
-  const auto& f = *room.features;
-  if (auto inserted = AppendWallInsertBlocks(room, palette, station::kMainGrid, result.blocks); !inserted) {
-    return std::unexpected(inserted.error());
-  }
-  if (f.twist) {
-    const auto& twist = *f.twist;
-    const auto& o = room.box.origin;
-    const auto& size = room.box.size;
-    const int start = o.x() + 1, end = o.x() + size.x() - 1;
-    const int bottom = o.z() + 1, top = bottom + height;
-    for (int sy : {1, -1}) {
-      const int y = sy > 0 ? o.y() + 1 : o.y() + size.y() - 1;
-      for (int sz : {1, -1}) {
-        const int z = sz > 0 ? bottom : top;
-        for (int x = start + 1; x < end - 1; x += twist.panel_run) {
-          const int next = std::min(x + twist.panel_run, end - 1);
-          Eigen::Vector3i a{x, y + sy * twist.chamfer, z + sz};
-          Eigen::Vector3i b{next, a.y(), a.z()};
-          Eigen::Vector3i c{next, y + sy, z + sz * twist.chamfer};
-          Eigen::Vector3i d{x, c.y(), c.z()};
-          if (sy != sz) {
-            std::swap(a, d);
-            std::swap(b, c);
-          }
-          for (const Triangle& triangle : {Triangle{a, b, c}, Triangle{a, c, d}}) {
-            auto block = OutwardTriangleBlock(triangle, palette);
-            if (!block) {
-              return std::unexpected(block.error());
-            }
-            result.blocks.push_back(*block);
-          }
-        }
+  const Eigen::Vector3i extent {room.box.size.x(), room.box.size.y(), height + 2};
+  for (const auto& panel : *room.features->panels) {
+    std::array<Eigen::Vector3i, 4> corners;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+      const Eigen::Map<const Eigen::Vector3i> local(panel[i].data());
+      if ((local.array() < 0).any() || (local.array() > extent.array()).any()) {
+        return std::unexpected(std::format("room '{}' has a panel corner outside the room", room.id));
       }
+      corners[i] = room.box.origin + local;
     }
-    const double cell = station::kCellSize;
-    const auto station_at = [&](int i) {
-      return static_cast<int>(std::nearbyint(start + double(i) * (end - start) / twist.steps));
-    };
-    for (int i = 0; i <= twist.steps; ++i) {
-      const int low = i ? station_at(i - 1) : o.x();
-      const int high = i < twist.steps ? station_at(i + 1) : o.x() + size.x();
-      const double angle = 2 * std::numbers::pi * i / twist.steps;
-      BlueprintGravityZone zone;
-      zone.zone.gravity = {0, twist.gravity * std::sin(angle), -twist.gravity * std::cos(angle)};
-      zone.zone.origin.z() = o.z() * cell;
-      zone.zone.height = (height + 2) * cell;
-      zone.zone.transition_width = (high - low) * cell / 2;
-      zone.footprint = {{low * cell, o.y() * cell}, {high * cell, o.y() * cell},
-                        {high * cell, (o.y() + size.y()) * cell}, {low * cell, (o.y() + size.y()) * cell}};
-      result.gravity_zones.push_back(std::move(zone));
+    const auto& [a, b, c, d] = corners;
+    for (const Triangle& triangle : {Triangle{a, b, c}, Triangle{a, c, d}}) {
+      auto block = OutwardTriangleBlock(triangle, palette);
+      if (!block) {
+        return std::unexpected(std::format("room '{}' has an invalid panel: {}", room.id, block.error()));
+      }
+      block->grid = part.grid.id;
+      part.blocks.push_back(*block);
     }
   }
-  return result;
+  return {};
+}
+
+std::expected<void, std::string> AppendRoomGravity(
+    const Node& room, int height, std::vector<BlueprintGravityZone>& output) {
+  if (!room.features || !room.features->gravity_route) {
+    return {};
+  }
+  const auto& route = *room.features->gravity_route;
+  if (route.nodes.size() < 2 || route.links.size() != route.nodes.size() - 1) {
+    return std::unexpected(std::format("room '{}' needs an open chain of gravity nodes", room.id));
+  }
+  const auto& first = route.nodes.front().position;
+  const auto& last = route.nodes.back().position;
+  const int axis = std::abs(first[0] - last[0]) <= math::kEpsilon ? 1 : 0;
+  const int across = 1 - axis;
+  const double cell = station::kCellSize;
+  const Eigen::Vector3d origin = room.box.origin.cast<double>() * cell;
+  const Eigen::Vector2d extent = room.box.size.cast<double>() * cell;
+  std::set<std::string_view> ids;
+  for (std::size_t i = 0; i < route.nodes.size(); ++i) {
+    const auto& node = route.nodes[i];
+    const Eigen::Map<const Eigen::Vector3d> position(node.position.data());
+    const double at = position[axis];
+    if (node.id.empty() || !ids.insert(node.id).second || !position.allFinite() || !node.gravity ||
+        !Eigen::Map<const Eigen::Vector3d>(node.gravity->data()).allFinite() || at <= 0 || at >= extent[axis] ||
+        std::abs(position[across] - first[across]) > math::kEpsilon || std::abs(position.z() - first[2]) > math::kEpsilon ||
+        (i > 0 && (route.nodes[i - 1].position[axis] >= at ||
+                   route.links[i - 1].from != route.nodes[i - 1].id || route.links[i - 1].to != node.id))) {
+      return std::unexpected(std::format("room '{}' needs ordered gravity nodes along a room axis", room.id));
+    }
+  }
+  for (std::size_t i = 0; i < route.nodes.size(); ++i) {
+    const double low = i > 0 ? route.nodes[i - 1].position[axis] : 0.;
+    const double high = i + 1 < route.nodes.size() ? route.nodes[i + 1].position[axis] : extent[axis];
+    Eigen::Vector2d min = origin.head<2>();
+    Eigen::Vector2d max = min + extent;
+    min[axis] += low;
+    max[axis] = origin[axis] + high;
+    BlueprintGravityZone zone;
+    zone.zone.gravity = Eigen::Map<const Eigen::Vector3d>(route.nodes[i].gravity->data());
+    zone.zone.origin.z() = origin.z();
+    zone.zone.height = (height + 2) * cell;
+    zone.zone.transition_width = (high - low) / 2;
+    zone.footprint = {{min.x(), min.y()}, {max.x(), min.y()}, {max.x(), max.y()}, {min.x(), max.y()}};
+    output.push_back(std::move(zone));
+  }
+  return {};
 }
 
 }  // namespace z13::editor::graph

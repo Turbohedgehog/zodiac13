@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "station_graph/route_nodes.h"
+
 namespace z13::editor::graph {
 
 // Use the same numeric kind and orientation values as station blueprints.
@@ -31,17 +33,12 @@ struct WallInsert {
   bool operator==(const WallInsert&) const = default;
 };
 
-struct RoomTwist {
-  int chamfer {};
-  int panel_run {};
-  int steps {};
-  double gravity {};
-  bool operator==(const RoomTwist&) const = default;
-};
+using RoomPanelCorners = std::array<std::array<int, 3>, 4>;
 
 struct RoomFeatures {
   std::vector<WallInsert> wall_inserts;
-  std::optional<RoomTwist> twist;
+  std::optional<std::vector<RoomPanelCorners>> panels;
+  std::optional<Route> gravity_route;
   bool operator==(const RoomFeatures&) const = default;
 };
 

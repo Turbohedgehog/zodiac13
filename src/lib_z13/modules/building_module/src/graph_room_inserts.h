@@ -7,16 +7,14 @@
 
 namespace z13::editor::graph {
 
-struct RoomFeatureOutput {
-  std::vector<station::Block> blocks;
-  std::vector<building::primitives::BlueprintGravityZone> gravity_zones;
-};
-
 std::expected<void, std::string> AppendWallInsertBlocks(
     const Node& room, const building::primitives::Palette& palette, station::GridId grid,
     std::vector<station::Block>& output);
 
-std::expected<RoomFeatureOutput, std::string> BuildRoomFeatures(
-    const Node& room, int height, const building::primitives::Palette& palette);
+std::expected<void, std::string> AppendRoomPanels(
+    const Node& room, int height, const building::primitives::Palette& palette,
+    building::primitives::BlueprintGridPart& part);
+std::expected<void, std::string> AppendRoomGravity(
+    const Node& room, int height, std::vector<building::primitives::BlueprintGravityZone>& output);
 
 }  // namespace z13::editor::graph

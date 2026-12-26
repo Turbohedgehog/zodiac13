@@ -16,30 +16,25 @@
 #pragma once
 
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
-#include <vector>
 
 #include <primitives/blueprint.h>
-#include <station_graph/graph.h>
+#include <station_graph/route_nodes.h>
 
 namespace z13::editor::graph {
 
-// A rectangle in the two grid axes following the circle's axial axis cyclically.
-// Cuts apply to the lower axial side plate.
-struct CircleClip {
+// A rectangle in the two grid axes perpendicular to the route's axis.
+struct RouteClip {
   Eigen::Vector2i origin = Eigen::Vector2i::Zero();
   Eigen::Vector2i size = Eigen::Vector2i::Zero();
 };
 
-struct CircleBlueprint {
-  building::primitives::BlueprintGridPart part;
-  std::vector<building::primitives::BlueprintGravityZone> gravity;
-};
-
-// Coordinates are graph-local. The shell requires a grid-aligned axis.
-std::expected<CircleBlueprint, std::string> BuildCircleBlueprint(
-    const CircularTrajectory& circle, std::span<const CircleClip> clips,
-    const building::primitives::Palette& palette);
+// The current shell builder supports uniformly sampled planar closed routes.
+std::optional<Eigen::Vector3d> RouteCenter(const Route& route);
+std::expected<void, std::string> AppendRouteShell(
+    const Route& route, std::span<const RouteClip> clips, const building::primitives::Palette& palette,
+    building::primitives::SceneBlueprint& scene, station::GridId grid);
 
 }  // namespace z13::editor::graph
