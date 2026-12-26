@@ -28,7 +28,9 @@ std::expected<void, std::string> AppendWallInsertBlocks(const Node& room, const 
     for (const auto& block : *insert.blocks) {
       const auto primitive = palette.Find(block.primitive);
       const Eigen::Vector3i size = Eigen::Map<const Eigen::Vector3i>(block.size.data());
-      if (!primitive || (size.array() <= 0).any() || size.maxCoeff() > palette.max_size_cells) {
+      const int orientation = block.orientation.value_or(0);
+      if (!primitive || orientation < 0 || orientation > static_cast<int>(station::Orientation::kFaceNegZUpNegY) ||
+          (size.array() <= 0).any() || size.maxCoeff() > palette.max_size_cells) {
         return std::unexpected(std::format("room '{}' has an invalid wall insert block '{}'", room.id, block.primitive));
       }
       const Eigen::Matrix<std::int64_t, 3, 1> cell =
@@ -38,7 +40,7 @@ std::expected<void, std::string> AppendWallInsertBlocks(const Node& room, const 
         return std::unexpected(std::format("room '{}' has a wall insert block outside the cell grid", room.id));
       }
       output.push_back({.spec = {.type_id = primitive->get().id, .size = size,
-                                 .orientation = block.orientation.value_or(station::Orientation {})},
+                                 .orientation = static_cast<station::Orientation>(orientation)},
                         .cell = cell.cast<int>(), .grid = grid});
     }
   }

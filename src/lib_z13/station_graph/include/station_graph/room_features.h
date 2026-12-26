@@ -7,16 +7,14 @@
 #include <string>
 #include <vector>
 
-#include <z13/components/station/block_spec.h>
-#include <z13/components/station/wall.h>
-
 namespace z13::editor::graph {
 
+// Use the same numeric kind and orientation values as station blueprints.
 struct WallInsertBlock {
   std::string primitive;
   std::array<int, 3> cell;
   std::array<int, 3> size;
-  std::optional<station::Orientation> orientation;
+  std::optional<int> orientation;
   bool operator==(const WallInsertBlock&) const = default;
 };
 
@@ -28,7 +26,7 @@ struct WallInsert {
   int width {};
   int sill {};
   int height {};
-  station::OpeningKind kind {};
+  int kind {};
   std::optional<std::vector<WallInsertBlock>> blocks;
   bool operator==(const WallInsert&) const = default;
 };

@@ -27,7 +27,7 @@ std::expected<std::vector<station::WallOpening>, std::string> RoomFeatureOpening
   const int length = room.box.size[along];
   for (const auto& insert : features.wall_inserts) {
     if (insert.axis == axis && insert.side == (upper ? 1 : -1)) {
-      openings.push_back({.kind = insert.kind, .offset = insert.offset - kWallMargin,
+      openings.push_back({.kind = static_cast<station::OpeningKind>(insert.kind), .offset = insert.offset - kWallMargin,
                           .width = insert.width, .sill = insert.sill, .height = insert.height});
     }
   }
@@ -59,7 +59,8 @@ std::expected<void, std::string> ValidateRoomFeatures(const Node& room, int heig
   const auto& f = *room.features;
   const auto valid_side = [](int axis, int side) { return (axis == 0 || axis == 1) && (side == -1 || side == 1); };
   for (const auto& insert : f.wall_inserts) {
-    if (!valid_side(insert.axis, insert.side) || insert.offset < 2 || insert.width <= 0 ||
+    if (insert.kind < 0 || insert.kind > static_cast<int>(station::OpeningKind::kPassage) ||
+        !valid_side(insert.axis, insert.side) || insert.offset < 2 || insert.width <= 0 ||
         insert.offset > room.box.size[1 - insert.axis] - 2 - insert.width || insert.sill < 0 ||
         insert.height <= 0 || insert.sill > height - insert.height) {
       return std::unexpected(std::format("room '{}' has an invalid wall insert", room.id));
