@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-#include "station_graph/graph_circle_blueprint.h"
+#include "graph_circle_blueprint.h"
 
 #include <algorithm>
 #include <array>

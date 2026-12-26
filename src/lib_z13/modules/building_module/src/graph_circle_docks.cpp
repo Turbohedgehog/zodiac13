@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-#include "station_graph/graph_circle_docks.h"
+#include "graph_circle_docks.h"
 
 #include <algorithm>
 #include <array>

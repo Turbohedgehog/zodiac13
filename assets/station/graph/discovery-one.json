@@ -40,8 +40,8 @@
     {"id": "drive-eva", "from": "drive", "to": "aft-eva-airlock"}
   ],
   "circles": [
-    {"id": "ring", "name": "Centrifuge", "center": [2.25, 0, 2], "axis": [1, 0, 0],
-     "radial_start": [0, 0, -1], "radius": 10, "samples": 32, "profile_width": 4,
+    {"id": "ring", "name": "Centrifuge", "center": [4, 0, 2], "axis": [1, 0, 0],
+     "radial_start": [0, 0, -1], "radius": 10, "samples": 32, "profile_width": 7.5,
      "profile_height": 4, "gravity": 9.81, "lamp_count": 12,
      "connections": [{"room": "centrifuge-airlock", "sample": 8}, {"room": "port-centrifuge", "sample": 24}]}
   ]

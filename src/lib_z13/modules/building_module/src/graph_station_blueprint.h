@@ -16,11 +16,11 @@
 
 #pragma once
 
-#include <primitives/blueprint.h>
+#include "graph_blueprint.h"
 
 namespace z13::editor::graph {
 
 std::expected<building::primitives::SceneBlueprint, std::string> CompileStationGraph(
-    std::string_view text, const building::primitives::Palette& palette, int max_block_cells);
+    std::string_view text, const building::primitives::Palette& palette, int max_block_cells, GeneratedSlabRange* slabs = nullptr);
 
 }  // namespace z13::editor::graph

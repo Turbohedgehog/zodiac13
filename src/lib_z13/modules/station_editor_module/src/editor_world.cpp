@@ -17,7 +17,7 @@
 #include "editor_world.h"
 
 #include <lib_core/utils/math.h>
-#include <station_graph/graph_blueprint.h>
+#include <station_graph/graph_geometry.h>
 #include <z13/components/gameplay/player.h>
 #include <z13/components/station/grid_pose.h>
 #include <player/gameplay_entities.h>

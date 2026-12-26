@@ -217,8 +217,9 @@ TEST_P(TestStationTest, SceneBuildsTheStationAndSpawnsThePlayerOnAMarker) {
   primitives::BlueprintGridPart main;
   std::vector<primitives::BlueprintGridPart> grids;
   const bool graph_scene = Scene() == z13::testing::kDiscoveryScene;
+  editor::graph::GeneratedSlabRange slabs;
   if (graph_scene) {
-    auto graph = z13::testing::ShippedCompiledGraph(Scene(), palette);
+    auto graph = z13::testing::ShippedCompiledGraph(Scene(), palette, &slabs);
     ASSERT_TRUE(graph) << graph.error();
     main = std::move(graph->main);
     grids = std::move(graph->grids);
@@ -237,7 +238,7 @@ TEST_P(TestStationTest, SceneBuildsTheStationAndSpawnsThePlayerOnAMarker) {
   const auto panels = BlueprintPanels(main.walls, palette, BuildingTuning {}, main.openings);
   ASSERT_TRUE(panels) << panels.error();
   if (graph_scene) {
-    ClipGraphSlabs(main, *panels, palette);
+    ClipGraphSlabs(main, slabs, *panels, palette);
   }
   size_t expected = main.blocks.size() + panels->size();
   for (const auto& part : grids) {

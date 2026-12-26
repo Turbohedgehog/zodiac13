@@ -70,9 +70,10 @@ void AppendClipped(std::vector<station::Block>& output, const station::Block& sl
 
 }  // namespace
 
-void ClipGraphSlabs(primitives::BlueprintGridPart& part, std::span<const station::Block> panels,
+void ClipGraphSlabs(primitives::BlueprintGridPart& part, editor::graph::GeneratedSlabRange slabs,
+                    std::span<const station::Block> panels,
                     const primitives::Palette& palette) {
-  const auto [begin, end] = part.generated_slabs;
+  const auto [begin, end] = slabs;
   if (begin >= end || end > part.blocks.size()) {
     return;
   }
@@ -86,7 +87,6 @@ void ClipGraphSlabs(primitives::BlueprintGridPart& part, std::span<const station
   for (size_t i = begin; i < end; ++i) {
     AppendClipped(blocks, part.blocks[i], shapes);
   }
-  part.generated_slabs.end = blocks.size();
   blocks.insert(blocks.end(), part.blocks.begin() + end, part.blocks.end());
   part.blocks = std::move(blocks);
 }

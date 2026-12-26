@@ -24,8 +24,9 @@
 #include <tuple>
 
 #include <lib_core/utils/file_io.h>
-#include <station_graph/graph_blueprint.h>
-#include <station_graph/graph_circle_blueprint.h>
+#include <station_graph/graph_geometry.h>
+#include "../../../../lib_z13/modules/building_module/src/graph_blueprint.h"
+#include "../../../../lib_z13/modules/building_module/src/graph_circle_blueprint.h"
 #include <station_graph/graph_json.h>
 #include <z13/components/station/grid_pose.h>
 #include <z13_tests/shipped_station.h>
@@ -170,7 +171,8 @@ TEST(GraphBlueprintTest, PrototypeMatchesThePythonBlueprint) {
   ASSERT_TRUE(schema) << schema.error();
   ASSERT_TRUE(palette) << palette.error();
 
-  auto built = BuildGraphBlueprint(*graph, *schema, *palette, BuildingTuning {}.max_block_cells);
+  GeneratedSlabRange slabs;
+  auto built = BuildGraphBlueprint(*graph, *schema, *palette, BuildingTuning {}.max_block_cells, &slabs);
   const auto blocks = z13::testing::ShippedBlueprint(z13::testing::kPrototypeGraph, *palette);
   const auto walls = z13::testing::ShippedBlueprintWalls(z13::testing::kPrototypeGraph);
   const auto openings = z13::testing::ShippedBlueprintOpenings(z13::testing::kPrototypeGraph);
@@ -194,7 +196,7 @@ TEST(GraphBlueprintTest, PrototypeMatchesThePythonBlueprint) {
   };
   const auto panels = building::BlueprintPanels(built->walls, *palette, BuildingTuning {}, built->openings);
   ASSERT_TRUE(panels) << panels.error();
-  building::ClipGraphSlabs(*built, *panels, *palette);
+  building::ClipGraphSlabs(*built, slabs, *panels, *palette);
   EXPECT_EQ(occupied(built->blocks), occupied(*blocks));
   ASSERT_EQ(built->walls.size(), walls->size());
   for (std::size_t i = 0; i < walls->size(); ++i) {
