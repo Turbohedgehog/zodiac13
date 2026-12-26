@@ -39,6 +39,7 @@
 #include <lib_core/world/components.h>
 #include <lib_core/world/lifecycle.h>
 #include <primitives/palette.h>
+#include <z13/components/station/graph_replacement.h>
 #include <z13/components/input/action_listener.h>
 #include <z13/components/input/action_map.h>
 #include <z13/components/station/block.h>
@@ -325,6 +326,7 @@ std::expected<ConduitKinds, std::string> LoadKinds(const z13::AssetSource& asset
 void RegisterComponents(flecs::world world) {
   z13::flecs_tools::RegisterComponents<ConduitKinds, Conduit, ConduitTool, ConduitDrag, ConduitToolGiven,
                                        ConduitActionIds>(world);
+  world.component<Conduit>().add<z13::station::BlocksGraphReplacement>();
 }
 
 void RegisterSystems(flecs::world world) {

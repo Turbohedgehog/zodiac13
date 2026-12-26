@@ -14,19 +14,19 @@
  * limitations under the License.
  */
 
-#include "station_graph/graph_station_blueprint.h"
+#include "graph_station_blueprint.h"
 
 #include <array>
 #include <cstdint>
 #include <iterator>
 #include <utility>
 
-#include "station_graph/graph_blueprint.h"
-#include "station_graph/graph_circle_docks.h"
+#include "graph_blueprint.h"
+#include "graph_circle_docks.h"
 #include "station_graph/graph_geometry.h"
 #include "station_graph/graph_json.h"
-#include "station_graph/graph_room_features.h"
-#include "station_graph/graph_wiring.h"
+#include "graph_room_inserts.h"
+#include "graph_wiring.h"
 
 namespace z13::editor::graph {
 namespace {
@@ -41,7 +41,7 @@ void Append(std::vector<Item>& output, std::vector<Item> items) {
 
 }  // namespace
 
-std::expected<SceneBlueprint, std::string> CompileStationGraph(std::string_view text, const primitives::Palette& palette, int max_block_cells) {
+std::expected<SceneBlueprint, std::string> CompileStationGraph(std::string_view text, const primitives::Palette& palette, int max_block_cells, GeneratedSlabRange* slabs) {
   const auto source = ParseGraph(text);
   if (!source) {
     return std::unexpected(source.error());
@@ -50,13 +50,19 @@ std::expected<SceneBlueprint, std::string> CompileStationGraph(std::string_view 
   if (!schema) {
     return std::unexpected(schema.error());
   }
-  auto main = BuildGraphBlueprint(*source, *schema, palette, max_block_cells);
+  auto main = BuildGraphBlueprint(*source, *schema, palette, max_block_cells, slabs);
   if (!main) {
     return std::unexpected(main.error());
   }
+  const auto block_count = main->blocks.size();
   auto circles = BuildCircleDocks(*source, *main, palette);
   if (!circles) {
     return std::unexpected(circles.error());
+  }
+  if (slabs) {
+    const auto inserted = main->blocks.size() - block_count;
+    slabs->begin += inserted;
+    slabs->end += inserted;
   }
   SceneBlueprint scene {.main = std::move(*main), .grids = std::move(circles->grids), .docks = std::move(circles->docks),
                         .gravity = std::move(circles->gravity)};

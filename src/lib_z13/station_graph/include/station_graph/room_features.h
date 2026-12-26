@@ -4,27 +4,31 @@
 
 #include <array>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace z13::editor::graph {
 
-// Axis is the wall normal (0 = X, 1 = Y), side is -1 or +1.
-// Window offset is measured from the room origin along the other axis, in cells.
-struct RoomWindow {
+// Use the same numeric kind and orientation values as station blueprints.
+struct WallInsertBlock {
+  std::string primitive;
+  std::array<int, 3> cell;
+  std::array<int, 3> size;
+  std::optional<int> orientation;
+  bool operator==(const WallInsertBlock&) const = default;
+};
+
+// The axis is the wall normal. The offset runs from the room origin along the wall.
+struct WallInsert {
   int axis {};
   int side {};
   int offset {};
   int width {};
   int sill {};
   int height {};
-  bool operator==(const RoomWindow&) const = default;
-};
-
-struct RoomAirlock {
-  int axis {};
-  int side {};
-  int width {};
-  bool operator==(const RoomAirlock&) const = default;
+  int kind {};
+  std::optional<std::vector<WallInsertBlock>> blocks;
+  bool operator==(const WallInsert&) const = default;
 };
 
 struct RoomTwist {
@@ -36,8 +40,7 @@ struct RoomTwist {
 };
 
 struct RoomFeatures {
-  std::vector<RoomWindow> windows;
-  std::optional<RoomAirlock> airlock;
+  std::vector<WallInsert> wall_inserts;
   std::optional<RoomTwist> twist;
   bool operator==(const RoomFeatures&) const = default;
 };

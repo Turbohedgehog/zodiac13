@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-#include "station_graph/graph_circle_blueprint.h"
+#include "graph_circle_blueprint.h"
 
 namespace z13::editor::graph {
 

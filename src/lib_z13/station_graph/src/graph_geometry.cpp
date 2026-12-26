@@ -17,9 +17,46 @@
 #include "station_graph/graph_geometry.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <string>
 
+#include <lib_core/utils/math.h>
+#include <z13/components/station/block_spec.h>
+
 namespace z13::editor::graph {
+
+std::expected<station::Grid, std::string> GraphGrid(const Graph& graph) {
+  if (graph.frames.size() > 1) {
+    return std::unexpected("the graph blueprint builder supports one frame");
+  }
+  if (graph.frames.empty()) {
+    return station::Grid {};
+  }
+  const auto& frame = graph.frames.front();
+  const Eigen::Vector3d cells = Eigen::Map<const Eigen::Vector3d>(frame.origin.data()) / station::kCellSize;
+  const Eigen::Vector3d rounded = cells.array().round();
+  constexpr double kGridOriginToleranceCells = 1e-6;
+  if (!cells.allFinite() || (cells - rounded).cwiseAbs().maxCoeff() > kGridOriginToleranceCells ||
+      rounded.minCoeff() < std::numeric_limits<int>::min() || rounded.maxCoeff() > std::numeric_limits<int>::max()) {
+    return std::unexpected("the frame origin must be on the station cell grid");
+  }
+  const auto& q = frame.rotation;
+  const Eigen::Quaterniond rotation(q[0], q[1], q[2], q[3]);
+  if (!rotation.coeffs().allFinite() || std::abs(rotation.squaredNorm() - 1.) > z13::math::kEpsilon) {
+    return std::unexpected("the frame rotation must be a unit quaternion");
+  }
+  const Eigen::Matrix3d r = rotation.normalized().toRotationMatrix();
+  const double horizontal = std::hypot(r(0, 0), r(1, 0));
+  constexpr double kGimbalTolerance = 1e-10;
+  const bool vertical = horizontal <= kGimbalTolerance;
+  return station::Grid {
+      .origin = rounded.cast<int>(),
+      .yaw_degrees = static_cast<float>(math::ToDegrees(std::atan2(vertical ? -r(0, 1) : r(1, 0),
+                                                                 vertical ? r(1, 1) : r(0, 0)))),
+      .pitch_degrees = static_cast<float>(math::ToDegrees(std::atan2(r(2, 0), horizontal))),
+      .roll_degrees = vertical ? 0.f : static_cast<float>(math::ToDegrees(std::atan2(r(2, 1), r(2, 2))))};
+}
 
 namespace {
 

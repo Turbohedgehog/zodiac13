@@ -31,6 +31,7 @@
 #include <lib_core/world/lifecycle.h>
 
 #include <grid/block_index.h>
+#include <z13/components/station/graph_replacement.h>
 #include <z13/components/station/dock.h>
 #include <z13/components/station/door.h>
 #include <z13/components/station/grid.h>
@@ -153,6 +154,7 @@ void LinkDocks(const flecs::world& world, DockLinks& links, const GridQuery& gri
 void RegisterComponents(flecs::world world) {
   z13::flecs_tools::RegisterComponentMeta<DockEnd>(world);
   z13::flecs_tools::RegisterComponents<Dock, DockLinks>(world);
+  world.component<Dock>().add<z13::station::BlocksGraphReplacement>();
 }
 
 void RegisterPipeline(flecs::world world) {

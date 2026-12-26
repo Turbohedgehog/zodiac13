@@ -36,7 +36,7 @@
 #include <rooms/room_sources.h>
 #include <station_graph/graph_assets.h>
 #include <station_graph/graph_json.h>
-#include <station_graph/graph_station_blueprint.h>
+#include "../../../lib_z13/modules/building_module/src/graph_station_blueprint.h"
 #include <station_graph/property_schema.h>
 
 namespace z13::testing {
@@ -72,9 +72,10 @@ inline std::expected<z13::editor::graph::Graph, std::string> ShippedGraph(std::s
 }
 
 inline std::expected<z13::building::primitives::SceneBlueprint, std::string> ShippedCompiledGraph(
-    std::string_view scene, const z13::building::primitives::Palette& palette) {
+    std::string_view scene, const z13::building::primitives::Palette& palette,
+    z13::editor::graph::GeneratedSlabRange* slabs = nullptr) {
   return SourceAssets().ReadAsset(z13::editor::graph::GraphFile(scene)).and_then([&](const std::string& json) {
-    return z13::editor::graph::CompileStationGraph(json, palette, 64);
+    return z13::editor::graph::CompileStationGraph(json, palette, 64, slabs);
   });
 }
 

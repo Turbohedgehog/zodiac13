@@ -42,7 +42,7 @@
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/station/station_mode.h>
 #include <station_graph/graph_assets.h>
-#include <station_graph/graph_station_blueprint.h>
+#include "graph_station_blueprint.h"
 #include <primitives/blueprint.h>
 #include <primitives/palette.h>
 #include <primitives/station_assets.h>
@@ -154,8 +154,9 @@ void PopulateStationScene(
   }
   const bool graph_scene = *scene == primitives::kGraphBuiltScene;
   const auto file = primitives::StationSceneFile(*scene);
+  editor::graph::GeneratedSlabRange slabs;
   auto blueprint = assets.source.ReadAsset(file).and_then([&](const std::string& text) {
-    return graph_scene ? editor::graph::CompileStationGraph(text, palette.palette, tuning.max_block_cells) : ReadBlueprint(text, palette.palette);
+    return graph_scene ? editor::graph::CompileStationGraph(text, palette.palette, tuning.max_block_cells, &slabs) : ReadBlueprint(text, palette.palette);
   });
   const auto* kinds = world.try_get<z13::conduit::ConduitKinds>();
   std::vector<z13::conduit::Conduit> conduits;
@@ -168,7 +169,7 @@ void PopulateStationScene(
       return std::unexpected(panels.error());
     }
     if (graph_scene) {
-      ClipGraphSlabs(data.main, *panels, palette.palette);
+      ClipGraphSlabs(data.main, slabs, *panels, palette.palette);
     }
     if (const Status lifts_ok = ResolveLifts(data.lifts, palette.palette, lifts, cabins); !lifts_ok) {
       return lifts_ok;

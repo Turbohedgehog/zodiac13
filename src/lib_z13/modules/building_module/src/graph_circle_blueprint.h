@@ -21,7 +21,7 @@
 #include <vector>
 
 #include <primitives/blueprint.h>
-#include "station_graph/graph.h"
+#include <station_graph/graph.h>
 
 namespace z13::editor::graph {
 
@@ -37,7 +37,7 @@ struct CircleBlueprint {
   std::vector<building::primitives::BlueprintGravityZone> gravity;
 };
 
-// The shell requires a grid-aligned axis. Coordinates are graph-local.
+// Coordinates are graph-local. The shell requires a grid-aligned axis.
 std::expected<CircleBlueprint, std::string> BuildCircleBlueprint(
     const CircularTrajectory& circle, std::span<const CircleClip> clips,
     const building::primitives::Palette& palette);

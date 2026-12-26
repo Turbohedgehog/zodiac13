@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "station_graph/graph_wiring.h"
+#include "graph_wiring.h"
 
 #include <algorithm>
 #include <array>
