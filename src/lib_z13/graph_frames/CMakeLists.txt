@@ -9,4 +9,6 @@ z13_add_library(
   src/gravity_field.cpp
   PUBLIC
   Eigen3::Eigen
+  PRIVATE
+  zodiac13::components
 )

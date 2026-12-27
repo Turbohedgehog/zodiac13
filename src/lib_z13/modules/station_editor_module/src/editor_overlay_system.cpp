@@ -71,6 +71,7 @@ using z13::station::OverlayLayers;
 constexpr std::string_view kKindProperty = "kind";
 
 constexpr z13::Rgba kRoomColor {120, 170, 255, 255};
+constexpr z13::Rgba kGravityRouteColor {128, 240, 175, 255};
 constexpr z13::Rgba kDoorColor {90, 220, 110, 255};
 constexpr z13::Rgba kWindowColor {110, 220, 230, 255};
 constexpr z13::Rgba kPassageColor {240, 220, 70, 255};
@@ -136,16 +137,23 @@ void AddNodeMarker(z13::station::OverlayLayer& layer, const Eigen::Vector3f& cen
   }
 }
 
-void AddRouteWalls(flecs::world world, z13::station::OverlayLayer& layer, const graph::Graph& graph,
-                    const Eigen::Isometry3f& pose) {
-  if (graph.routes.empty()) {
+void AddRoutePreview(flecs::world world, z13::station::OverlayLayer& layer, const graph::Graph& graph,
+                     const Eigen::Isometry3f& pose) {
+  const auto has_gravity_route = [](const graph::Node& room) {
+    return room.features && room.features->gravity_route.has_value();
+  };
+  if (graph.routes.empty() && std::ranges::none_of(graph.nodes, has_gravity_route)) {
     return;
   }
   const z13::ImmediateScope immediate(world);
   const auto request = world.entity().set(graph::GraphPreview {.graph = graph});
   world.event<graph::GraphPreview>().id<graph::GraphPreview>().entity(request).emit();
-  for (const auto& segment : request.get<graph::GraphPreview>().segments) {
+  const auto& preview = request.get<graph::GraphPreview>();
+  for (const auto& segment : preview.segments) {
     layer.segments.push_back({.a = pose * segment.a, .b = pose * segment.b, .color = kRoomColor});
+  }
+  for (const auto& segment : preview.gravity_arrows) {
+    layer.segments.push_back({.a = pose * segment.a, .b = pose * segment.b, .color = kGravityRouteColor});
   }
   request.destruct();
 }
@@ -184,7 +192,7 @@ void Fill(flecs::world world, z13::station::OverlayLayer& layer, const graph::Gr
       AddBox(layer, *wall, picked ? kSelectedColor : ColorOfKind(edge, schema), pose);
     }
   }
-  AddRouteWalls(world, layer, graph, pose);
+  AddRoutePreview(world, layer, graph, pose);
   const auto topology = graph::BuildDisplayTopology(graph);
   // Display nodes use graph-local meters, while overlay coordinates use cells.
   const auto display_position = [&](std::string_view id) -> std::optional<Eigen::Vector3f> {

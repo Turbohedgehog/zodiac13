@@ -198,13 +198,7 @@ using VertexQuery = flecs::query<const z13::station::GravityZoneVertex>;
 std::vector<graph_frames::Frame> FramesOf(const ZoneQuery& zones, const VertexQuery& vertices) {
   std::map<uint32_t, graph_frames::Frame> by_id;
   zones.each([&](const z13::station::GravityZone& zone) {
-    graph_frames::Frame frame;
-    frame.pose.translation() = zone.origin;
-    frame.pose.linear() = z13::station::GridRotation(zone.angles.x(), zone.angles.y(), zone.angles.z());
-    frame.height = zone.height;
-    frame.transition_width = zone.transition_width;
-    frame.gravity = zone.gravity;
-    by_id.emplace(zone.id, std::move(frame));
+    by_id.emplace(zone.id, graph_frames::FrameOfZone(zone));
   });
   if (by_id.empty()) {
     return {};

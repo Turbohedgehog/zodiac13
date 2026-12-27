@@ -18,6 +18,7 @@ struct GraphPreview {
 
   Graph graph;
   std::vector<Segment> segments;
+  std::vector<Segment> gravity_arrows;
 };
 
 }  // namespace z13::editor::graph

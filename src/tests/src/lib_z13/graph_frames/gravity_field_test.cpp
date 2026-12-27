@@ -17,6 +17,8 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
+#include <limits>
 #include <numbers>
 #include <numeric>
 
@@ -57,6 +59,45 @@ TEST(FrameFieldTest, EqualOpposingGravityCancelsWithoutAnUpDirection) {
 
   EXPECT_TRUE(sample.gravity.isZero(kTolerance));
   EXPECT_FALSE(Up(sample));
+}
+
+TEST(FrameFieldTest, ARouteInterpolatesDirectionAndMagnitudeBeforeBlendingWithOtherFrames) {
+  std::array frames {SquareFrame(2.0 * Eigen::Vector3d::UnitX()), SquareFrame(6.0 * Eigen::Vector3d::UnitY()),
+                     SquareFrame(Eigen::Vector3d::UnitZ())};
+  frames[0].gravity_route = 1;
+  frames[1].gravity_route = 1;
+  frames[0].gravity_sample_position = {-2.0, 0.0, 4.0};
+  frames[1].gravity_sample_position = {2.0, 0.0, 4.0};
+
+  const auto sample = Sample(frames, {0.0, 0.0, 4.0});
+  const Eigen::Vector3d expected = (2.0 / 3.0) * (4.0 / std::sqrt(2.0)) * Eigen::Vector3d(1.0, 1.0, 0.0)
+                                   + Eigen::Vector3d::UnitZ() / 3.0;
+  EXPECT_TRUE(sample.gravity.isApprox(expected, kTolerance));
+  for (double weight : sample.weights) {
+    EXPECT_NEAR(weight, 1.0 / 3.0, kTolerance);
+  }
+
+  const auto start = Sample(std::span(frames).first(2), {-2.0, 0.0, 4.0});
+  const auto end = Sample(std::span(frames).first(2), {2.0, 0.0, 4.0});
+  EXPECT_TRUE(start.gravity.isApprox(frames[0].gravity, kTolerance));
+  EXPECT_TRUE(end.gravity.isApprox(frames[1].gravity, kTolerance));
+}
+
+TEST(FrameFieldTest, AZeroGravityEndpointUsesTheOtherDirection) {
+  std::array frames {SquareFrame(Eigen::Vector3d::Zero()), SquareFrame(4.0 * Eigen::Vector3d::UnitY())};
+  frames[0].gravity_route = 1;
+  frames[1].gravity_route = 1;
+  frames[0].gravity_sample_position = {-2.0, 0.0, 4.0};
+  frames[1].gravity_sample_position = {2.0, 0.0, 4.0};
+  EXPECT_TRUE(Sample(frames, {0.0, 0.0, 4.0}).gravity.isApprox(2.0 * Eigen::Vector3d::UnitY(), kTolerance));
+}
+
+TEST(FrameFieldTest, GravityPairsRejectAntipodesAndNonfiniteValues) {
+  EXPECT_TRUE(ValidGravityPair(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitX()));
+  EXPECT_TRUE(ValidGravityPair(Eigen::Vector3d::UnitX(), Eigen::Vector3d(1.0, 1e-10, 0.0)));
+  EXPECT_FALSE(ValidGravityPair(Eigen::Vector3d::UnitX(), -Eigen::Vector3d::UnitX()));
+  EXPECT_FALSE(ValidGravityPair(Eigen::Vector3d::UnitX(),
+                                 Eigen::Vector3d(std::numeric_limits<double>::infinity(), 0.0, 0.0)));
 }
 
 TEST(FrameFieldTest, AFrameUsesItsFullRigidPoseAndWorldSpaceGravity) {

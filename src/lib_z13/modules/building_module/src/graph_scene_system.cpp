@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include <graph_frames/gravity_field.h>
 #include <lib_core/state/world_state.h>
 #include <lib_core/utils/flecs_utils.h>
 #include <lib_core/world/lifecycle.h>
@@ -198,9 +199,49 @@ Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const p
   return {};
 }
 
+void AppendGravityPreview(const graph::Node& room, int height, std::vector<graph::GraphPreview::Segment>& arrows) {
+  std::vector<primitives::BlueprintGravityZone> zones;
+  if (!graph::AppendRoomGravity(room, height, zones) || zones.empty()) {
+    return;
+  }
+  std::vector<graph_frames::Frame> frames;
+  frames.reserve(zones.size());
+  for (auto& zone : zones) {
+    auto frame = graph_frames::FrameOfZone(zone.zone);
+    frame.footprint = std::move(zone.footprint);
+    frames.push_back(std::move(frame));
+  }
+
+  constexpr double kArrowMetersPerAcceleration = 0.08;
+  constexpr float kArrowheadLength = 0.25f;
+  constexpr float kArrowheadWidth = 0.13f;
+  for (std::size_t i = 1; i < frames.size(); ++i) {
+    const Eigen::Vector3d point = (frames[i - 1].gravity_sample_position + frames[i].gravity_sample_position) / 2;
+    const auto field = graph_frames::Sample(frames, point);
+    if (!graph_frames::Up(field)) {
+      continue;
+    }
+    const Eigen::Vector3f start = point.cast<float>() / station::kCellSize;
+    const Eigen::Vector3f shaft =
+        (field.gravity * (kArrowMetersPerAcceleration / station::kCellSize)).cast<float>();
+    const Eigen::Vector3f tip = start + shaft;
+    const Eigen::Vector3f back = tip - kArrowheadLength * shaft;
+    const Eigen::Vector3f side = (kArrowheadWidth * shaft.norm()) * shaft.unitOrthogonal();
+    arrows.push_back({start, tip});
+    arrows.push_back({tip, back + side});
+    arrows.push_back({tip, back - side});
+  }
+}
+
 void BuildPreview(graph::GraphPreview& preview, const primitives::Palette& palette, int max_block_cells) {
   const auto schema = graph::StationPropertySchema();
   if (!schema) {
+    return;
+  }
+  for (const auto& room : preview.graph.nodes) {
+    AppendGravityPreview(room, graph::HeightOf(room, *schema), preview.gravity_arrows);
+  }
+  if (preview.graph.routes.empty()) {
     return;
   }
   auto main = graph::BuildGraphBlueprint(preview.graph, *schema, palette, max_block_cells);
