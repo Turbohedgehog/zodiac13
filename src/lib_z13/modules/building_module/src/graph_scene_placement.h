@@ -35,6 +35,17 @@ struct GraphPlayerPlacement {
   Eigen::Matrix4f transform = Eigen::Matrix4f::Identity();
 };
 
+struct LiveProfileChange {
+  std::span<const flecs::entity> removed;
+  std::span<const station::Block> added;
+  std::span<const Eigen::AlignedBox3f> affected;
+  std::span<const primitives::BlueprintGravityZone> gravity;
+};
+
+std::expected<std::vector<GraphPlayerPlacement>, std::string> PlanLiveProfilePlacements(
+    flecs::world world, const editor::graph::GraphSceneEdit& edit, const LiveProfileChange& change,
+    const primitives::Palette& palette, const PhysicsTuning& tuning);
+
 std::expected<std::vector<GraphPlayerPlacement>, std::string> PlanGraphPlayerPlacements(
     flecs::world world, const editor::graph::GraphSceneEdit& edit,
     const primitives::BlueprintGridPart& blueprint, std::span<const station::Block> panels,

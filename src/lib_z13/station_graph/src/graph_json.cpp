@@ -222,6 +222,30 @@ bool CheckRouteLink(const RouteLink& link, const Route& route, const std::set<st
          links.emplace(link.from, link.to).second;
 }
 
+bool CheckProfileSections(const Route& route) {
+  std::set<std::pair<std::string_view, std::string_view>> profiled_links;
+  for (const auto& section : *route.profile_sections) {
+    const bool valid_width = IsFinite(section.width) && section.width > 0;
+    const bool valid_height = IsFinite(section.height) && section.height > 0;
+    if (!valid_width || !valid_height) {
+      return false;
+    }
+    if (!CheckProfile(section.profile) || section.links.empty()) {
+      return false;
+    }
+    const auto selected = SelectRoute(route, section.links.front().from, section.links.size(), section.links);
+    if (!selected.error.empty() || selected.route.links != section.links) {
+      return false;
+    }
+    for (const auto& link : section.links) {
+      if (!profiled_links.emplace(link.from, link.to).second) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 z13::Status Validate(const Graph& graph, const PropertySchema& schema) {
   constexpr double kQuaternionNormTolerance = 1e-6;
   std::set<std::string_view> frames;
@@ -258,6 +282,9 @@ z13::Status Validate(const Graph& graph, const PropertySchema& schema) {
       if (route.profile && (!valid_dimensions || !CheckProfile(*route.profile) || node.features->panels)) {
         return std::unexpected(std::format("invalid route profile for room '{}'", node.id));
       }
+      if (route.profile_sections && (!route.profile || !CheckProfileSections(route))) {
+        return std::unexpected(std::format("invalid route profile sections for room '{}'", node.id));
+      }
     }
     if (auto valid = ValidateRoomFeatures(node, HeightOf(node, schema)); !valid) {
       return std::unexpected(valid.error());
@@ -282,7 +309,7 @@ z13::Status Validate(const Graph& graph, const PropertySchema& schema) {
   }
   std::set<std::string> route_ids;
   for (const auto& route : graph.routes) {
-    if (!CheckRoute(route, route_ids)) {
+    if (!CheckRoute(route, route_ids) || route.profile_sections) {
       return std::unexpected(std::format("invalid route '{}'", route.id));
     }
     for (const auto& node : route.nodes) {

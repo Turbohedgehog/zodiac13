@@ -26,6 +26,7 @@
 #include <set>
 
 #include <lib_core/utils/math.h>
+#include <lib_core/utils/status.h>
 #include <primitives/palette.h>
 #include <primitives/wall_opening.h>
 
@@ -46,10 +47,15 @@ using station::WallOpening;
 using Cell = std::pair<int, int>;
 using Slabs = std::map<int, std::set<Cell>>;
 
+struct SideLocation {
+  std::size_t room {};
+  std::size_t side {};
+};
+
 struct Side {
   WallGeometry wall;
   int along;
-  bool hidden {};
+  std::optional<SideLocation> owner;
   std::vector<WallOpening> openings;
 };
 
@@ -78,6 +84,19 @@ struct ProfiledRoom {
   std::array<std::size_t, 2> side_faces;
   Span floor;
 };
+
+std::expected<std::array<Side, 4>, std::string> RoomSides(const Node& room, int height) {
+  std::array sides {MakeSide(room, 0, false, height), MakeSide(room, 0, true, height),
+                    MakeSide(room, 1, false, height), MakeSide(room, 1, true, height)};
+  for (std::size_t i = 0; i < sides.size(); ++i) {
+    auto openings = RoomFeatureOpenings(room, 1 - sides[i].along, i % 2 != 0, height);
+    if (!openings) {
+      return std::unexpected(openings.error());
+    }
+    sides[i].openings = std::move(*openings);
+  }
+  return sides;
+}
 
 std::expected<ProfiledRoom, std::string> MakeProfiledRoom(const Node& room, std::array<Side, 4>& sides,
                                                          int height) {
@@ -196,6 +215,39 @@ std::expected<ProfiledRoom, std::string> MakeProfiledRoom(const Node& room, std:
     return error("the profile needs a flat floor and ceiling and two vertical sides");
   }
   return ProfiledRoom {.route = std::move(route), .side_faces = {*faces[0], *faces[1]}, .floor = *floor_span};
+}
+
+Status CheckRoomProfileSections(const Node& room, const ProfiledRoom& base, int height) {
+  if (!base.route.profile_sections || base.route.profile_sections->empty()) {
+    return {};
+  }
+  auto candidate = room;
+  auto& route = *candidate.features->gravity_route;
+  route.profile_sections.reset();
+  for (const auto& section : *base.route.profile_sections) {
+    route.profile_width = section.width;
+    route.profile_height = section.height;
+    route.profile = section.profile;
+    auto sides = RoomSides(candidate, height);
+    if (!sides) {
+      return std::unexpected(sides.error());
+    }
+    const auto fitted = MakeProfiledRoom(candidate, *sides, height);
+    if (!fitted) {
+      return std::unexpected(fitted.error());
+    }
+    const auto& outline = *base.route.profile;
+    if (outline.size() != section.profile.size() || fitted->side_faces != base.side_faces) {
+      return std::unexpected("a room profile section must preserve corresponding window faces");
+    }
+    for (const auto index : base.side_faces) {
+      const auto next = (index + 1) % outline.size();
+      if (outline[index] != section.profile[index] || outline[next] != section.profile[next]) {
+        return std::unexpected("a room profile section must keep the window faces in place");
+      }
+    }
+  }
+  return {};
 }
 
 bool Contains(Span outer, Span inner) {
@@ -364,56 +416,41 @@ void AddSlabs(BlueprintGridPart& result, Slabs slabs, const building::primitives
   }
 }
 
-}  // namespace
-
-std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
-    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette, int max_block_cells,
-    GeneratedSlabRange* slabs) {
-  if (max_block_cells < 1) {
-    return std::unexpected("the block cell limit must be positive");
-  }
-  const auto grid = GraphGrid(graph);
-  if (!grid) {
-    return std::unexpected(grid.error());
-  }
-
-  const auto floor = palette.Find("Floor");
-  const auto lamp = palette.Find("Lamp");
-  const auto spawn = palette.Find("SpawnPoint");
-  if (!floor || !lamp || !spawn) {
-    return std::unexpected("the station palette needs Floor, Lamp and SpawnPoint");
-  }
-
+struct RoomLayout {
   std::vector<std::array<Side, 4>> walls;
   std::vector<std::optional<ProfiledRoom>> profiles;
+};
+
+std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, const PropertySchema& schema,
+                                                        int max_size_cells) {
+  RoomLayout layout;
+  auto& [walls, profiles] = layout;
   for (const Node& node : graph.nodes) {
-    if (node.box.size.minCoeff() < kMinRoomCells || node.box.size.maxCoeff() > palette.max_size_cells ||
-        node.box.origin.maxCoeff() > std::numeric_limits<int>::max() - palette.max_size_cells - 42) {
+    if (node.box.size.minCoeff() < kMinRoomCells || node.box.size.maxCoeff() > max_size_cells ||
+        node.box.origin.maxCoeff() > std::numeric_limits<int>::max() - max_size_cells - 42) {
       return std::unexpected(std::format("room '{}' has unsupported bounds", node.id));
     }
     if (auto checked = CheckProperties(schema.node, node.properties); !checked) {
       return std::unexpected(checked.error());
     }
     const int height = HeightOf(node, schema);
-    std::array sides {MakeSide(node, 0, false, height), MakeSide(node, 0, true, height),
-                      MakeSide(node, 1, false, height), MakeSide(node, 1, true, height)};
-    for (std::size_t i = 0; i < sides.size(); ++i) {
-      auto openings = RoomFeatureOpenings(node, 1 - sides[i].along, i % 2 != 0, height);
-      if (!openings) {
-        return std::unexpected(openings.error());
-      }
-      sides[i].openings = std::move(*openings);
+    auto sides = RoomSides(node, height);
+    if (!sides) {
+      return std::unexpected(sides.error());
     }
     if (node.features && node.features->gravity_route && node.features->gravity_route->profile) {
-      auto profile = MakeProfiledRoom(node, sides, height);
+      auto profile = MakeProfiledRoom(node, *sides, height);
       if (!profile) {
         return std::unexpected(profile.error());
+      }
+      if (auto checked = CheckRoomProfileSections(node, *profile, height); !checked) {
+        return std::unexpected(checked.error());
       }
       profiles.emplace_back(std::move(*profile));
     } else {
       profiles.emplace_back();
     }
-    walls.push_back(std::move(sides));
+    walls.push_back(std::move(*sides));
   }
   if (auto problems = Problems(graph, schema); !problems.empty()) {
     return std::unexpected(problems.front().message);
@@ -433,8 +470,11 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
         return std::unexpected("profile rooms only support connections at the ends");
       }
       const bool a_lower = a.box.origin[1 - axis] < b.box.origin[1 - axis];
-      Side* first = &walls[i][2 * axis + a_lower];
-      Side* second = &walls[j][2 * axis + !a_lower];
+      const auto first_side = static_cast<std::size_t>(2 * axis + a_lower);
+      const auto second_side = static_cast<std::size_t>(2 * axis + !a_lower);
+      SideLocation owner {i, first_side};
+      Side* first = &walls[i][first_side];
+      Side* second = &walls[j][second_side];
       const Span first_run = Inner(a.box, axis);
       const Span second_run = Inner(b.box, axis);
       if (!Contains(first_run, second_run) && !Contains(second_run, first_run)) {
@@ -443,10 +483,11 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
       if (!Contains(first_run, second_run) ||
           (first_run.Length() == second_run.Length() && first->wall.stick_a.length < second->wall.stick_a.length)) {
         std::swap(first, second);
+        owner = {j, second_side};
       }
       first->wall.stick_a.length = std::max(first->wall.stick_a.length, second->wall.stick_a.length);
       first->wall.stick_b.length = first->wall.stick_a.length;
-      second->hidden = true;
+      second->owner = owner;
       shared_sides.emplace(std::pair{i, j}, first);
     }
   }
@@ -458,7 +499,7 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
       return std::unexpected(std::format("passage '{}' has unknown room", edge.id));
     }
     const auto owner = shared_sides.find(std::minmax(*from, *to));
-    if (owner == shared_sides.end() || owner->second->hidden) {
+    if (owner == shared_sides.end() || owner->second->owner) {
       return std::unexpected(std::format("passage '{}' has no shared wall", edge.id));
     }
     if (auto checked = CheckProperties(schema.edge, edge.properties); !checked) {
@@ -466,7 +507,10 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
     }
     Side& side = *owner->second;
     const auto values = WithDefaults(schema.edge, edge.properties);
-    const auto& kind = std::get<std::string>(values.at("kind"));
+    const auto kind = OpeningKindOf(schema, edge);
+    if (!kind) {
+      return std::unexpected(std::format("unknown opening kind for '{}'", edge.id));
+    }
     const Span stretch = *Overlap(Inner(graph.nodes[*from].box, side.along), Inner(graph.nodes[*to].box, side.along));
     const int width = std::get<int>(values.at("width"));
     constexpr int kSideMargin = building::primitives::kMinSideSteps;
@@ -478,15 +522,14 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
     for (const auto room : {*from, *to}) {
       if (const auto& profile = profiles[room]; profile) {
         const int start = side.wall.node_a[side.along] + offset;
-        if (kind != "Passage" || !Contains(profile->floor, {start, start + width})) {
+        if (*kind != OpeningKind::kPassage || !Contains(profile->floor, {start, start + width})) {
           return std::unexpected(std::format("passage '{}' does not fit the profile floor", edge.id));
         }
       }
     }
-    const WallOpening opening {.kind = kind == "Window" ? OpeningKind::kWindow :
-                                       kind == "Door" ? OpeningKind::kDoor : OpeningKind::kPassage,
-                               .offset = offset, .width = width, .sill = kind == "Window" ? 4 : 0,
-                               .height = kind == "Window" ? 5 : 10};
+    const bool window = *kind == OpeningKind::kWindow;
+    const WallOpening opening {.kind = *kind, .offset = offset, .width = width,
+                               .sill = window ? 4 : 0, .height = window ? 5 : 10};
     for (const auto& other : side.openings) {
       if (Overlap({opening.offset - kSideMargin, opening.offset + opening.width + kSideMargin},
                   {other.offset - kSideMargin, other.offset + other.width + kSideMargin})) {
@@ -495,6 +538,106 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
     }
     side.openings.push_back(opening);
   }
+
+  return layout;
+}
+
+}  // namespace
+
+std::expected<ProfileRoomSurfaces, std::string> BuildProfileRoomPreview(
+    const ProfileRoomContext& context, const building::primitives::Palette& palette) {
+  const auto index = FindNode(context.graph, context.room_id);
+  if (!index) {
+    return std::unexpected("the profile room is no longer in the graph");
+  }
+  auto layout = ResolveRoomLayout(context.graph, context.schema, palette.max_size_cells);
+  if (!layout) {
+    return std::unexpected(layout.error());
+  }
+  const auto& profile = layout->profiles[*index];
+  if (!profile) {
+    return std::unexpected("the room has no route profile");
+  }
+  ProfileRoomSurfaces result;
+  BlueprintGridPart panels;
+  if (auto added = AppendProfileWalls(profile->route, palette, panels, profile->side_faces, &result.walls); !added) {
+    return std::unexpected(added.error());
+  }
+  std::optional<Span> run;
+  if (context.run) {
+    const auto& nodes = profile->route.nodes;
+    const auto first = std::ranges::find(nodes, (*context.run)[0], &RouteNode::id);
+    const auto last = std::ranges::find(nodes, (*context.run)[1], &RouteNode::id);
+    if (first == nodes.end() || last == nodes.end() || first >= last) {
+      return std::unexpected("invalid selected profile preview boundaries");
+    }
+    run = Span {static_cast<int>(std::lround(first->position[0] / station::kCellSize)),
+                static_cast<int>(std::lround(last->position[0] / station::kCellSize))};
+    std::erase_if(result.walls, [&](const auto& face) {
+      return std::ranges::any_of(face, [&](const auto& point) { return point.x() < run->low || point.x() > run->high; });
+    });
+  }
+  BlueprintGridPart wall_segments;
+  for (auto& side : layout->walls[*index]) {
+    Side& actual = side.owner ? layout->walls[side.owner->room][side.owner->side] : side;
+    if (auto added = AddWall(wall_segments, actual); !added) {
+      return std::unexpected(added.error());
+    }
+  }
+  const auto append_surface = [&](const WallGeometry& wall, const station::Block& block) {
+    Eigen::Vector3i top_a = wall.node_a;
+    Eigen::Vector3i top_b = wall.node_b;
+    top_a.z() += wall.stick_a.length;
+    top_b.z() += wall.stick_b.length;
+    std::array quad {wall.node_a, wall.node_b, top_b, top_a};
+    if (run) {
+      const int first = quad[0].x();
+      const int last = quad[1].x();
+      const bool outside = first == last ? (first < run->low || first > run->high)
+                                         : (last <= run->low || first >= run->high);
+      if (outside) {
+        return;
+      }
+      for (auto& point : quad) {
+        point.x() = std::clamp(point.x(), run->low, run->high);
+      }
+    }
+    auto& faces = block.spec.type_id == station::kGlassPanelPrimitiveId ? result.windows : result.walls;
+    faces.push_back({quad[0], quad[1], quad[2]});
+    faces.push_back({quad[0], quad[2], quad[3]});
+  };
+  for (std::size_t i = 0; i < wall_segments.walls.size(); ++i) {
+    if (auto added = building::primitives::OpeningPanels(wall_segments.walls[i], {}, wall_segments.openings[i],
+                                                        palette, append_surface); !added) {
+      return std::unexpected(added.error());
+    }
+  }
+  return result;
+}
+
+std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
+    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette, int max_block_cells,
+    GeneratedSlabRange* slabs) {
+  if (max_block_cells < 1) {
+    return std::unexpected("the block cell limit must be positive");
+  }
+  const auto grid = GraphGrid(graph);
+  if (!grid) {
+    return std::unexpected(grid.error());
+  }
+
+  const auto floor = palette.Find("Floor");
+  const auto lamp = palette.Find("Lamp");
+  const auto spawn = palette.Find("SpawnPoint");
+  if (!floor || !lamp || !spawn) {
+    return std::unexpected("the station palette needs Floor, Lamp and SpawnPoint");
+  }
+
+  auto layout = ResolveRoomLayout(graph, schema, palette.max_size_cells);
+  if (!layout) {
+    return std::unexpected(layout.error());
+  }
+  auto& [walls, profiles] = *layout;
 
   BlueprintGridPart result {.grid = *grid};
   Slabs floors;
@@ -533,7 +676,7 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
 
   for (auto& room : walls) {
     for (Side& side : room) {
-      if (side.hidden) {
+      if (side.owner) {
         continue;
       }
       if (const auto added = AddWall(result, side); !added) {

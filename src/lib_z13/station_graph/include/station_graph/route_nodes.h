@@ -17,6 +17,7 @@
 #pragma once
 
 #include <array>
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <span>
@@ -45,6 +46,15 @@ struct RouteLink {
   bool operator==(const RouteLink&) const = default;
 };
 
+struct RouteProfileSection {
+  std::vector<RouteLink> links;
+  double width {};
+  double height {};
+  std::vector<std::array<double, 2>> profile;
+
+  bool operator==(const RouteProfileSection&) const = default;
+};
+
 struct Route {
   std::string id;
   std::string name;
@@ -54,6 +64,7 @@ struct Route {
   double profile_height {};
   std::optional<std::vector<std::array<double, 2>>> profile;
   int lamp_count {};
+  std::optional<std::vector<RouteProfileSection>> profile_sections;
 
   bool operator==(const Route&) const = default;
 };

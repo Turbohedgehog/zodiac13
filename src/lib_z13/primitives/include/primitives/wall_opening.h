@@ -17,6 +17,7 @@
 #pragma once
 
 #include <expected>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -46,6 +47,6 @@ int WallHeightAt(const WallGeometry& wall, int steps, int step);
 // them (at either side of the opening), or a door with a sill.
 std::expected<std::vector<z13::station::Block>, std::string> OpeningPanels(
     const WallGeometry& wall, const WallEnds& ends, std::span<const z13::station::WallOpening> openings,
-    const Palette& palette);
+    const Palette& palette, const std::function<void(const WallGeometry&, const z13::station::Block&)>& on_panel = {});
 
 }  // namespace z13::building::primitives

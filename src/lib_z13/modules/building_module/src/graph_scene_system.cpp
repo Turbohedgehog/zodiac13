@@ -20,7 +20,9 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -30,11 +32,14 @@
 #include <lib_core/utils/flecs_utils.h>
 #include <lib_core/world/lifecycle.h>
 #include <primitives/palette.h>
+#include <primitives/placement.h>
+#include <primitives/station_assets.h>
 #include <primitives/wall_bend.h>
 #include <station_graph/graph_geometry.h>
 #include <station_graph/graph_json.h>
 #include <station_graph/graph_preview.h>
 #include <z13/components/gameplay/gameplay.h>
+#include <z13/components/gameplay/kinematic_body.h>
 #include <z13/components/gameplay/net.h>
 #include <z13/components/gameplay/player_parts.h>
 #include <z13/components/station/block_changes.h>
@@ -223,6 +228,154 @@ Status ValidateGraphCandidate(const graph::GraphSceneEdit& edit, const primitive
   return ValidateBlueprintGrids(scene->grids, palette, building);
 }
 
+bool OnlyProfileShapesChanged(const graph::Graph& original, const graph::Graph& candidate) {
+  if (original.nodes.size() != candidate.nodes.size()) {
+    return false;
+  }
+  auto expected = original;
+  for (std::size_t i = 0; i < expected.nodes.size(); ++i) {
+    auto& before = expected.nodes[i].features;
+    const auto& after = candidate.nodes[i].features;
+    const bool had_route = before && before->gravity_route;
+    const bool has_route = after && after->gravity_route;
+    if (had_route && has_route) {
+      before->gravity_route->profile = after->gravity_route->profile;
+      before->gravity_route->profile_sections = after->gravity_route->profile_sections;
+    }
+  }
+  return expected == candidate;
+}
+
+std::vector<station::Block> ChangedPanels(std::span<const station::Block> before,
+                                          std::span<const station::Block> after) {
+  const auto [first, other] = std::ranges::mismatch(before, after);
+  // Graph compilation emits blocks in stable order.
+  std::vector<station::Block> changed;
+  for (auto block = first; block != before.end(); ++block) {
+    if (std::find(other, after.end(), *block) == after.end()) {
+      changed.push_back(*block);
+    }
+  }
+  return changed;
+}
+
+Eigen::AlignedBox3f WorldBounds(const station::Block& block, const Eigen::Isometry3f& pose) {
+  const auto cells = primitives::OccupiedCells(block);
+  const Eigen::Vector3f half = cells.extent.cast<float>() * (station::kCellSize / 2.f);
+  const Eigen::Vector3f center = pose * (cells.min.cast<float>() * station::kCellSize + half);
+  const Eigen::Vector3f extent = pose.linear().cwiseAbs() * half;
+  return {center - extent, center + extent};
+}
+
+Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, const primitives::BlockPalette& palette,
+                        const BuildingTuning& building, const PhysicsTuning& physics) {
+  const auto* scene = world.try_get<station::StationGraphIdentity>();
+  const auto grid = station::MainGridData<station::Grid>(world);
+  const bool matching_scene = scene && scene->name == *edit.live_profile_scene &&
+                              scene->name == primitives::kGraphBuiltScene;
+  const bool active_station = grid && world.has<gameplay::Gameplay>() && world.has<station::StationMode>();
+  const bool online = world.has<net::ClientRole>() || world.has<net::ServerRole>();
+  if (!matching_scene || !active_station || online) {
+    return std::unexpected("live profile edits require a matching offline station scene");
+  }
+  if (!edit.previous || !OnlyProfileShapesChanged(*edit.previous, edit.graph)) {
+    return std::unexpected("close the scene before changing more than the route profile shape");
+  }
+  if (world.count<kinematic::KinematicBody>() != 0) {
+    return std::unexpected("live profiles require a scene without moving station geometry");
+  }
+  if (auto valid = ValidateGraphCandidate(edit, palette.palette, building); !valid) {
+    return valid;
+  }
+
+  graph::GeneratedSlabRange slabs;
+  auto before = graph::CompileStationGraph(*edit.previous, edit.schema, palette.palette, building.max_block_cells, &slabs);
+  const auto after = graph::BuildGraphBlueprint(edit.graph, edit.schema, palette.palette, building.max_block_cells);
+  const auto before_layout = graph::BuildGraphBlueprint(*edit.previous, edit.schema, palette.palette, building.max_block_cells);
+  if (!before || !after || !before_layout) {
+    return std::unexpected("could not prepare the old and new layouts for a live profile edit");
+  }
+  const bool same_grid = grid->get() == after->grid && before_layout->grid == after->grid;
+  const bool same_walls = before_layout->walls == after->walls && before_layout->openings == after->openings;
+  if (!same_grid || !same_walls) {
+    return std::unexpected("close the scene before changing the room walls or openings");
+  }
+  const auto removed = ChangedPanels(before_layout->blocks, after->blocks);
+  const auto added = ChangedPanels(after->blocks, before_layout->blocks);
+  const auto is_panel = [](const station::Block& block) {
+    return block.spec.type_id == station::kPanelPrimitiveId && block.spec.HasCorners();
+  };
+  if (!std::ranges::all_of(removed, is_panel) || !std::ranges::all_of(added, is_panel)) {
+    return std::unexpected("a live profile edit can only replace corridor panels");
+  }
+  const auto wall_panels = BlueprintPanels(before->main.walls, palette.palette, building, before->main.openings);
+  if (!wall_panels) {
+    return std::unexpected(wall_panels.error());
+  }
+  ClipGraphSlabs(before->main, slabs, *wall_panels, palette.palette);
+  const auto pose = station::GridToWorld(grid->get());
+  std::vector<Eigen::AlignedBox3f> affected;
+  for (const auto blocks : {std::span(removed), std::span(added)}) {
+    for (const auto& block : blocks) {
+      affected.push_back(WorldBounds(block, pose));
+    }
+  }
+  const auto touches = [&](const Eigen::AlignedBox3f& box) {
+    return std::ranges::any_of(affected, [&](const auto& change) { return change.intersects(box); });
+  };
+  std::vector<flecs::entity> matching(removed.size());
+  bool obstructed = false;
+  std::map<station::GridId, Eigen::Isometry3f> poses;
+  world.query<const station::Grid>().each([&](const station::Grid& part) {
+    poses.emplace(part.id, station::GridToWorld(part));
+  });
+  world.query<const station::Block>().each([&](flecs::entity entity, const station::Block& block) {
+    if (block.grid == grid->get().id) {
+      const auto old = std::ranges::find(removed, block);
+      if (old != removed.end()) {
+        auto& match = matching[static_cast<std::size_t>(old - removed.begin())];
+        obstructed |= match.is_valid();
+        match = entity;
+      } else if (touches(WorldBounds(block, pose))) {
+        const bool known = std::ranges::find(before->main.blocks, block) != before->main.blocks.end() ||
+                           std::ranges::find(*wall_panels, block) != wall_panels->end();
+        obstructed |= !known;
+      }
+    } else {
+      const auto part = poses.find(block.grid);
+      if (part != poses.end()) {
+        obstructed |= touches(WorldBounds(block, part->second));
+      } else {
+        obstructed = true;
+      }
+    }
+  });
+  if (obstructed || std::ranges::any_of(matching, [](auto entity) { return !entity.is_valid(); })) {
+    return std::unexpected("the open scene no longer matches the corridor panels");
+  }
+  const LiveProfileChange change {.removed = matching, .added = added, .affected = affected, .gravity = before->gravity};
+  const auto placements = PlanLiveProfilePlacements(world, edit, change, palette.palette, physics);
+  if (!placements) {
+    return std::unexpected(placements.error());
+  }
+  for (std::size_t i = 0; i < matching.size(); ++i) {
+    station::DestroyBlock(matching[i], removed[i]);
+  }
+  gameplay::SpawnNamer namer(StampNow(world, gameplay::kSceneSpawner));
+  for (const auto& block : added) {
+    auto name = namer.NextName("ProfilePanel");
+    while (world.lookup(name.c_str()).is_valid()) {
+      name = namer.NextName("ProfilePanel");
+    }
+    CreateBlock(world, name, block, palette.palette, building);
+  }
+  for (const auto& [player, transform] : *placements) {
+    player.set(transform);
+    player.set(gameplay::PlayerMotion {});
+  }
+  return {};
+}
+
 void AppendGravityPreview(const graph::Node& room, int height, std::vector<graph::GraphPreview::Segment>& arrows) {
   std::vector<primitives::BlueprintGravityZone> zones;
   if (!graph::AppendRoomGravity(room, height, zones) || zones.empty()) {
@@ -308,6 +461,15 @@ void RegisterGraphSceneSystem(flecs::world& world) {
     w.observer<graph::ProfilePreview, const primitives::BlockPalette>("GraphSceneSystem::ProfilePreview")
         .event<graph::ProfilePreview>()
         .each([](graph::ProfilePreview& preview, const primitives::BlockPalette& palette) {
+          if (preview.room) {
+            auto fitted = graph::BuildProfileRoomPreview(*preview.room, palette.palette);
+            if (fitted) {
+              preview.faces = std::move(fitted->walls);
+              preview.windows = std::move(fitted->windows);
+              return;
+            }
+            preview.fit_error = std::move(fitted.error());
+          }
           primitives::BlueprintGridPart part;
           std::vector<graph::ProfileFace> faces;
           if (auto built = graph::AppendProfileWalls(preview.route, palette.palette, part, {}, &faces); !built) {
@@ -323,8 +485,13 @@ void RegisterGraphSceneSystem(flecs::world& world) {
                  const BuildingTuning& building, const PhysicsTuning& physics) {
           auto world = entity.world();
           const z13::ImmediateScope immediate(world);
-          edit.result = edit.validate_only ? ValidateGraphCandidate(edit, palette.palette, building)
-                                           : ApplyGraph(world, edit, palette.palette, building, physics);
+          if (edit.validate_only) {
+            edit.result = ValidateGraphCandidate(edit, palette.palette, building);
+          } else if (edit.live_profile_scene) {
+            edit.result = ApplyLiveProfile(world, edit, palette, building, physics);
+          } else {
+            edit.result = ApplyGraph(world, edit, palette.palette, building, physics);
+          }
         });
   });
 }

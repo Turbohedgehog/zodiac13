@@ -36,6 +36,8 @@ struct WallGeometry {
   z13::station::WallStick stick_b;
   int thickness {};
   z13::station::WallDiagonal diagonal {};
+
+  bool operator==(const WallGeometry&) const = default;
 };
 
 // The axes of a stick axis's plane (the lower first) and which carries the panel's run (the

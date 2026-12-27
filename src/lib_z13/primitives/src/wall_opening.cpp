@@ -123,7 +123,7 @@ int WallHeightAt(const WallGeometry& wall, int steps, int step) {
 
 std::expected<std::vector<Block>, std::string> OpeningPanels(
     const WallGeometry& wall, const WallEnds& ends, std::span<const WallOpening> openings,
-    const Palette& palette) {
+    const Palette& palette, const std::function<void(const WallGeometry&, const Block&)>& on_panel) {
   const int steps = WallSteps(wall);
   if (steps == 0) {
     return std::unexpected(std::string {"the wall's nodes coincide in its plane"});
@@ -170,6 +170,9 @@ std::expected<std::vector<Block>, std::string> OpeningPanels(
       block->spec.type_id = z13::station::kDoorPanelPrimitiveId;
     }
     blocks.push_back(*block);
+    if (on_panel) {
+      on_panel(piece, *block);
+    }
   }
   return blocks;
 }

@@ -35,6 +35,7 @@
 #include <lib_core/utils/asset_source.h>
 #include <lib_core/utils/flecs_utils.h>
 #include <lib_core/utils/status.h>
+#include <primitives/station_assets.h>
 #include <z13/components/editor/editor_camera.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/gameplay/gameplay.h>
@@ -265,8 +266,10 @@ z13::Status RequestGraphEdit(flecs::world world, graph::GraphSceneEdit edit) {
 }
 
 z13::Status ApplyGraph(flecs::world world, const graph::GraphEditor& editor,
-                       std::optional<graph::Graph> previous = std::nullopt) {
-  return RequestGraphEdit(world, {.graph = editor.graph(), .previous = std::move(previous), .schema = editor.schema()});
+                       std::optional<graph::Graph> previous = std::nullopt,
+                       std::optional<std::string> live_profile_scene = std::nullopt) {
+  return RequestGraphEdit(world, {.graph = editor.graph(), .previous = std::move(previous), .schema = editor.schema(),
+                                  .live_profile_scene = std::move(live_profile_scene)});
 }
 
 // Runs `edit` on the loaded editor and answers the graph's size, or the reason the edit was refused.
@@ -287,7 +290,9 @@ void Edited(flecs::world world, Reply& reply, Edit&& edit) {
       return;
     }
     if (candidate.graph() != current.graph()) {
-      if (const auto applied = ApplyGraph(world, candidate, current.graph()); !applied) {
+      const auto& state = world.get<EditorGraph>();
+      const auto scene = state.live_profile_edits ? std::optional(state.source_name) : std::nullopt;
+      if (const auto applied = ApplyGraph(world, candidate, current.graph(), scene); !applied) {
         reply.Fail(applied.error());
         return;
       }
@@ -339,13 +344,42 @@ void CloseProfile(EditorGraph& state) {
   }
 }
 
+graph::RouteProfileSection ProfileEdit(const ProfileDraft& draft) {
+  const auto& route = draft.preview.route;
+  return {.links = draft.complete_route_selected ? std::vector<graph::RouteLink> {} : draft.selected_links,
+          .width = route.profile_width, .height = route.profile_height, .profile = *route.profile};
+}
+
+void RestoreSelectedProfile(ProfileDraft& draft) {
+  auto& route = draft.preview.route;
+  const auto& saved = *draft.original_room.features->gravity_route;
+  if (saved.profile_sections) {
+    const auto& sections = *saved.profile_sections;
+    const auto selected = std::ranges::find(sections, draft.selected_links, &graph::RouteProfileSection::links);
+    if (selected != sections.end()) {
+      route.profile_width = selected->width;
+      route.profile_height = selected->height;
+      route.profile = selected->profile;
+      draft.manual_profile = *route.profile;
+      return;
+    }
+  }
+  route.profile_width = saved.profile_width;
+  route.profile_height = saved.profile_height;
+  route.profile = saved.profile;
+  draft.manual_profile = *route.profile;
+}
+
 void UpdateProfile(flecs::world world, EditorGraph& state) {
   auto& draft = *state.profile_draft;
   draft.apply_error.clear();
+  draft.preview.fit_error.clear();
+  draft.preview.windows.clear();
   auto selected = graph::SelectRoute(draft.preview.route, draft.start, static_cast<std::size_t>(draft.link_count),
                                     draft.choices);
   draft.branches = std::move(selected.branches);
   draft.selected_route_cells.clear();
+  draft.selected_links.clear();
   draft.complete_route_selected = false;
   ++state.revision;
   if (!selected.error.empty()) {
@@ -358,10 +392,38 @@ void UpdateProfile(flecs::world world, EditorGraph& state) {
   const auto& source = draft.preview.route;
   draft.complete_route_selected = selected.route.links == source.links &&
                                  selected.route.nodes.size() == source.nodes.size();
+  draft.selected_links = selected.route.links;
+  if (std::exchange(draft.restore_selected_profile, false)) {
+    RestoreSelectedProfile(draft);
+    selected.route.profile_width = source.profile_width;
+    selected.route.profile_height = source.profile_height;
+    selected.route.profile = source.profile;
+  }
   const z13::ImmediateScope immediate(world);
-  const auto request = world.entity().set(graph::ProfilePreview {.route = std::move(selected.route)});
+  selected.route.profile_sections.reset();
+  graph::ProfilePreview preview {.route = std::move(selected.route)};
+  const auto& editor = *state.editor;
+  const auto index = graph::FindNode(editor.graph(), draft.original_room.id);
+  if (!index || editor.graph().nodes[*index] != draft.original_room) {
+    preview.fit_error = "the room changed while the profile was open; reopen the draft";
+  } else {
+    graph::GraphEditor candidate(editor.graph(), editor.schema());
+    if (auto edit = candidate.ApplyRoomRouteProfile(draft.original_room.id, ProfileEdit(draft)); !edit) {
+      preview.fit_error = std::move(edit.error());
+    } else {
+      preview.room = graph::ProfileRoomContext {.graph = candidate.graph(), .schema = candidate.schema(),
+                                                .room_id = draft.original_room.id};
+      if (!draft.complete_route_selected) {
+        preview.room->run = std::array {draft.selected_links.front().from, draft.selected_links.back().to};
+      }
+    }
+  }
+  const auto request = world.entity().set(std::move(preview));
   world.event<graph::ProfilePreview>().id<graph::ProfilePreview>().entity(request).emit();
-  draft.preview.faces = std::move(request.get_mut<graph::ProfilePreview>().faces);
+  auto& result = request.get_mut<graph::ProfilePreview>();
+  draft.preview.faces = std::move(result.faces);
+  draft.preview.fit_error = std::move(result.fit_error);
+  draft.preview.windows = std::move(result.windows);
   request.destruct();
 }
 
@@ -438,6 +500,7 @@ z13::Status SetProfileStart(ProfileDraft& draft, const EditorProfileStartCommand
     return std::unexpected("unknown route node");
   }
   draft.start = command.id;
+  draft.restore_selected_profile = draft.preset == kOriginalProfile;
   return {};
 }
 
@@ -446,6 +509,7 @@ z13::Status SetProfileLinks(ProfileDraft& draft, const EditorProfileLinksCommand
     return std::unexpected("select at least one route link");
   }
   draft.link_count = command.count;
+  draft.restore_selected_profile = draft.preset == kOriginalProfile;
   return {};
 }
 
@@ -461,6 +525,7 @@ z13::Status SetProfileBranch(ProfileDraft& draft, const EditorProfileBranchComma
   } else {
     choice->to = command.to;
   }
+  draft.restore_selected_profile = draft.preset == kOriginalProfile;
   return {};
 }
 
@@ -490,7 +555,7 @@ z13::Status SetProfilePreset(ProfileDraft& draft, const EditorProfilePresetComma
                {kHalfExtent, kChamfer}, {kChamfer, kHalfExtent}, {-kChamfer, kHalfExtent},
                {-kHalfExtent, kChamfer}, {-kHalfExtent, -kChamfer}};
   } else {
-    profile = *draft.original_room.features->gravity_route->profile;
+    draft.restore_selected_profile = true;
   }
   draft.manual_profile = profile;
   draft.preset = *selected;
@@ -573,30 +638,48 @@ z13::Status CommitProfile(flecs::world world, EditorGraph& state, const ProfileD
     return std::unexpected(draft.preview.faces.error());
   }
   const auto grid = z13::station::MainGridEntity(world);
-  if (grid.is_valid() && grid.id() == state.applied_grid) {
-    return std::unexpected("close the live graph scene before applying this profile to the graph");
-  }
-  if (!draft.complete_route_selected) {
-    return std::unexpected(std::string(kCompleteProfileRouteRequired));
-  }
-  const auto& source = draft.preview.route;
   auto& editor = *state.editor;
   const auto index = graph::FindNode(editor.graph(), draft.original_room.id);
   if (!index || editor.graph().nodes[*index] != draft.original_room) {
     return std::unexpected("the room changed while the profile was open; reopen the draft");
   }
+  if (!draft.preview.fit_error.empty()) {
+    return std::unexpected(draft.preview.fit_error);
+  }
 
   auto candidate = editor;
-  if (auto changed = candidate.SetRoomRouteProfile(draft.original_room.id, source.profile_width,
-                                                   source.profile_height, *source.profile); !changed) {
+  if (auto changed = candidate.ApplyRoomRouteProfile(draft.original_room.id, ProfileEdit(draft)); !changed) {
     return changed;
   }
   if (candidate.graph() == editor.graph()) {
     return {};
   }
-  if (auto validated = RequestGraphEdit(world, {.graph = candidate.graph(), .schema = candidate.schema(),
-                                                .validate_only = true}); !validated) {
-    return validated;
+  const auto* scene = world.try_get<z13::station::StationGraphIdentity>();
+  const bool matching_scene = scene && scene->name == z13::building::primitives::kGraphBuiltScene &&
+                              scene->name == state.source_name;
+  if (matching_scene && grid.is_valid() && world.has<z13::gameplay::Gameplay>()) {
+    if (grid.id() != state.applied_grid || !state.live_profile_edits) {
+      const auto& assets = world.get<z13::Assets>().source;
+      const auto baseline = assets.ReadAsset(graph::GraphFile(state.source_name)).and_then([](const std::string& json) {
+        return graph::ParseGraph(json);
+      });
+      if (!baseline || *baseline != editor.graph()) {
+        return std::unexpected("reload the station graph before applying a profile to the open scene");
+      }
+    }
+    if (auto applied = ApplyGraph(world, candidate, editor.graph(), scene->name); !applied) {
+      return applied;
+    }
+    state.applied_grid = grid.id();
+    state.live_profile_edits = true;
+  } else {
+    if (grid.is_valid() && grid.id() == state.applied_grid) {
+      return std::unexpected("the active station graph does not match this profile");
+    }
+    if (auto validated = RequestGraphEdit(world, {.graph = candidate.graph(), .schema = candidate.schema(),
+                                                  .validate_only = true}); !validated) {
+      return validated;
+    }
   }
   editor = std::move(candidate);
   return {};
@@ -639,6 +722,7 @@ void Load(flecs::world world, const EditorLoadCommand& request, ReplyOf<EditorLo
   state.profile_draft.reset();
   ++state.revision;
   state.applied_grid = 0;
+  state.live_profile_edits = false;
   state.source_name = request.name;
   reply.Succeed(summary);
 }
@@ -801,7 +885,12 @@ void RegisterEditorCommandSystems(flecs::world world) {
       world, "EditorCommands::ProfileApply",
       [](auto& builder) {
         builder.immediate();
-        builder.template write<EditorGraph>().template read<z13::editor::EditorView>().template read<z13::station::Grid>();
+        builder.template write<EditorGraph>()
+            .template read<z13::editor::EditorView>()
+            .template read<z13::station::Grid>()
+            .template read<z13::station::StationGraphIdentity>()
+            .template read<z13::gameplay::Gameplay>()
+            .template read<z13::Assets>();
       },
       [](flecs::iter& it, size_t, const EditorProfileApplyCommand&, ReplyOf<EditorProfileApplyCommand>& reply) {
         ApplyProfile(it.world(), reply);
@@ -837,6 +926,7 @@ void RegisterEditorCommandSystems(flecs::world world) {
           return;
         }
         it.world().get_mut<EditorGraph>().applied_grid = z13::station::MainGridEntity(it.world()).id();
+        it.world().get_mut<EditorGraph>().live_profile_edits = false;
         reply.Succeed(SummaryOf(editor->get().graph()));
       });
   CommandSystem<EditorGraphOverlayCommand>(

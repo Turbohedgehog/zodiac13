@@ -20,9 +20,11 @@
 #include <cmath>
 #include <format>
 #include <set>
+#include <utility>
 
 #include <graph_frames/gravity_field.h>
 #include <lib_core/utils/math.h>
+#include <primitives/geometry.h>
 #include <primitives/palette.h>
 #include <primitives/placement.h>
 #include <primitives_generated.h>
@@ -30,6 +32,9 @@
 #include <z13/components/gameplay/player.h>
 #include <z13/components/gameplay/player_parts.h>
 #include <z13/components/station/grid_pose.h>
+#include <z13/components/station/door.h>
+#include <z13/components/utility/gravity.h>
+#include <rooms/room_cache.h>
 
 namespace z13::building {
 namespace {
@@ -146,8 +151,8 @@ std::set<std::string> ConnectedRooms(const graph::Graph& graph, const graph::Pro
       if (edge.from != room && edge.to != room) {
         continue;
       }
-      const auto values = graph::WithDefaults(schema.edge, edge.properties);
-      if (std::get<std::string>(values.at("kind")) == "Window") {
+      const auto kind = graph::OpeningKindOf(schema, edge);
+      if (!kind || *kind == station::OpeningKind::kWindow) {
         continue;
       }
       const auto& other = edge.from == room ? edge.to : edge.from;
@@ -191,7 +196,315 @@ std::optional<Eigen::Vector3f> PlacePlayer(const graph::GraphSceneEdit& edit, co
   return nearest;
 }
 
+constexpr float kStandingSkin = 1e-3f;
+
+struct PlacementSolid {
+  Eigen::AlignedBox3f bounds;
+  std::vector<Eigen::Hyperplane<float, 3>> planes;
+};
+
+struct PlacementHit {
+  float fraction {};
+  Eigen::Vector3f normal = Eigen::Vector3f::Zero();
+};
+
+std::optional<PlacementHit> TraceSolid(const PlacementSolid& solid, const Eigen::Vector3f& start,
+                                       const Eigen::Vector3f& motion, float radius) {
+  PlacementHit entry;
+  float exit = 1.f;
+  for (const auto& plane : solid.planes) {
+    const float offset = plane.signedDistance(start) - radius;
+    const float slope = plane.normal().dot(motion);
+    if (std::abs(slope) <= math::kEpsilon) {
+      if (offset > 0.f) {
+        return std::nullopt;
+      }
+      continue;
+    }
+    const float fraction = -offset / slope;
+    if (slope < 0.f && fraction > entry.fraction) {
+      entry = {fraction, plane.normal()};
+    } else if (slope > 0.f) {
+      exit = std::min(exit, fraction);
+    }
+    if (entry.fraction > exit) {
+      return std::nullopt;
+    }
+  }
+  return entry;
+}
+
+void AddPlacementSolids(std::vector<PlacementSolid>& output, const station::Block& block,
+                        const station::GridPoses& poses, const primitives::Palette& palette, bool door_blocks) {
+  const Eigen::Isometry3f pose =
+      station::PoseOfGrid(poses, block.grid) * primitives::WorldPose(primitives::PoseOf(block), kCellSize);
+  for (auto solid : primitives::BlockSolids(std::cref(palette), primitives::ShapeKeyOf(block.spec))) {
+    if (solid.role == primitives::PartRole::kDoorLeaf && !door_blocks) {
+      continue;
+    }
+    PlacementSolid hull;
+    for (auto& vertex : solid.vertices) {
+      vertex = pose * (vertex * kCellSize);
+      hull.bounds.extend(vertex);
+    }
+    for (const auto& face : solid.faces) {
+      if (face.size() < 3) {
+        continue;
+      }
+      const auto& origin = solid.vertices[face.front()];
+      Eigen::Vector3f normal = Eigen::Vector3f::Zero();
+      for (std::size_t i = 1; i + 1 < face.size(); ++i) {
+        normal += (solid.vertices[face[i]] - origin).cross(solid.vertices[face[i + 1]] - origin);
+      }
+      if (normal.norm() > math::kEpsilon) {
+        hull.planes.emplace_back(normal.normalized(), origin);
+      }
+    }
+    if (!hull.planes.empty()) {
+      output.push_back(std::move(hull));
+    }
+  }
+}
+
+struct LivePlacementSpace {
+  Eigen::Isometry3f pose;
+  std::vector<PlacementSolid> solids;
+  std::vector<graph_frames::Frame> frames;
+  std::vector<ReservedPosition> reserved;
+  const station::rooms::RoomCache* room_cache {};
+  bool ordinary_gravity {};
+};
+
+std::optional<Eigen::Vector3f> LiveUp(const LivePlacementSpace& space, const Eigen::Vector3f& position) {
+  const auto sample = graph_frames::Sample(space.frames, position.cast<double>());
+  if (std::ranges::any_of(sample.weights, [](double weight) { return weight > 0.; })) {
+    if (const auto up = graph_frames::Up(sample)) {
+      return Eigen::Vector3f(up->cast<float>());
+    }
+    return std::nullopt;
+  }
+  if (space.ordinary_gravity && space.room_cache) {
+    if (const auto rooms = space.room_cache->Current()) {
+      const Eigen::Vector3i cell = (position / kCellSize).array().floor().cast<int>();
+      const auto room = rooms->get().RoomAt(cell);
+      if (room && *room != station::rooms::kVacuumRoom) {
+        return Eigen::Vector3f(space.pose.linear().col(2));
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<Eigen::Vector3f> SupportedHead(const LivePlacementSpace& space,
+                                             std::span<const PlacementSolid* const> solids, const Eigen::Vector3f& seed,
+                                             float reach, float radius, const PhysicsTuning& tuning) {
+  const auto up = LiveUp(space, seed);
+  if (!up) {
+    return std::nullopt;
+  }
+  const Eigen::Vector3f down = -*up * reach;
+  const Eigen::Vector3f end = seed + down;
+  const Eigen::AlignedBox3f ray(seed.cwiseMin(end), seed.cwiseMax(end));
+  std::optional<PlacementHit> floor;
+  for (const auto* solid : solids) {
+    if (!solid->bounds.intersects(ray)) {
+      continue;
+    }
+    const auto hit = TraceSolid(*solid, seed, down, 0.f);
+    if (!hit) {
+      continue;
+    }
+    if (!floor || std::pair {hit->fraction, hit->normal.dot(*up)} <
+                      std::pair {floor->fraction, floor->normal.dot(*up)}) {
+      floor = hit;
+    }
+  }
+  constexpr float kMinSupportAlignment = 0.5f;
+  if (!floor) {
+    return std::nullopt;
+  }
+  const float alignment = floor->normal.dot(*up);
+  if (alignment < kMinSupportAlignment) {
+    return std::nullopt;
+  }
+  const float foothold = (radius + kStandingSkin) / alignment;
+  const Eigen::Vector3f lower = seed + down * floor->fraction + *up * foothold;
+  const Eigen::Vector3f head = lower + *up * (tuning.eye_height - radius);
+  const auto head_up = LiveUp(space, head);
+  if (!head_up || !head_up->isApprox(*up, kStandingSkin)) {
+    return std::nullopt;
+  }
+  const Eigen::Vector3f padding = Eigen::Vector3f::Constant(radius);
+  const Eigen::AlignedBox3f body(head.cwiseMin(lower) - padding, head.cwiseMax(lower) + padding);
+  const bool blocked = std::ranges::any_of(solids, [&](const PlacementSolid* solid) {
+    return solid->bounds.intersects(body) && TraceSolid(*solid, lower, head - lower, radius).has_value();
+  });
+  const bool reserved = std::ranges::any_of(space.reserved, [&](const ReservedPosition& other) {
+    const float clearance = tuning.eye_height + radius + other.radius;
+    return (head - other.head).squaredNorm() < clearance * clearance;
+  });
+  return blocked || reserved ? std::nullopt : std::optional(head);
+}
+
+std::optional<Eigen::Vector3f> LivePositionInRoom(const graph::Node& room, const graph::PropertySchema& schema,
+                                                 const Eigen::Vector3f& head,
+                                                 float radius, const PhysicsTuning& tuning,
+                                                 const LivePlacementSpace& space) {
+  const auto bounds = graph::CellsOfRoom(room, schema);
+  const Eigen::Vector3i first = bounds.min + Eigen::Vector3i::Ones();
+  const Eigen::Vector3i last = bounds.min + bounds.extent - Eigen::Vector3i::Ones();
+  const Eigen::Vector3f low = first.cast<float>() * kCellSize;
+  const Eigen::Vector3f high = last.cast<float>() * kCellSize;
+  const float reach = (high - low).norm();
+  const auto inverse = space.pose.inverse();
+  const Eigen::Vector3f middle = (low + high) / 2.f;
+  const Eigen::Vector3f center = space.pose * middle;
+  const Eigen::Vector3f extent = space.pose.linear().cwiseAbs() * ((high - low) / 2.f) +
+                                 Eigen::Vector3f::Constant(tuning.eye_height + radius);
+  const Eigen::AlignedBox3f nearby(center - extent, center + extent);
+  std::vector<const PlacementSolid*> solids;
+  for (const auto& solid : space.solids) {
+    if (solid.bounds.intersects(nearby)) {
+      solids.push_back(&solid);
+    }
+  }
+  const auto place = [&](const Eigen::Vector3f& seed) -> std::optional<Eigen::Vector3f> {
+    const auto candidate = SupportedHead(space, solids, seed, reach, radius, tuning);
+    if (candidate) {
+      const Eigen::Vector3f local = inverse * *candidate;
+      if ((local.array() >= low.array()).all() && (local.array() <= high.array()).all()) {
+        return candidate;
+      }
+    }
+    return std::nullopt;
+  };
+  std::optional<Eigen::Vector3f> best;
+  const auto try_seed = [&](const Eigen::Vector3f& seed) {
+    if (const auto candidate = place(space.pose * seed);
+        candidate && (!best || (*candidate - head).squaredNorm() < (*best - head).squaredNorm())) {
+      best = candidate;
+    }
+  };
+  const Eigen::Vector3f local_head = inverse * head;
+  try_seed(local_head.cwiseMax(low).cwiseMin(high));
+  if (best && (*best - head).norm() <= kStandingSkin) {
+    return best;
+  }
+  // Sample both midplanes: the route's floor can become a side wall as gravity turns.
+  constexpr float kCellCenter = 0.5f;
+  for (int x = first.x(); x < last.x(); ++x) {
+    const float along = (x + kCellCenter) * kCellSize;
+    for (int y = first.y(); y < last.y(); ++y) {
+      try_seed({along, (y + kCellCenter) * kCellSize, middle.z()});
+    }
+    for (int z = first.z(); z < last.z(); ++z) {
+      try_seed({along, middle.y(), (z + kCellCenter) * kCellSize});
+    }
+  }
+  return best;
+}
+
 }  // namespace
+
+std::expected<std::vector<GraphPlayerPlacement>, std::string> PlanLiveProfilePlacements(
+    flecs::world world, const graph::GraphSceneEdit& edit, const LiveProfileChange& change,
+    const primitives::Palette& palette, const PhysicsTuning& tuning) {
+  const auto grid = station::MainGridEntity(world);
+  if (!grid.is_valid() || !std::isfinite(tuning.eye_height) || tuning.eye_height <= 0.f) {
+    return std::unexpected("live profile placement needs a main grid and positive eye height");
+  }
+  LivePlacementSpace space {.pose = station::GridToWorld(grid.get<station::Grid>()),
+                            .room_cache = grid.try_get<station::rooms::RoomCache>()};
+  const auto* sources = world.try_get<gravity::GravitySources>();
+  space.ordinary_gravity = sources && sources->list.empty() && tuning.gravity > 0.f;
+  std::vector<PlayerPosition> affected;
+  std::optional<uint32_t> invalid;
+  world.query<const gameplay::Player, const gameplay::PlayerCollider*, const Eigen::Matrix4f*>()
+      .each([&](flecs::entity entity, const gameplay::Player& player, const gameplay::PlayerCollider* collider,
+                const Eigen::Matrix4f* transform) {
+        const bool valid_radius = collider && std::isfinite(collider->radius) &&
+                                  collider->radius > 0.f;
+        const bool valid_collider = valid_radius && collider->radius < tuning.eye_height;
+        const bool valid_transform = transform && transform->allFinite();
+        if (!valid_collider || !valid_transform) {
+          invalid = std::min(invalid.value_or(player.id), player.id);
+          return;
+        }
+        const Eigen::Vector3f head = math::ExtractTranslation(*transform);
+        const float reach = tuning.eye_height + collider->radius;
+        const Eigen::Vector3f extent = Eigen::Vector3f::Constant(reach + kCellSize);
+        const Eigen::AlignedBox3f bounds(head - extent, head + extent);
+        if (std::ranges::any_of(change.affected, [&](const auto& box) { return box.intersects(bounds); })) {
+          affected.push_back({entity, player.id, collider->radius, *transform});
+        } else {
+          space.reserved.push_back({head, reach});
+        }
+      });
+  if (invalid) {
+    return std::unexpected(std::format("invalid collider or position for player {}", *invalid));
+  }
+  if (affected.empty()) {
+    return std::vector<GraphPlayerPlacement> {};
+  }
+  if (!sources || !sources->list.empty()) {
+    return std::unexpected("cannot plan a safe player position with generator-dependent gravity");
+  }
+  for (const auto& zone : change.gravity) {
+    auto frame = graph_frames::FrameOfZone(zone.zone);
+    frame.footprint = zone.footprint;
+    space.frames.push_back(std::move(frame));
+  }
+  const auto poses = station::PosesOf(world.query<const station::Grid>());
+  world.query<const station::Block>().each([&](flecs::entity entity, const station::Block& block) {
+    if (std::ranges::find(change.removed, entity) == change.removed.end()) {
+      const auto* door = entity.try_get<station::DoorState>();
+      AddPlacementSolids(space.solids, block, poses, palette, door && door->leaf_blocks);
+    }
+  });
+  for (const auto& block : change.added) {
+    AddPlacementSolids(space.solids, block, poses, palette, false);
+  }
+  std::ranges::sort(affected, {}, &PlayerPosition::id);
+  std::vector<GraphPlayerPlacement> result;
+  for (const auto& player : affected) {
+    const Eigen::Vector3f head = math::ExtractTranslation(player.transform);
+    const auto current = RoomAt(edit.graph, edit.schema, space.pose.inverse() * head);
+    std::optional<Eigen::Vector3f> position;
+    if (current) {
+      const auto index = graph::FindNode(edit.graph, *current);
+      position = LivePositionInRoom(edit.graph.nodes[*index], edit.schema, head, player.radius, tuning, space);
+      if (!position) {
+        for (const auto& edge : edit.graph.edges) {
+          if (edge.from != *current && edge.to != *current) {
+            continue;
+          }
+          if (graph::OpeningKindOf(edit.schema, edge) != station::OpeningKind::kPassage) {
+            continue;
+          }
+          const auto& other = edge.from == *current ? edge.to : edge.from;
+          const auto neighbor = graph::FindNode(edit.graph, other);
+          if (neighbor) {
+            const auto candidate = LivePositionInRoom(edit.graph.nodes[*neighbor], edit.schema, head, player.radius,
+                                                      tuning, space);
+            if (candidate && (!position || (*candidate - head).squaredNorm() < (*position - head).squaredNorm())) {
+              position = candidate;
+            }
+          }
+        }
+      }
+    }
+    if (!position) {
+      return std::unexpected(std::format("no safe floor position for player {}", player.id));
+    }
+    space.reserved.push_back({*position, tuning.eye_height + player.radius});
+    if (!position->isApprox(head, math::kEpsilon)) {
+      Eigen::Matrix4f transform = player.transform;
+      math::SetTranslation(*position, transform);
+      result.push_back({player.entity, transform});
+    }
+  }
+  return result;
+}
 
 std::expected<std::vector<GraphPlayerPlacement>, std::string> PlanGraphPlayerPlacements(
     flecs::world world, const graph::GraphSceneEdit& edit, const primitives::BlueprintGridPart& blueprint,
