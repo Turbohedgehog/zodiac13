@@ -19,9 +19,12 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 
 #include <Eigen/Geometry>
@@ -167,6 +170,82 @@ Eigen::Vector3d Angles(const Eigen::Matrix3d& rotation) {
 }
 
 }  // namespace
+
+z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
+                               building::primitives::BlueprintGridPart& part) {
+  using building::primitives::Triangle;
+  using Slice = std::vector<Eigen::Vector3i>;
+  if (route.profile.size() < 3 || route.links.empty()) {
+    return std::unexpected("a profile wall needs a polygon and at least one route link");
+  }
+  const Eigen::Vector2d dimensions {route.profile_width, route.profile_height};
+  if (!dimensions.allFinite() || (dimensions.array() <= 0.0).any()) {
+    return std::unexpected("invalid profile dimensions");
+  }
+  double area_twice = 0.0;
+  for (std::size_t i = 0; i < route.profile.size(); ++i) {
+    const auto& a = route.profile[i];
+    const auto& b = route.profile[(i + 1) % route.profile.size()];
+    area_twice += a[0] * b[1] - a[1] * b[0];
+  }
+  if (!std::isfinite(area_twice) || std::abs(area_twice) <= kTolerance) {
+    return std::unexpected("invalid profile area");
+  }
+
+  std::unordered_map<std::string_view, Slice> slices;
+  for (const auto& node : route.nodes) {
+    const RoutePose pose = PoseOf(node);
+    Slice slice;
+    slice.reserve(route.profile.size());
+    for (const auto& point : route.profile) {
+      const Eigen::Vector3d offset {0.0, point[0] * dimensions.x(), point[1] * dimensions.y()};
+      const Eigen::Vector3d cells = (pose.position + pose.orientation * offset) / station::kCellSize;
+      constexpr double kMaxPanelCoordinate = std::numeric_limits<int>::max() / 4;
+      if (!cells.allFinite() || cells.cwiseAbs().maxCoeff() > kMaxPanelCoordinate) {
+        return std::unexpected(std::format("profile at '{}' lies outside the grid", node.id));
+      }
+      slice.push_back(cells.array().round().cast<int>().matrix());
+    }
+    if (!slices.emplace(node.id, std::move(slice)).second) {
+      return std::unexpected(std::format("duplicate profile node '{}'", node.id));
+    }
+  }
+
+  std::vector<station::Block> panels;
+  for (const auto& link : route.links) {
+    const auto from = slices.find(link.from);
+    const auto to = slices.find(link.to);
+    if (from == slices.end() || to == slices.end() || from == to) {
+      return std::unexpected(std::format("invalid profile link '{}' to '{}'", link.from, link.to));
+    }
+    const auto& a = from->second;
+    const auto& b = to->second;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      const auto next = (i + 1) % a.size();
+      std::array faces {Triangle {a[i], a[next], b[next]}, Triangle {a[i], b[next], b[i]}};
+      for (auto& face : faces) {
+        if (area_twice < 0.0) {
+          std::swap(face[1], face[2]);
+        }
+        const auto axis = building::primitives::ThickeningAxisOf(face);
+        if (!axis) {
+          return std::unexpected(std::format("profile link '{}' to '{}' collapses on the grid", link.from, link.to));
+        }
+        const auto normal = building::primitives::TriangleNormal(face);
+        const int direction = normal[*axis] > 0 ? 1 : -1;
+        const int thickness = *building::primitives::MinTriangleThickness(face);
+        auto block = building::primitives::TrianglePanelBlock(face, direction * thickness, palette);
+        if (!block) {
+          return std::unexpected(std::format("profile link '{}' to '{}': {}", link.from, link.to, block.error()));
+        }
+        block->grid = part.grid.id;
+        panels.push_back(*block);
+      }
+    }
+  }
+  part.blocks.insert(part.blocks.end(), std::make_move_iterator(panels.begin()), std::make_move_iterator(panels.end()));
+  return {};
+}
 
 std::optional<Eigen::Vector3d> RouteCenter(const Route& route) {
   if (route.nodes.size() < kMinClosedRouteNodes) {

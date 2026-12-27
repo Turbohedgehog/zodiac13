@@ -20,6 +20,7 @@
 #include <span>
 #include <string>
 
+#include <lib_core/utils/status.h>
 #include <primitives/blueprint.h>
 #include <station_graph/route_nodes.h>
 
@@ -31,7 +32,11 @@ struct RouteClip {
   Eigen::Vector2i size = Eigen::Vector2i::Zero();
 };
 
-// The current shell builder supports uniformly sampled planar closed routes.
+// Profile routes use local X along the route, Y across it, and Z up.
+z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
+                               building::primitives::BlueprintGridPart& part);
+
+// The ring builder supports uniformly sampled planar closed routes.
 std::optional<Eigen::Vector3d> RouteCenter(const Route& route);
 std::expected<void, std::string> AppendRouteShell(
     const Route& route, std::span<const RouteClip> clips, const building::primitives::Palette& palette,

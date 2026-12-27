@@ -98,10 +98,112 @@ bool IsFinite(double value) {
   return std::isfinite(value);
 }
 
+constexpr double kProfileTolerance = 1e-12;
+
+double Cross(const std::array<double, 2>& a, const std::array<double, 2>& b,
+             const std::array<double, 2>& c) {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+bool OnSegment(const std::array<double, 2>& a, const std::array<double, 2>& b,
+               const std::array<double, 2>& point) {
+  return std::abs(Cross(a, b, point)) <= kProfileTolerance &&
+         point[0] >= std::min(a[0], b[0]) - kProfileTolerance &&
+         point[0] <= std::max(a[0], b[0]) + kProfileTolerance &&
+         point[1] >= std::min(a[1], b[1]) - kProfileTolerance &&
+         point[1] <= std::max(a[1], b[1]) + kProfileTolerance;
+}
+
+bool SegmentsIntersect(const std::array<double, 2>& a, const std::array<double, 2>& b,
+                       const std::array<double, 2>& c, const std::array<double, 2>& d) {
+  const double ab_c = Cross(a, b, c);
+  const double ab_d = Cross(a, b, d);
+  const double cd_a = Cross(c, d, a);
+  const double cd_b = Cross(c, d, b);
+  if (((ab_c > kProfileTolerance && ab_d < -kProfileTolerance) ||
+       (ab_c < -kProfileTolerance && ab_d > kProfileTolerance)) &&
+      ((cd_a > kProfileTolerance && cd_b < -kProfileTolerance) ||
+       (cd_a < -kProfileTolerance && cd_b > kProfileTolerance))) {
+    return true;
+  }
+  return (std::abs(ab_c) <= kProfileTolerance && OnSegment(a, b, c)) ||
+         (std::abs(ab_d) <= kProfileTolerance && OnSegment(a, b, d)) ||
+         (std::abs(cd_a) <= kProfileTolerance && OnSegment(c, d, a)) ||
+         (std::abs(cd_b) <= kProfileTolerance && OnSegment(c, d, b));
+}
+
+bool CheckProfile(const std::vector<std::array<double, 2>>& profile) {
+  if (profile.empty()) {
+    return true;
+  }
+  if (profile.size() < 3 ||
+      !std::ranges::all_of(profile, [](const auto& point) {
+        return std::ranges::all_of(point, IsFinite) && point[0] >= -0.5 - kProfileTolerance &&
+               point[0] <= 0.5 + kProfileTolerance && point[1] >= -0.5 - kProfileTolerance &&
+               point[1] <= 0.5 + kProfileTolerance;
+      })) {
+    return false;
+  }
+
+  double min_x = profile.front()[0];
+  double max_x = min_x;
+  double min_y = profile.front()[1];
+  double max_y = min_y;
+  double twice_area = 0;
+  for (std::size_t i = 0; i < profile.size(); ++i) {
+    const auto& point = profile[i];
+    const auto& next = profile[(i + 1) % profile.size()];
+    min_x = std::min(min_x, point[0]);
+    max_x = std::max(max_x, point[0]);
+    min_y = std::min(min_y, point[1]);
+    max_y = std::max(max_y, point[1]);
+    const double dx = next[0] - point[0];
+    const double dy = next[1] - point[1];
+    if (dx * dx + dy * dy <= kProfileTolerance * kProfileTolerance) {
+      return false;
+    }
+    const auto& previous = profile[(i + profile.size() - 1) % profile.size()];
+    const double previous_dx = previous[0] - point[0];
+    const double previous_dy = previous[1] - point[1];
+    if (std::abs(Cross(previous, point, next)) <= kProfileTolerance &&
+        previous_dx * dx + previous_dy * dy > kProfileTolerance) {
+      return false;
+    }
+    twice_area += point[0] * next[1] - point[1] * next[0];
+    for (std::size_t j = i + 1; j < profile.size(); ++j) {
+      const double duplicate_dx = point[0] - profile[j][0];
+      const double duplicate_dy = point[1] - profile[j][1];
+      if (duplicate_dx * duplicate_dx + duplicate_dy * duplicate_dy <=
+          kProfileTolerance * kProfileTolerance) {
+        return false;
+      }
+    }
+  }
+  if (std::abs(min_x + 0.5) > kProfileTolerance || std::abs(max_x - 0.5) > kProfileTolerance ||
+      std::abs(min_y + 0.5) > kProfileTolerance || std::abs(max_y - 0.5) > kProfileTolerance ||
+      std::abs(twice_area) <= kProfileTolerance) {
+    return false;
+  }
+  for (std::size_t i = 0; i < profile.size(); ++i) {
+    const std::size_t next_i = (i + 1) % profile.size();
+    for (std::size_t j = i + 1; j < profile.size(); ++j) {
+      const std::size_t next_j = (j + 1) % profile.size();
+      if (i == j || next_i == j || next_j == i) {
+        continue;
+      }
+      if (SegmentsIntersect(profile[i], profile[next_i], profile[j], profile[next_j])) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 bool CheckRoute(const Route& route, std::set<std::string>& ids) {
   return !route.id.empty() && ids.insert(route.id).second && !route.name.empty() && route.nodes.size() >= 2 &&
          IsFinite(route.profile_width) && route.profile_width > 0 && IsFinite(route.profile_height) &&
-         route.profile_height > 0 && route.lamp_count >= 0 && static_cast<std::size_t>(route.lamp_count) <= route.nodes.size();
+         route.profile_height > 0 && CheckProfile(route.profile) && route.lamp_count >= 0 &&
+         static_cast<std::size_t>(route.lamp_count) <= route.nodes.size();
 }
 
 bool CheckRouteNode(const RouteNode& node, std::set<std::string>& ids) {

@@ -32,6 +32,7 @@
 
 #include "../src/blueprint_walls.h"
 #include "../src/build_validation.h"
+#include "../src/graph_route_blueprint.h"
 
 namespace z13::building {
 namespace {
@@ -62,6 +63,37 @@ TEST(BlueprintWallsTest, WallsAreReadFromTheJson) {
   EXPECT_EQ((*walls)[0].stick_a.axis, WallAxis::kZ);
   EXPECT_EQ((*walls)[0].stick_b.length, 5);
   EXPECT_EQ((*walls)[0].thickness, 2);
+}
+
+TEST(BlueprintWallsTest, ProfileWallsFollowTwoLinksAndRejectACollapsedLinkAtomically) {
+  namespace graph = z13::editor::graph;
+  constexpr double kHalf = 0.5;
+  constexpr double kChamfer = 0.25;
+  constexpr double kWidth = 4.0;
+  constexpr double kRun = 2.0;
+  constexpr double kHalfTurn = 0.3826834323650898;  // Sine of half the 45-degree heading change.
+  constexpr double kTurnScalar = 0.9238795325112867;
+  graph::Route route {
+      .nodes = {{.id = "start"}, {.id = "bend", .position = {kRun, 0.0, 0.0}},
+                {.id = "end", .position = {2 * kRun, kRun, 0.0}, .rotation = {kTurnScalar, 0.0, 0.0, kHalfTurn}}},
+      .links = {{.from = "start", .to = "bend"}, {.from = "bend", .to = "end"}},
+      .profile_width = kWidth,
+      .profile_height = kWidth,
+  };
+  route.profile = {{-kChamfer, -kHalf}, {kChamfer, -kHalf}, {kHalf, -kChamfer}, {kHalf, kChamfer},
+                   {kChamfer, kHalf}, {-kChamfer, kHalf}, {-kHalf, kChamfer}, {-kHalf, -kChamfer}};
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(palette) << palette.error();
+  primitives::BlueprintGridPart part;
+  const auto built = graph::AppendProfileWalls(route, *palette, part);
+  ASSERT_TRUE(built) << built.error();
+  const auto count = 2 * route.profile.size() * route.links.size();
+  ASSERT_EQ(part.blocks.size(), count);
+
+  route.nodes.back().position = route.nodes[1].position;
+  route.nodes.back().rotation = route.nodes[1].rotation;
+  EXPECT_FALSE(graph::AppendProfileWalls(route, *palette, part));
+  EXPECT_EQ(part.blocks.size(), count);
 }
 
 constexpr std::string_view kDistrictJson = R"({"blocks": [], "grids": [{"id": 3,
