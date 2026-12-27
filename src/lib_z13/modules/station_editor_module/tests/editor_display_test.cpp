@@ -227,6 +227,55 @@ TEST_F(EditorDisplayTest, ProfileApplyRefusesAnIncompatibleShapeAndRecordsOneVal
   EXPECT_EQ(RunCommand(test_world_, "editor_show"), changed);
 }
 
+TEST_F(EditorDisplayTest, ManualProfileEditsClearInvalidPreviewAndCanBeRepaired) {
+  const std::string discovery(z13::testing::kDiscoveryScene);
+  ASSERT_TRUE(RunCommand(test_world_, "editor_load", {{"name", rfl::Generic(discovery)}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  Show();
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(std::string("spine-helix"))}}));
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_vertex",
+                         {{"index", rfl::Generic(std::int64_t {-1})}, {"x", rfl::Generic(std::int64_t {0})},
+                          {"y", rfl::Generic(std::int64_t {0})}}));
+  EXPECT_FALSE(GraphLayer(test_world_).triangles.empty());
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_vertex",
+                         {{"index", rfl::Generic(std::int64_t {1})}, {"x", rfl::Generic(std::int64_t {-250000})},
+                          {"y", rfl::Generic(std::int64_t {-500000})}}));
+  test_world_.Tick();
+  EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
+  EXPECT_FALSE(RunCommand(test_world_, "editor_profile_apply"));
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_vertex",
+                         {{"index", rfl::Generic(std::int64_t {1})}, {"x", rfl::Generic(std::int64_t {250000})},
+                          {"y", rfl::Generic(std::int64_t {-500000})}}));
+  test_world_.Tick();
+  EXPECT_FALSE(GraphLayer(test_world_).triangles.empty());
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_delete_vertex", {{"index", rfl::Generic(8)}}));
+  EXPECT_FALSE(GraphLayer(test_world_).triangles.empty());
+}
+
+TEST_F(EditorDisplayTest, CustomProfileNormalizesAnInteriorCanvasDrawingToItsSelectedDimensions) {
+  const std::string discovery(z13::testing::kDiscoveryScene);
+  ASSERT_TRUE(RunCommand(test_world_, "editor_load", {{"name", rfl::Generic(discovery)}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  Show();
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(std::string("spine-helix"))}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_preset", {{"preset", rfl::Generic(std::string("Custom"))}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_clear"));
+
+  const auto add_vertex = [&](std::int64_t x, std::int64_t y) {
+    return RunCommand(test_world_, "editor_profile_vertex",
+                      {{"index", rfl::Generic(std::int64_t {-1})}, {"x", rfl::Generic(x)}, {"y", rfl::Generic(y)}});
+  };
+  ASSERT_TRUE(add_vertex(-250000, -250000));
+  ASSERT_TRUE(add_vertex(250000, -250000));
+  ASSERT_TRUE(add_vertex(0, 250000));
+  test_world_.Tick();
+  EXPECT_FALSE(GraphLayer(test_world_).triangles.empty());
+}
+
 TEST_F(EditorDisplayTest, ARoomsBoxIsInTheViewAndMovingItChangesIt) {
   ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
   test_world_.Tick();

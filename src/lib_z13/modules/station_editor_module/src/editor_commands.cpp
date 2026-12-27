@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -36,6 +38,7 @@
 #include <z13/components/editor/editor_camera.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/gameplay/gameplay.h>
+#include <z13/components/gui/gui_panels.h>
 #include <z13/components/station/block_spec.h>
 #include <z13/components/station/grid.h>
 #include <z13/components/station/overlay_layers.h>
@@ -159,6 +162,23 @@ struct EditorProfilePresetCommand {
   using Command = z13::Command<std::string, "Sets the template of the draft corridor profile.",
                                Tags<kDebugTag, kEditorTag>>;
   std::string preset;
+};
+
+struct EditorProfileVertexCommand {
+  using Command = z13::Command<std::string, "Adds a profile vertex or moves an existing vertex.",
+                               Tags<kDebugTag, kEditorTag>>;
+  std::int64_t index {};
+  std::int64_t x {};
+  std::int64_t y {};
+};
+
+struct EditorProfileDeleteVertexCommand {
+  using Command = z13::Command<std::string, "Deletes a profile vertex.", Tags<kDebugTag, kEditorTag>>;
+  int index {};
+};
+
+struct EditorProfileClearCommand {
+  using Command = z13::Command<std::string, "Clears the custom profile contour.", Tags<kDebugTag, kEditorTag>>;
 };
 
 struct EditorProfileApplyCommand {
@@ -370,6 +390,7 @@ void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyO
   }
   state.profile_draft = ProfileDraft {.original_room = room, .start = route.nodes.front().id,
                                       .link_count = static_cast<int>(route.links.size()),
+                                      .manual_profile = *route.profile,
                                       .preview = {.route = std::move(route)}};
   UpdateProfile(world, state);
   reply.Succeed(room.id);
@@ -383,6 +404,9 @@ void ChangeProfile(flecs::world world, const Command& command, ReplyOf<Command>&
     return;
   }
   if (auto changed = edit(*state.profile_draft, command); !changed) {
+    state.profile_draft->apply_error = changed.error();
+    state.profile_draft->preview.faces = std::unexpected(changed.error());
+    ++state.revision;
     reply.Fail(changed.error());
     return;
   }
@@ -440,6 +464,13 @@ z13::Status SetProfilePreset(ProfileDraft& draft, const EditorProfilePresetComma
   if (selected == kProfilePresets.end()) {
     return std::unexpected("unknown cross-section template");
   }
+  if (*selected == kCustomProfile) {
+    if (draft.preset != kCustomProfile) {
+      draft.manual_profile = *draft.preview.route.profile;
+    }
+    draft.preset = *selected;
+    return {};
+  }
   auto& profile = *draft.preview.route.profile;
   if (*selected == kRectangleProfile) {
     profile = {Point {-kHalfExtent, -kHalfExtent}, {kHalfExtent, -kHalfExtent},
@@ -453,7 +484,79 @@ z13::Status SetProfilePreset(ProfileDraft& draft, const EditorProfilePresetComma
   } else {
     profile = *draft.original_room.features->gravity_route->profile;
   }
+  draft.manual_profile = profile;
   draft.preset = *selected;
+  return {};
+}
+
+void UpdateNormalizedManualProfile(ProfileDraft& draft) {
+  auto& normalized = *draft.preview.route.profile;
+  normalized = draft.manual_profile;
+  if (draft.manual_profile.size() < 3) {
+    return;
+  }
+  double min_x = draft.manual_profile.front()[0];
+  double max_x = min_x;
+  double min_y = draft.manual_profile.front()[1];
+  double max_y = min_y;
+  for (const auto& point : draft.manual_profile) {
+    min_x = std::min(min_x, point[0]);
+    max_x = std::max(max_x, point[0]);
+    min_y = std::min(min_y, point[1]);
+    max_y = std::max(max_y, point[1]);
+  }
+  const double width = max_x - min_x;
+  const double height = max_y - min_y;
+  if (width <= 0.0 || height <= 0.0) {
+    return;
+  }
+  for (std::size_t i = 0; i < draft.manual_profile.size(); ++i) {
+    normalized[i] = {(draft.manual_profile[i][0] - min_x) / width - 0.5,
+                     (draft.manual_profile[i][1] - min_y) / height - 0.5};
+  }
+}
+
+z13::Status SetProfileVertex(ProfileDraft& draft, const EditorProfileVertexCommand& command) {
+  constexpr double kProfileHalfExtent = 0.5;
+  if (draft.preset != kCustomProfile) {
+    draft.manual_profile = *draft.preview.route.profile;
+  }
+  const double x = static_cast<double>(command.x) / z13::gui::kProfileCanvasCoordinateScale;
+  const double y = static_cast<double>(command.y) / z13::gui::kProfileCanvasCoordinateScale;
+  if (!std::isfinite(x) || !std::isfinite(y) || x < -kProfileHalfExtent || x > kProfileHalfExtent ||
+      y < -kProfileHalfExtent || y > kProfileHalfExtent) {
+    return std::unexpected("profile vertices must stay within the normalized cross-section");
+  }
+  if (command.index < 0) {
+    draft.manual_profile.push_back({x, y});
+  } else if (std::cmp_greater_equal(command.index, draft.manual_profile.size())) {
+    return std::unexpected("unknown profile vertex");
+  } else {
+    draft.manual_profile[static_cast<std::size_t>(command.index)] = {x, y};
+  }
+  UpdateNormalizedManualProfile(draft);
+  draft.preset = kCustomProfile;
+  return {};
+}
+
+z13::Status DeleteProfileVertex(ProfileDraft& draft, const EditorProfileDeleteVertexCommand& command) {
+  if (draft.preset != kCustomProfile) {
+    draft.manual_profile = *draft.preview.route.profile;
+  }
+  auto& profile = draft.manual_profile;
+  if (command.index < 0 || std::cmp_greater_equal(command.index, profile.size())) {
+    return std::unexpected("unknown profile vertex");
+  }
+  profile.erase(profile.begin() + command.index);
+  UpdateNormalizedManualProfile(draft);
+  draft.preset = kCustomProfile;
+  return {};
+}
+
+z13::Status ClearProfile(ProfileDraft& draft, const EditorProfileClearCommand&) {
+  draft.manual_profile.clear();
+  draft.preview.route.profile->clear();
+  draft.preset = kCustomProfile;
   return {};
 }
 
@@ -575,7 +678,9 @@ void RegisterEditorCommandComponents(flecs::world world) {
                                   EditorRemoveRoomCommand, EditorAddEdgeCommand, EditorRemoveEdgeCommand,
                                   EditorSetSectionCommand, EditorProfileCommand, EditorProfileSizeCommand,
                                   EditorProfileStartCommand, EditorProfileLinksCommand, EditorProfileBranchCommand,
-                                  EditorProfilePresetCommand, EditorProfileApplyCommand,
+                                  EditorProfilePresetCommand, EditorProfileVertexCommand,
+                                  EditorProfileDeleteVertexCommand, EditorProfileClearCommand,
+                                  EditorProfileApplyCommand,
                                   EditorSetGravityCommand, EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
                                   EditorReturnCommand, EditorWindowCommand, EditorGraphOverlayCommand,
                                   EditorUndoCommand,
@@ -666,6 +771,24 @@ void RegisterEditorCommandSystems(flecs::world world) {
       world, "EditorCommands::ProfilePreset", profile,
       [](flecs::iter& it, size_t, const EditorProfilePresetCommand& request, ReplyOf<EditorProfilePresetCommand>& reply) {
         ChangeProfile(it.world(), request, reply, SetProfilePreset);
+      });
+  CommandSystem<EditorProfileVertexCommand>(
+      world, "EditorCommands::ProfileVertex", profile,
+      [](flecs::iter& it, size_t, const EditorProfileVertexCommand& request,
+         ReplyOf<EditorProfileVertexCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, SetProfileVertex);
+      });
+  CommandSystem<EditorProfileDeleteVertexCommand>(
+      world, "EditorCommands::ProfileDeleteVertex", profile,
+      [](flecs::iter& it, size_t, const EditorProfileDeleteVertexCommand& request,
+         ReplyOf<EditorProfileDeleteVertexCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, DeleteProfileVertex);
+      });
+  CommandSystem<EditorProfileClearCommand>(
+      world, "EditorCommands::ProfileClear", profile,
+      [](flecs::iter& it, size_t, const EditorProfileClearCommand& request,
+         ReplyOf<EditorProfileClearCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, ClearProfile);
       });
   CommandSystem<EditorProfileApplyCommand>(
       world, "EditorCommands::ProfileApply",

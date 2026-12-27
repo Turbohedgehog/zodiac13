@@ -27,6 +27,7 @@
 namespace z13::gui {
 
 using PanelArgument = std::variant<std::string, std::int64_t>;
+inline constexpr std::int64_t kProfileCanvasCoordinateScale = 1000000;
 
 // A command the panel asks when its widget is used. `value_argument` names the argument that takes the widget's new
 // value (a number, a flag as "true"/"false", or the picked text), as text when `value_as_text`.
@@ -68,8 +69,12 @@ struct PanelWidget {
   // What a picker shows now.
   std::string current;
   PanelAction action;
-  // Closed, read-only outline in meters, scaled to fit the panel canvas.
+  // Outline in meters, scaled to fit the panel canvas.
   std::vector<Eigen::Vector2f> polygon;
+  bool polygon_editable {};
+  Eigen::Vector2f polygon_scale {Eigen::Vector2f::Ones()};
+  Eigen::Vector2f polygon_input_offset {Eigen::Vector2f::Zero()};
+  Eigen::Vector2f polygon_input_extent {Eigen::Vector2f::Ones()};
 };
 
 // A window the modules describe and the renderer draws, knowing nothing of what it is for: the panel's owner rebuilds

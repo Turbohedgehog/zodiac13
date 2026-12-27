@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <vector>
 
 #include <flecs.h>
@@ -26,6 +28,12 @@ namespace z13::raylib::gui {
 
 // Asks the action's command, logging a refusal like the console does.
 void RunPanelAction(flecs::world world, const z13::gui::PanelAction& action);
+
+struct PolygonDrag {
+  std::int64_t vertex {};
+  Eigen::Vector2f input_offset {Eigen::Vector2f::Zero()};
+  Eigen::Vector2f input_extent {Eigen::Vector2f::Ones()};
+};
 
 // Draws every open panel the modules describe (z13/components/gui/gui_panels.h) and collects the actions its widgets
 // ask; they run in a system outside the drawing one, which may not write entities. Singleton; never state.
@@ -43,6 +51,7 @@ class PanelWindows {
   void Ask(const z13::gui::PanelAction& action, const z13::gui::PanelArgument& value);
 
   std::vector<z13::gui::PanelAction> actions_;
+  std::optional<PolygonDrag> polygon_drag_;
 };
 
 }  // namespace z13::raylib::gui
