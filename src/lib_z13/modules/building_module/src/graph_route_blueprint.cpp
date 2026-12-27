@@ -49,6 +49,7 @@ struct ProfileSlice {
 
 constexpr double kTolerance = 1e-6;
 constexpr double kRouteLinkCrossingTolerance = 1e-6;
+constexpr double kSurfaceDistanceTolerance = 1e-6;  // Grid cells.
 constexpr int kShellCells = 2;
 constexpr int kPlateCells = 1;
 constexpr std::size_t kMinClosedRouteNodes = 3;
@@ -112,7 +113,47 @@ Eigen::AlignedBox<int, 3> SurfaceBounds(const building::primitives::Triangle& tr
   return bounds;
 }
 
+using Surface = std::array<Eigen::Vector3d, 3>;
+
+bool OverlapsOnEdgeAxes(const Surface& first, const Surface& second, const Eigen::Vector3d& normal) {
+  for (std::size_t edge = 0; edge < first.size(); ++edge) {
+    const auto& origin = first[edge];
+    const Eigen::Vector3d axis = normal.cross(first[(edge + 1) % first.size()] - origin);
+    const auto project = [&](const Eigen::Vector3d& vertex) { return axis.dot(vertex - origin); };
+    const auto [first_min, first_max] = std::ranges::minmax(first, {}, project);
+    const auto [second_min, second_max] = std::ranges::minmax(second, {}, project);
+    const double overlap = std::min(project(first_max), project(second_max)) -
+                           std::max(project(first_min), project(second_min));
+    if (overlap <= kSurfaceDistanceTolerance * axis.norm()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool CoplanarSurfacesOverlap(const building::primitives::Triangle& first,
+                            const building::primitives::Triangle& second) {
+  const auto convert = [](const building::primitives::Triangle& triangle) -> Surface {
+    return {triangle[0].cast<double>(), triangle[1].cast<double>(), triangle[2].cast<double>()};
+  };
+  const auto a = convert(first);
+  const auto b = convert(second);
+  const Eigen::Vector3d normal = (a[1] - a[0]).cross(a[2] - a[0]);
+  const double normal_length = normal.norm();
+  if (normal_length <= kSurfaceDistanceTolerance ||
+      std::ranges::any_of(b, [&](const auto& vertex) {
+        return std::abs(normal.dot(vertex - a[0])) > kSurfaceDistanceTolerance * normal_length;
+      })) {
+    return false;
+  }
+  // The separating axis theorem requires positive overlap on all edge normals.
+  return OverlapsOnEdgeAxes(a, b, normal) && OverlapsOnEdgeAxes(b, a, normal);
+}
+
 bool CrossesSurface(const building::primitives::Triangle& first, const building::primitives::Triangle& second) {
+  if (CoplanarSurfacesOverlap(first, second)) {
+    return true;
+  }
   const auto point = [](const Eigen::Vector3i& vertex) { return vertex.cast<double>(); };
   for (std::size_t edge = 0; edge < first.size(); ++edge) {
     const Eigen::Vector3d start = point(first[edge]);
