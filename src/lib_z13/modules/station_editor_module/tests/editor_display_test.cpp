@@ -250,6 +250,8 @@ TEST_F(EditorDisplayTest, ManualProfileEditsClearInvalidPreviewAndCanBeRepaired)
   ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
   Show();
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(std::string("spine-helix"))}}));
+  // Discovery One's lower edge spans -0.3 to 0.3 in the saved profile.
+  constexpr std::int64_t kBottomEdgeHalfWidth = 3 * z13::gui::kProfileCanvasCoordinateScale / 10;
 
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_vertex",
                          {{"index", rfl::Generic(std::int64_t {-1})}, {"x", rfl::Generic(std::int64_t {0})},
@@ -257,14 +259,14 @@ TEST_F(EditorDisplayTest, ManualProfileEditsClearInvalidPreviewAndCanBeRepaired)
   EXPECT_FALSE(GraphLayer(test_world_).triangles.empty());
 
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_vertex",
-                         {{"index", rfl::Generic(std::int64_t {1})}, {"x", rfl::Generic(std::int64_t {-250000})},
+                         {{"index", rfl::Generic(std::int64_t {1})}, {"x", rfl::Generic(-kBottomEdgeHalfWidth)},
                           {"y", rfl::Generic(std::int64_t {-500000})}}));
   test_world_.Tick();
   EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
   EXPECT_FALSE(RunCommand(test_world_, "editor_profile_apply"));
 
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_vertex",
-                         {{"index", rfl::Generic(std::int64_t {1})}, {"x", rfl::Generic(std::int64_t {250000})},
+                         {{"index", rfl::Generic(std::int64_t {1})}, {"x", rfl::Generic(kBottomEdgeHalfWidth)},
                           {"y", rfl::Generic(std::int64_t {-500000})}}));
   test_world_.Tick();
   EXPECT_FALSE(GraphLayer(test_world_).triangles.empty());
