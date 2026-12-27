@@ -1,6 +1,6 @@
 ---
 name: build-and-test
-description: Builds zodiac13 and runs its tests, including the detached build-and-wait workflow PRoot needs, stopping a stale build and the CI checks to run before a push. Use when asked to build, rebuild, run the tests or ctest, check how a running build is going, or when a change is ready to be verified ("собери", "пересобери", "прогони тесты", "запусти ctest", "какой статус", "проверь, что собирается").
+description: Builds zodiac13 and runs its tests, including the detached build-and-wait workflow PRoot needs, stopping a stale build and the CI checks to run before a push. Use when asked to build, rebuild, run the tests or ctest, or check how a running build is going ("собери", "пересобери", "прогони тесты", "запусти ctest", "какой статус", "проверь, что собирается").
 ---
 
 # Build and test
@@ -13,7 +13,7 @@ Follow the build, checkout and test-on-request rules in [AGENTS.md](../../../AGE
 - `ccache` is picked up automatically when installed (`apt install ccache`). Give it room for several trees (`ccache -M 20G`; set on the PRoot box 2026-10-16): one Debug build is ~2.2 GB of objects, and 5 GB held about two, so switching branches, `--render` and back, or reverting a fix to check a test evicted what the next build needed (51 % hits).
 - With GCC a target precompiles the headers its `PRECOMPILE` list names (`Z13_PRECOMPILE_HEADERS`; the CMake launcher passes ccache the sloppiness it needs for them). A source that forgot `#include <flecs.h>` or Eigen still compiles here; the clang CI job, built without them, catches it, or locally `-DZ13_PRECOMPILE_HEADERS=OFF`.
 
-- Run tests only on request, following the scope rules in AGENTS.md. Use `python z13.py --tests --filter 'Suite.*'` for selected Google Tests or pass CTest filters after `--`.
+- Run builds and tests only on explicit request, following AGENTS.md. A test-only request uses the existing binaries without rebuilding. Use `python z13.py --tests --filter 'Suite.*'` for selected Google Tests or pass CTest filters after `--`.
 
 ## Test conventions
 
@@ -42,11 +42,11 @@ A foreground build hung the session before. The scripts below are Python and wor
 - If new edits make a running build stale, stop it rather than let it finish: `python3 .agents/skills/build-and-test/scripts/stop_build.py` (stops the whole process group build.py recorded, never by matching command lines).
 - A refactor that touches many files (header splits, renames): build with `--keep-going` (`ninja -k 0`) so all errors arrive in one pass, fix them together, then rebuild incrementally.
 - Comment-only edits after a green run need no rebuild.
-- While iterating, `build.py --target <module>` finds compile errors without the whole tree, and `python z13.py --tests --filter 'Suite.*'` runs just the branch's tests; the test runner itself links every module, so it rebuilds nearly everything once a widely included header (schemas' `*_generated.h`, `building_tuning_generated.h`) changes. Before a push, verify the build for the final change set and run the CI checks below.
+- While iterating, `build.py --target <module>` finds compile errors without the whole tree, and `python z13.py --tests --filter 'Suite.*'` runs just the branch's tests; the test runner itself links every module, so it rebuilds nearly everything once a widely included header (schemas' `*_generated.h`, `building_tuning_generated.h`) changes. Before a push, run the checks below. Verify a fresh build only when the user requests one.
 
 ## Before a push
 
-Run CI's two local checks:
+Run the source-list check and use matching existing binaries for the duplicated-state check. Report any binary check that could not be verified:
 
 - `python3 .github/scripts/check_listed_sources.py` — every `.cpp`/`.fbs` listed in its `CMakeLists.txt`.
 - `python3 .github/scripts/check_duplicated_state.py bin/zodiac13 bin/libz13_core.so bin/modules/*/*.so` (on Windows the `.exe` and `.dll` files) — data defined in more than one binary, see references/triplets.md.
