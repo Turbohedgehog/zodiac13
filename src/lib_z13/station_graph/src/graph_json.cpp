@@ -133,9 +133,6 @@ bool SegmentsIntersect(const std::array<double, 2>& a, const std::array<double, 
 }
 
 bool CheckProfile(const std::vector<std::array<double, 2>>& profile) {
-  if (profile.empty()) {
-    return true;
-  }
   if (profile.size() < 3 ||
       !std::ranges::all_of(profile, [](const auto& point) {
         return std::ranges::all_of(point, IsFinite) && point[0] >= -0.5 - kProfileTolerance &&
@@ -202,7 +199,7 @@ bool CheckProfile(const std::vector<std::array<double, 2>>& profile) {
 bool CheckRoute(const Route& route, std::set<std::string>& ids) {
   return !route.id.empty() && ids.insert(route.id).second && !route.name.empty() && route.nodes.size() >= 2 &&
          IsFinite(route.profile_width) && route.profile_width > 0 && IsFinite(route.profile_height) &&
-         route.profile_height > 0 && CheckProfile(route.profile) && route.lamp_count >= 0 &&
+         route.profile_height > 0 && (!route.profile || CheckProfile(*route.profile)) && route.lamp_count >= 0 &&
          static_cast<std::size_t>(route.lamp_count) <= route.nodes.size();
 }
 
@@ -257,6 +254,14 @@ z13::Status Validate(const Graph& graph) {
     }
     if (auto checked = CheckProperties(schema->node, node.properties); !checked) {
       return std::unexpected(std::format("room '{}': {}", node.id, checked.error()));
+    }
+    if (node.features && node.features->gravity_route) {
+      const auto& route = *node.features->gravity_route;
+      const bool valid_dimensions = IsFinite(route.profile_width) && route.profile_width > 0 &&
+                                    IsFinite(route.profile_height) && route.profile_height > 0;
+      if (route.profile && (!valid_dimensions || !CheckProfile(*route.profile) || node.features->panels)) {
+        return std::unexpected(std::format("invalid route profile for room '{}'", node.id));
+      }
     }
     if (auto valid = ValidateRoomFeatures(node, HeightOf(node, *schema)); !valid) {
       return std::unexpected(valid.error());

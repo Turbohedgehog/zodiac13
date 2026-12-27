@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -80,14 +81,14 @@ TEST(BlueprintWallsTest, ProfileWallsFollowTwoLinksAndRejectACollapsedLinkAtomic
       .profile_width = kWidth,
       .profile_height = kWidth,
   };
-  route.profile = {{-kChamfer, -kHalf}, {kChamfer, -kHalf}, {kHalf, -kChamfer}, {kHalf, kChamfer},
+  route.profile = std::vector<std::array<double, 2>> {{-kChamfer, -kHalf}, {kChamfer, -kHalf}, {kHalf, -kChamfer}, {kHalf, kChamfer},
                    {kChamfer, kHalf}, {-kChamfer, kHalf}, {-kHalf, kChamfer}, {-kHalf, -kChamfer}};
   const auto palette = z13::testing::ShippedPalette();
   ASSERT_TRUE(palette) << palette.error();
   primitives::BlueprintGridPart part;
   const auto built = graph::AppendProfileWalls(route, *palette, part);
   ASSERT_TRUE(built) << built.error();
-  const auto count = 2 * route.profile.size() * route.links.size();
+  const auto count = 2 * route.profile->size() * route.links.size();
   ASSERT_EQ(part.blocks.size(), count);
 
   route.nodes.back().position = route.nodes[1].position;
