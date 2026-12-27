@@ -44,6 +44,7 @@
 #include <z13_settings/building_tuning.h>
 
 #include "block_entities.h"
+#include "graph_route_blueprint.h"
 #include "blueprint_walls.h"
 #include "build_validation.h"
 #include "graph_blueprint.h"
@@ -272,6 +273,7 @@ void RegisterGraphSceneSystem(flecs::world& world) {
   OnRegisterComponents(world, [](flecs::world& w) {
     flecs_tools::RegisterComponent<graph::GraphSceneEdit>(w);
     flecs_tools::RegisterComponent<graph::GraphPreview>(w);
+    flecs_tools::RegisterComponent<graph::ProfilePreview>(w);
     flecs_tools::RegisterComponent<station::BlocksGraphReplacement>(w);
   });
   OnInitSystems(world, [](flecs::world& w) {
@@ -279,6 +281,17 @@ void RegisterGraphSceneSystem(flecs::world& world) {
         .event<graph::GraphPreview>()
         .each([](graph::GraphPreview& preview, const primitives::BlockPalette& palette, const BuildingTuning& building) {
           BuildPreview(preview, palette.palette, building.max_block_cells);
+        });
+    w.observer<graph::ProfilePreview, const primitives::BlockPalette>("GraphSceneSystem::ProfilePreview")
+        .event<graph::ProfilePreview>()
+        .each([](graph::ProfilePreview& preview, const primitives::BlockPalette& palette) {
+          primitives::BlueprintGridPart part;
+          std::vector<graph::ProfileFace> faces;
+          if (auto built = graph::AppendProfileWalls(preview.route, palette.palette, part, {}, &faces); !built) {
+            preview.faces = std::unexpected(built.error());
+            return;
+          }
+          preview.faces = std::move(faces);
         });
     w.observer<graph::GraphSceneEdit, const primitives::BlockPalette, const BuildingTuning, const PhysicsTuning>(
          "GraphSceneSystem::Apply")

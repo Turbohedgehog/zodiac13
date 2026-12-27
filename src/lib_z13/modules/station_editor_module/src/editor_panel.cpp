@@ -18,14 +18,18 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <string>
 #include <string_view>
 
 #include <z13/components/editor/editor_view.h>
+#include <z13/components/station/block_spec.h>
 #include <station_graph/graph.h>
 
+#include "editor_graph.h"
 #include "editor_tag.h"
 
 namespace z13::station_editor {
@@ -157,7 +161,10 @@ void AddSelected(z13::gui::Panel& panel, const z13::editor::EditorView& view) {
   if (item->box) {
     AddBox(panel, *item);
   }
-  if (!item->section.empty()) {
+  if (item->has_route_profile) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "profile",
+                             .label = "Cross-section", .action = ActionOf("editor_profile", {{"id", item->id}})});
+  } else if (!item->section.empty()) {
     PanelAction action = ActionOf("editor_set_section", {{"id", item->id}});
     action.value_argument = "section";
     PanelWidget widget {.kind = PanelWidgetKind::kPicker, .id = "section",
@@ -215,6 +222,47 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph
   AddList(panel, view, view.rooms, EditorTarget::kRoom, "Rooms");
   AddList(panel, view, view.edges, EditorTarget::kEdge, "Edges");
   AddSelected(panel, view);
+  return panel;
+}
+
+z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
+  const auto& route = draft.preview.route;
+  auto close = ActionOf("editor_profile", {{"id", std::string {}}});
+  z13::gui::Panel panel {.id = std::string(kProfilePanelId), .title = "Corridor cross-section", .open = true,
+                         .on_close = close};
+  panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "room", .label = draft.room});
+  z13::gui::PanelWidget canvas {.kind = PanelWidgetKind::kPolygon, .id = "cross_section"};
+  if (route.profile) {
+    for (const auto& point : *route.profile) {
+      canvas.polygon.emplace_back(static_cast<float>(point[0] * route.profile_width),
+                                  static_cast<float>(point[1] * route.profile_height));
+    }
+  }
+  panel.widgets.push_back(std::move(canvas));
+  const std::array sizes {route.profile_width, route.profile_height};
+  for (std::size_t axis = 0; axis < sizes.size(); ++axis) {
+    const double meters = sizes[axis];
+    const auto cells = static_cast<int>(std::lround(meters / z13::station::kCellSize));
+    const auto axis_value = static_cast<std::int64_t>(axis);
+    const std::string name = axis == 0 ? "Width" : "Height";
+    auto input = ActionOf("editor_profile_size", {{"axis", axis_value}});
+    input.value_argument = "cells";
+    panel.widgets.push_back({.kind = PanelWidgetKind::kNumber, .id = name,
+                             .label = std::format("{} (cells)", name), .value = cells, .action = std::move(input)});
+    for (const int step : {-1, 1}) {
+      const auto next = step > 0 && cells == std::numeric_limits<int>::max() ? cells : std::max(1, cells + step);
+      panel.widgets.push_back({
+          .kind = PanelWidgetKind::kButton, .id = std::format("{}_{}", name, step),
+          .label = std::format("{} {}", name, step < 0 ? "−" : "+"), .same_line = step > 0,
+          .action = ActionOf("editor_profile_size", {{"axis", axis_value}, {"cells", std::int64_t {next}}})});
+    }
+  }
+  if (!draft.preview.faces) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "problem",
+                             .label = draft.preview.faces.error()});
+  }
+  panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "close", .label = "Close preview",
+                           .action = std::move(close)});
   return panel;
 }
 

@@ -22,8 +22,14 @@
 
 #include <flecs.h>
 #include <station_graph/graph_editor.h>
+#include <station_graph/graph_preview.h>
 
 namespace z13::station_editor {
+
+struct ProfileDraft {
+  std::string room;
+  z13::editor::graph::ProfilePreview preview;
+};
 
 // The graph being edited and its history. Empty until `editor_load`; its source is a file, so it is not state.
 struct EditorGraph {
@@ -33,6 +39,7 @@ struct EditorGraph {
   std::uint64_t revision {};
   flecs::entity_t applied_grid {};
   std::string source_name;
+  std::optional<ProfileDraft> profile_draft;
   bool tool_equipped {};
   bool tool_owns_overlay {};
   std::optional<std::string> previous_overlay;

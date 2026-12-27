@@ -36,6 +36,7 @@
 #include <lib_core/world/lifecycle.h>
 
 #include <z13/components/editor/editor_camera.h>
+#include <z13/components/editor/editor_view.h>
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/input/input_events.h>
 #include <z13/components/input/input_event_emitter.h>
@@ -195,14 +196,18 @@ z13::input::TouchEvent ToTouchEvent(const SDL_TouchFingerEvent& finger, const Sd
   };
 }
 
+bool EditorUiActive(flecs::world world) {
+  const auto* camera = world.try_get<z13::editor::EditorCamera>();
+  const auto* view = world.try_get<z13::editor::EditorView>();
+  return (camera && camera->active) || (view && view->open);
+}
+
 bool EditorGuiHasPointer(flecs::world world) {
-  const auto* editor = world.try_get<z13::editor::EditorCamera>();
-  return editor != nullptr && editor->active && ImGui::GetIO().WantCaptureMouse;
+  return EditorUiActive(world) && ImGui::GetIO().WantCaptureMouse;
 }
 
 bool EditorGuiHasTouch(flecs::world world, const z13::input::TouchEvent& touch) {
-  const auto* editor = world.try_get<z13::editor::EditorCamera>();
-  if (editor == nullptr || !editor->active) {
+  if (!EditorUiActive(world)) {
     return false;
   }
   ImGuiWindow* hovered = nullptr;
@@ -359,6 +364,8 @@ void RegisterSystems(flecs::world world) {
   // is only legal from a non-deferred system.
   world.system<const RaylibData, SdlPlatformData, gui::ConsoleState*>("InputPublisher::ReadInput")
       .kind<ReadEvents>()
+      .read<z13::editor::EditorCamera>()
+      .read<z13::editor::EditorView>()
       .immediate()
       .each([](flecs::iter& it, size_t, const RaylibData&, SdlPlatformData& platform_data,
                gui::ConsoleState* console) { ReadInput(it.world(), *platform_data.platform, console); });

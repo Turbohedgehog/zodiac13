@@ -18,6 +18,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -27,6 +29,12 @@
 
 namespace z13::station {
 
+// A coloured triangle for an overlay surface, with vertices in cell coordinates.
+struct OverlayTriangle {
+  std::array<Eigen::Vector3f, 3> vertices;
+  std::array<std::uint8_t, 4> color {};
+};
+
 // A debug layer a module publishes (power, gas, ...): coloured boxes in cells and a line of text. The renderer draws
 // whichever layer is shown and steps through them, knowing nothing about what they show.
 struct OverlayLayer {
@@ -34,6 +42,7 @@ struct OverlayLayer {
   std::vector<OverlayBox> boxes;
   std::string label;
   std::vector<OverlaySegment> segments;
+  std::vector<OverlayTriangle> triangles;
 };
 
 // Every layer registered, in registration order, and the one on. A module fills its layer only while it is shown.

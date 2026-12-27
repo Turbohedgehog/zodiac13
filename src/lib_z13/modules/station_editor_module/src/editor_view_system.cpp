@@ -105,7 +105,9 @@ EditorView ViewOf(const graph::GraphEditor& editor, bool open) {
                                                 node.box.origin.z(), node.box.size.x(), node.box.size.y()),
                           .box = z13::editor::EditorBox {.origin = node.box.origin, .size = node.box.size},
                           .properties = PropertiesOf(schema.node, node.properties),
-                          .gravity = gravity, .frame = node.frame, .section = node.section});
+                          .gravity = gravity, .frame = node.frame, .section = node.section,
+                          .has_route_profile = node.features && node.features->gravity_route &&
+                                               node.features->gravity_route->profile.has_value()});
   }
   for (const graph::Edge& edge : graph.edges) {
     view.edges.push_back({.id = edge.id,
@@ -121,6 +123,13 @@ void PublishPanel(z13::gui::GuiPanels& panels, z13::gui::Panel panel) {
     *known = std::move(panel);
   } else {
     panels.panels.push_back(std::move(panel));
+  }
+}
+
+void ClosePanel(z13::gui::GuiPanels& panels, std::string_view id) {
+  const auto found = std::ranges::find(panels.panels, id, &z13::gui::Panel::id);
+  if (found != panels.panels.end()) {
+    found->open = false;
   }
 }
 
@@ -143,10 +152,8 @@ void RegisterSystems(flecs::world world) {
         if (!view.open) {
           cache->valid = false;
           if (panels) {
-            const auto shown = std::ranges::find(panels->panels, kEditorPanelId, &z13::gui::Panel::id);
-            if (shown != panels->panels.end()) {
-              shown->open = false;
-            }
+            ClosePanel(*panels, kEditorPanelId);
+            ClosePanel(*panels, kProfilePanelId);
           }
           return;
         }
@@ -170,6 +177,11 @@ void RegisterSystems(flecs::world world) {
         const auto shown = std::ranges::find(panels->panels, kEditorPanelId, &z13::gui::Panel::id);
         if (changed || shown == panels->panels.end() || !shown->open) {
           PublishPanel(*panels, BuildEditorPanel(view, graph_shown));
+          if (graph.profile_draft) {
+            PublishPanel(*panels, BuildProfilePanel(*graph.profile_draft));
+          } else {
+            ClosePanel(*panels, kProfilePanelId);
+          }
         }
         cache->valid = true;
         cache->revision = graph.revision;

@@ -71,6 +71,7 @@ struct EditorItemView {
   std::optional<std::array<int, 3>> gravity;
   std::string frame;
   std::string section;
+  bool has_route_profile {};
 };
 
 // What the editor's window shows of the graph being edited, filled by the plugin while `open`. Client only, never state.

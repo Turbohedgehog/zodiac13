@@ -96,6 +96,33 @@ void SubmitWideSegments(std::span<const overlay::Ribbon> ribbons) {
   rlEnd();
 }
 
+void DrawOverlayTriangles(std::span<const z13::station::OverlayTriangle> triangles) {
+  if (triangles.empty()) {
+    return;
+  }
+  rlDrawRenderBatchActive();
+  rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
+  rlSetTexture(rlGetTextureIdDefault());
+  rlEnableDepthTest();
+  rlEnableColorBlend();
+  rlSetBlendMode(RL_BLEND_ALPHA);
+  rlDisableDepthMask();
+  rlDisableBackfaceCulling();
+  rlBegin(RL_TRIANGLES);
+  constexpr float kCell = z13::station::kCellSize;
+  for (const z13::station::OverlayTriangle& triangle : triangles) {
+    rlColor4ub(triangle.color[0], triangle.color[1], triangle.color[2], triangle.color[3]);
+    for (const Eigen::Vector3f& vertex : triangle.vertices) {
+      const Eigen::Vector3f world_vertex = vertex * kCell;
+      rlVertex3f(world_vertex.x(), world_vertex.y(), world_vertex.z());
+    }
+  }
+  rlEnd();
+  rlDrawRenderBatchActive();
+  rlEnableBackfaceCulling();
+  rlEnableDepthMask();
+}
+
 // The debug overlay's boxes as wireframes, when it is on: on the default shader and texture
 // (the block shader would light the lines by view angle) and past the depth test, as the
 // edges lie on the walls' own faces.
@@ -171,6 +198,7 @@ void DrawLayerOverlay(const flecs::world& world, int viewport_height) {
   const auto* layers = world.try_get<z13::station::OverlayLayers>();
   const z13::station::OverlayLayer* layer = layers != nullptr && layers->shown ? layers->Find(*layers->shown) : nullptr;
   if (layer != nullptr) {
+    DrawOverlayTriangles(layer->triangles);
     DrawOverlayLines(layer->boxes, layer->segments, viewport_height);
   }
 }
