@@ -36,6 +36,7 @@ namespace {
 
 constexpr std::string_view kNodeTable = "node";
 constexpr std::string_view kEdgeTable = "edge";
+constexpr std::string_view kEdgeKindProperty = "kind";
 constexpr std::string_view kTitleAttribute = "title";
 constexpr std::string_view kUnitAttribute = "unit";
 constexpr std::string_view kListSeparator = ", ";
@@ -252,6 +253,31 @@ PropertyMap WithDefaults(const PropertySpecs& specs, const PropertyMap& given) {
     values.insert_or_assign(name, value);
   }
   return values;
+}
+
+std::optional<station::OpeningKind> OpeningKindOf(const PropertySchema& schema, const Edge& edge) {
+  namespace fbs = z13::fbs::station_properties;
+  const auto name = std::string(kEdgeKindProperty);
+  const auto given = edge.properties.find(name);
+  const auto spec = schema.edge.find(name);
+  if (given == edge.properties.end() && spec == schema.edge.end()) {
+    return std::nullopt;
+  }
+  const auto& value = given == edge.properties.end() ? spec->second.default_value : given->second;
+  const auto* text = std::get_if<std::string>(&value);
+  if (!text) {
+    return std::nullopt;
+  }
+  if (*text == fbs::EnumNameEdgeKind(fbs::EdgeKind::Door)) {
+    return station::OpeningKind::kDoor;
+  }
+  if (*text == fbs::EnumNameEdgeKind(fbs::EdgeKind::Passage)) {
+    return station::OpeningKind::kPassage;
+  }
+  if (*text == fbs::EnumNameEdgeKind(fbs::EdgeKind::Window)) {
+    return station::OpeningKind::kWindow;
+  }
+  return std::nullopt;
 }
 
 }  // namespace z13::editor::graph

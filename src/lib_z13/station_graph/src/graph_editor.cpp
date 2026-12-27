@@ -257,9 +257,10 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
     constexpr int kRoomWallCells = 2;
     const Eigen::Vector2d cells {profile.width / station::kCellSize, profile.height / station::kCellSize};
     const Eigen::Vector2d rounded = cells.array().round();
-    if (!cells.allFinite() || (rounded.array() <= 0).any() ||
-        rounded.maxCoeff() > std::numeric_limits<int>::max() - kRoomWallCells ||
-        (cells - rounded).cwiseAbs().maxCoeff() > kCellTolerance) {
+    const bool size_in_range = (rounded.array() > 0).all() &&
+                               rounded.maxCoeff() <= std::numeric_limits<int>::max() - kRoomWallCells;
+    const bool whole_cells = cells.allFinite() && (cells - rounded).cwiseAbs().maxCoeff() <= kCellTolerance;
+    if (!size_in_range || !whole_cells) {
       return std::unexpected("room profile dimensions must be positive whole cells");
     }
     const auto size = rounded.cast<int>().eval();

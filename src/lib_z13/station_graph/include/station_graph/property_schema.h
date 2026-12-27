@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,7 @@
 #include <flatbuffers/reflection.h>
 
 #include <lib_core/utils/status.h>
+#include <z13/components/station/wall.h>
 
 #include "station_graph/graph.h"
 
@@ -67,5 +69,7 @@ z13::Status CheckProperty(const PropertySpec& spec, const PropertyValue& value);
 z13::Status CheckProperties(const PropertySpecs& specs, const PropertyMap& given);
 
 PropertyMap WithDefaults(const PropertySpecs& specs, const PropertyMap& given);
+
+std::optional<station::OpeningKind> OpeningKindOf(const PropertySchema& schema, const Edge& edge);
 
 }  // namespace z13::editor::graph

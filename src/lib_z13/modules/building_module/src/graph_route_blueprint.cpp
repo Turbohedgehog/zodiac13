@@ -332,8 +332,11 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
         return std::unexpected("a profile section needs at least two links for transitions");
       }
       const Eigen::Vector2d size {section.width, section.height};
-      if (!size.allFinite() || (size.array() <= 0.0).any() || section.profile.size() != profile.size() ||
-          !IsNormalizedRouteProfile(section.profile) || ProfileAreaTwice(section.profile) * area_twice <= 0.0) {
+      const bool valid_dimensions = size.allFinite() && (size.array() > 0.0).all();
+      const bool corresponding_outline = section.profile.size() == profile.size() &&
+                                         IsNormalizedRouteProfile(section.profile) &&
+                                         ProfileAreaTwice(section.profile) * area_twice > 0.0;
+      if (!valid_dimensions || !corresponding_outline) {
         return std::unexpected("a profile section needs valid dimensions and matching vertices and winding");
       }
       const auto selection = SelectRoute(route, section.links.front().from, section.links.size(), section.links);

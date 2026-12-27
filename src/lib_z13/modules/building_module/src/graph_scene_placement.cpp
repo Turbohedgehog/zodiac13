@@ -151,8 +151,8 @@ std::set<std::string> ConnectedRooms(const graph::Graph& graph, const graph::Pro
       if (edge.from != room && edge.to != room) {
         continue;
       }
-      const auto values = graph::WithDefaults(schema.edge, edge.properties);
-      if (std::get<std::string>(values.at("kind")) == "Window") {
+      const auto kind = graph::OpeningKindOf(schema, edge);
+      if (!kind || *kind == station::OpeningKind::kWindow) {
         continue;
       }
       const auto& other = edge.from == room ? edge.to : edge.from;
@@ -422,8 +422,11 @@ std::expected<std::vector<GraphPlayerPlacement>, std::string> PlanLiveProfilePla
   world.query<const gameplay::Player, const gameplay::PlayerCollider*, const Eigen::Matrix4f*>()
       .each([&](flecs::entity entity, const gameplay::Player& player, const gameplay::PlayerCollider* collider,
                 const Eigen::Matrix4f* transform) {
-        if (!collider || !transform || !std::isfinite(collider->radius) ||
-            collider->radius <= 0.f || collider->radius >= tuning.eye_height || !transform->allFinite()) {
+        const bool valid_radius = collider && std::isfinite(collider->radius) &&
+                                  collider->radius > 0.f;
+        const bool valid_collider = valid_radius && collider->radius < tuning.eye_height;
+        const bool valid_transform = transform && transform->allFinite();
+        if (!valid_collider || !valid_transform) {
           invalid = std::min(invalid.value_or(player.id), player.id);
           return;
         }
@@ -475,8 +478,7 @@ std::expected<std::vector<GraphPlayerPlacement>, std::string> PlanLiveProfilePla
           if (edge.from != *current && edge.to != *current) {
             continue;
           }
-          const auto values = graph::WithDefaults(edit.schema.edge, edge.properties);
-          if (std::get<std::string>(values.at("kind")) != "Passage") {
+          if (graph::OpeningKindOf(edit.schema, edge) != station::OpeningKind::kPassage) {
             continue;
           }
           const auto& other = edge.from == *current ? edge.to : edge.from;

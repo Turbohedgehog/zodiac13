@@ -123,7 +123,7 @@ int WallHeightAt(const WallGeometry& wall, int steps, int step) {
 
 std::expected<std::vector<Block>, std::string> OpeningPanels(
     const WallGeometry& wall, const WallEnds& ends, std::span<const WallOpening> openings,
-    const Palette& palette, std::vector<WallPanelSurface>* surfaces) {
+    const Palette& palette, const std::function<void(const WallGeometry&, const Block&)>& on_panel) {
   const int steps = WallSteps(wall);
   if (steps == 0) {
     return std::unexpected(std::string {"the wall's nodes coincide in its plane"});
@@ -146,7 +146,6 @@ std::expected<std::vector<Block>, std::string> OpeningPanels(
   const Eigen::Vector3i step = span / steps;
   const int direction = std::clamp(wall.stick_a.length, -1, 1);
   std::vector<Block> blocks;
-  std::vector<WallPanelSurface> preview;
   for (const Stretch& stretch : StretchesOf(steps, ends, sorted)) {
     if (stretch.to_step == stretch.from_step) {
       continue;
@@ -171,16 +170,9 @@ std::expected<std::vector<Block>, std::string> OpeningPanels(
       block->spec.type_id = z13::station::kDoorPanelPrimitiveId;
     }
     blocks.push_back(*block);
-    if (surfaces) {
-      Eigen::Vector3i top_a = piece.node_a;
-      Eigen::Vector3i top_b = piece.node_b;
-      top_a[axis] += piece.stick_a.length;
-      top_b[axis] += piece.stick_b.length;
-      preview.push_back({.vertices = {piece.node_a, piece.node_b, top_b, top_a}, .glass = stretch.glass});
+    if (on_panel) {
+      on_panel(piece, *block);
     }
-  }
-  if (surfaces) {
-    *surfaces = std::move(preview);
   }
   return blocks;
 }

@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <vector>
+
 #include <primitives/blueprint.h>
 
 #include <station_graph/graph.h>
@@ -27,6 +29,11 @@ namespace z13::editor::graph {
 struct GeneratedSlabRange {
   std::size_t begin {};
   std::size_t end {};
+};
+
+struct ProfileRoomSurfaces {
+  std::vector<ProfileFace> walls;
+  std::vector<ProfileFace> windows;
 };
 
 std::expected<ProfileRoomSurfaces, std::string> BuildProfileRoomPreview(

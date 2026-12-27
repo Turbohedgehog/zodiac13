@@ -236,7 +236,9 @@ bool OnlyProfileShapesChanged(const graph::Graph& original, const graph::Graph& 
   for (std::size_t i = 0; i < expected.nodes.size(); ++i) {
     auto& before = expected.nodes[i].features;
     const auto& after = candidate.nodes[i].features;
-    if (before && before->gravity_route && after && after->gravity_route) {
+    const bool had_route = before && before->gravity_route;
+    const bool has_route = after && after->gravity_route;
+    if (had_route && has_route) {
       before->gravity_route->profile = after->gravity_route->profile;
       before->gravity_route->profile_sections = after->gravity_route->profile_sections;
     }
@@ -269,9 +271,11 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
                         const BuildingTuning& building, const PhysicsTuning& physics) {
   const auto* scene = world.try_get<station::StationGraphIdentity>();
   const auto grid = station::MainGridData<station::Grid>(world);
-  if (!scene || scene->name != *edit.live_profile_scene || scene->name != primitives::kGraphBuiltScene ||
-      !grid || !world.has<gameplay::Gameplay>() ||
-      !world.has<station::StationMode>() || world.has<net::ClientRole>() || world.has<net::ServerRole>()) {
+  const bool matching_scene = scene && scene->name == *edit.live_profile_scene &&
+                              scene->name == primitives::kGraphBuiltScene;
+  const bool active_station = grid && world.has<gameplay::Gameplay>() && world.has<station::StationMode>();
+  const bool online = world.has<net::ClientRole>() || world.has<net::ServerRole>();
+  if (!matching_scene || !active_station || online) {
     return std::unexpected("live profile edits require a matching offline station scene");
   }
   if (!edit.previous || !OnlyProfileShapesChanged(*edit.previous, edit.graph)) {
@@ -291,8 +295,9 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
   if (!before || !after || !before_layout) {
     return std::unexpected("could not prepare the old and new layouts for a live profile edit");
   }
-  if (grid->get() != after->grid || before_layout->grid != after->grid ||
-      before_layout->walls != after->walls || before_layout->openings != after->openings) {
+  const bool same_grid = grid->get() == after->grid && before_layout->grid == after->grid;
+  const bool same_walls = before_layout->walls == after->walls && before_layout->openings == after->openings;
+  if (!same_grid || !same_walls) {
     return std::unexpected("close the scene before changing the room walls or openings");
   }
   const auto removed = ChangedPanels(before_layout->blocks, after->blocks);

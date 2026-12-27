@@ -16,8 +16,8 @@
 
 #pragma once
 
-#include <array>
 #include <expected>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -33,12 +33,6 @@ namespace z13::building::primitives {
 inline constexpr int kMinSideSteps = 1;
 inline constexpr int kMinLintelCells = 1;
 
-// The nominal face before adding panel thickness and end cuts.
-struct WallPanelSurface {
-  std::array<Eigen::Vector3i, 4> vertices;
-  bool glass {};
-};
-
 // The whole steps a wall's openings are measured in: its plan offset over their gcd, so every
 // step ends on whole cells. Zero where the nodes coincide in the plane.
 int WallSteps(const WallGeometry& wall);
@@ -53,6 +47,6 @@ int WallHeightAt(const WallGeometry& wall, int steps, int step);
 // them (at either side of the opening), or a door with a sill.
 std::expected<std::vector<z13::station::Block>, std::string> OpeningPanels(
     const WallGeometry& wall, const WallEnds& ends, std::span<const z13::station::WallOpening> openings,
-    const Palette& palette, std::vector<WallPanelSurface>* surfaces = nullptr);
+    const Palette& palette, const std::function<void(const WallGeometry&, const z13::station::Block&)>& on_panel = {});
 
 }  // namespace z13::building::primitives

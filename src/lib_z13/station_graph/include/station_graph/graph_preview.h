@@ -35,11 +35,6 @@ struct ProfileRoomContext {
   std::optional<std::array<std::string, 2>> run;
 };
 
-struct ProfileRoomSurfaces {
-  std::vector<ProfileFace> walls;
-  std::vector<ProfileFace> windows;
-};
-
 struct ProfilePreview {
   Route route;
   std::optional<ProfileRoomContext> room;

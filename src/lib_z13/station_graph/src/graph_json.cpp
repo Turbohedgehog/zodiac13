@@ -225,8 +225,12 @@ bool CheckRouteLink(const RouteLink& link, const Route& route, const std::set<st
 bool CheckProfileSections(const Route& route) {
   std::set<std::pair<std::string_view, std::string_view>> profiled_links;
   for (const auto& section : *route.profile_sections) {
-    if (!IsFinite(section.width) || section.width <= 0 || !IsFinite(section.height) || section.height <= 0 ||
-        !CheckProfile(section.profile) || section.links.empty()) {
+    const bool valid_width = IsFinite(section.width) && section.width > 0;
+    const bool valid_height = IsFinite(section.height) && section.height > 0;
+    if (!valid_width || !valid_height) {
+      return false;
+    }
+    if (!CheckProfile(section.profile) || section.links.empty()) {
       return false;
     }
     const auto selected = SelectRoute(route, section.links.front().from, section.links.size(), section.links);

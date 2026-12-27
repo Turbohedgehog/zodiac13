@@ -507,7 +507,10 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
     }
     Side& side = *owner->second;
     const auto values = WithDefaults(schema.edge, edge.properties);
-    const auto& kind = std::get<std::string>(values.at("kind"));
+    const auto kind = OpeningKindOf(schema, edge);
+    if (!kind) {
+      return std::unexpected(std::format("unknown opening kind for '{}'", edge.id));
+    }
     const Span stretch = *Overlap(Inner(graph.nodes[*from].box, side.along), Inner(graph.nodes[*to].box, side.along));
     const int width = std::get<int>(values.at("width"));
     constexpr int kSideMargin = building::primitives::kMinSideSteps;
@@ -519,15 +522,14 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
     for (const auto room : {*from, *to}) {
       if (const auto& profile = profiles[room]; profile) {
         const int start = side.wall.node_a[side.along] + offset;
-        if (kind != "Passage" || !Contains(profile->floor, {start, start + width})) {
+        if (*kind != OpeningKind::kPassage || !Contains(profile->floor, {start, start + width})) {
           return std::unexpected(std::format("passage '{}' does not fit the profile floor", edge.id));
         }
       }
     }
-    const WallOpening opening {.kind = kind == "Window" ? OpeningKind::kWindow :
-                                       kind == "Door" ? OpeningKind::kDoor : OpeningKind::kPassage,
-                               .offset = offset, .width = width, .sill = kind == "Window" ? 4 : 0,
-                               .height = kind == "Window" ? 5 : 10};
+    const bool window = *kind == OpeningKind::kWindow;
+    const WallOpening opening {.kind = *kind, .offset = offset, .width = width,
+                               .sill = window ? 4 : 0, .height = window ? 5 : 10};
     for (const auto& other : side.openings) {
       if (Overlap({opening.offset - kSideMargin, opening.offset + opening.width + kSideMargin},
                   {other.offset - kSideMargin, other.offset + other.width + kSideMargin})) {
@@ -582,29 +584,32 @@ std::expected<ProfileRoomSurfaces, std::string> BuildProfileRoomPreview(
       return std::unexpected(added.error());
     }
   }
-  for (std::size_t i = 0; i < wall_segments.walls.size(); ++i) {
-    std::vector<building::primitives::WallPanelSurface> surfaces;
-    if (auto added = building::primitives::OpeningPanels(wall_segments.walls[i], {}, wall_segments.openings[i],
-                                                       palette, &surfaces); !added) {
-      return std::unexpected(added.error());
-    }
-    for (auto& surface : surfaces) {
-      auto& faces = surface.glass ? result.windows : result.walls;
-      auto& quad = surface.vertices;
-      if (run) {
-        const int first = quad[0].x();
-        const int last = quad[1].x();
-        const bool outside = first == last ? (first < run->low || first > run->high)
-                                           : (last <= run->low || first >= run->high);
-        if (outside) {
-          continue;
-        }
-        for (auto& point : quad) {
-          point.x() = std::clamp(point.x(), run->low, run->high);
-        }
+  const auto append_surface = [&](const WallGeometry& wall, const station::Block& block) {
+    Eigen::Vector3i top_a = wall.node_a;
+    Eigen::Vector3i top_b = wall.node_b;
+    top_a.z() += wall.stick_a.length;
+    top_b.z() += wall.stick_b.length;
+    std::array quad {wall.node_a, wall.node_b, top_b, top_a};
+    if (run) {
+      const int first = quad[0].x();
+      const int last = quad[1].x();
+      const bool outside = first == last ? (first < run->low || first > run->high)
+                                         : (last <= run->low || first >= run->high);
+      if (outside) {
+        return;
       }
-      faces.push_back({quad[0], quad[1], quad[2]});
-      faces.push_back({quad[0], quad[2], quad[3]});
+      for (auto& point : quad) {
+        point.x() = std::clamp(point.x(), run->low, run->high);
+      }
+    }
+    auto& faces = block.spec.type_id == station::kGlassPanelPrimitiveId ? result.windows : result.walls;
+    faces.push_back({quad[0], quad[1], quad[2]});
+    faces.push_back({quad[0], quad[2], quad[3]});
+  };
+  for (std::size_t i = 0; i < wall_segments.walls.size(); ++i) {
+    if (auto added = building::primitives::OpeningPanels(wall_segments.walls[i], {}, wall_segments.openings[i],
+                                                        palette, append_surface); !added) {
+      return std::unexpected(added.error());
     }
   }
   return result;
