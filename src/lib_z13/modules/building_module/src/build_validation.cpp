@@ -29,6 +29,7 @@
 #include <primitives/palette.h>
 
 #include "block_entities.h"
+#include "blueprint_walls.h"
 
 namespace z13::building {
 
@@ -119,6 +120,23 @@ Status ValidateBlueprint(
   for (size_t i = 0; i < wall_panels.size(); ++i) {
     if (const Status valid = ValidateBuild(wall_panels[i], view); !valid) {
       return std::unexpected(std::format("wall panel {}: {}", i, valid.error()));
+    }
+  }
+  return {};
+}
+
+Status ValidateBlueprintGrids(std::span<const primitives::BlueprintGridPart> grids,
+                              const primitives::Palette& palette, const BuildingTuning& tuning) {
+  for (const auto& part : grids) {
+    auto panels = BlueprintPanels(part.walls, palette, tuning, part.openings);
+    if (!panels) {
+      return std::unexpected(std::format("grid {}: {}", part.grid.id, panels.error()));
+    }
+    for (auto& panel : *panels) {
+      panel.grid = part.grid.id;
+    }
+    if (const Status valid = ValidateBlueprint(part.blocks, palette, tuning, *panels); !valid) {
+      return std::unexpected(std::format("grid {}: {}", part.grid.id, valid.error()));
     }
   }
   return {};

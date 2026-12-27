@@ -61,24 +61,6 @@ using primitives::SceneBlueprint;
 using z13::station::StationMode;
 using z13::station::StationSceneChoice;
 
-// The blocks and wall panels of every grid of a blueprint must build, each in its own grid.
-Status ValidateGrids(std::span<const z13::building::primitives::BlueprintGridPart> grids, const BlockPalette& palette,
-                     const BuildingTuning& tuning) {
-  for (const z13::building::primitives::BlueprintGridPart& part : grids) {
-    auto panels = BlueprintPanels(part.walls, palette.palette, tuning, part.openings);
-    if (!panels) {
-      return std::unexpected(std::format("grid {}: {}", part.grid.id, panels.error()));
-    }
-    for (z13::station::Block& panel : *panels) {
-      panel.grid = part.grid.id;
-    }
-    if (const Status valid = ValidateBlueprint(part.blocks, palette.palette, tuning, *panels); !valid) {
-      return std::unexpected(std::format("grid {}: {}", part.grid.id, valid.error()));
-    }
-  }
-  return {};
-}
-
 // The conduits' kinds are the conduit module's: without it a blueprint's runs are left out.
 Status ResolveConduits(std::span<const z13::building::primitives::BlueprintConduit> runs,
                        const z13::conduit::ConduitKinds& kinds, std::vector<z13::conduit::Conduit>& resolved) {
@@ -182,7 +164,7 @@ void PopulateStationScene(
     if (const Status main_valid = ValidateBlueprint(data.main.blocks, palette.palette, tuning, *panels); !main_valid) {
       return main_valid;
     }
-    return ValidateGrids(data.grids, palette, tuning);
+    return ValidateBlueprintGrids(data.grids, palette.palette, tuning);
   });
   if (!valid) {
     log_error("station: no scene '{}': {} ({})", *scene, valid.error(), file.string());

@@ -16,7 +16,10 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <station_graph/graph_editor.h>
 #include <z13_tests/shipped_station.h>
@@ -91,6 +94,67 @@ TEST(GraphEditorTest, SetsPropertiesAndTheBoxOfARoom) {
   EXPECT_EQ(std::get<int>(editor.graph().nodes[0].properties.at("height")), kHeight);
   EXPECT_EQ(std::get<std::string>(editor.graph().edges[0].properties.at("kind")), "Passage");
   EXPECT_EQ(editor.graph().nodes[1].box.size.x(), kRoomCells * 2);
+}
+
+TEST(GraphEditorTest, ChangesRoomRouteProfileAsOneUndoableEdit) {
+  Graph graph;
+  Node room = RoomAt("a", 0);
+  Route route {
+      .id = "gravity",
+      .name = "Gravity",
+      .nodes = {{.id = "start", .position = {1, 2, 3}, .gravity = std::array<double, 3>{0, 0, -9.8}},
+                {.id = "end", .position = {4, 5, 6}}},
+      .links = {{.from = "start", .to = "end"}},
+      .profile_width = 2,
+      .profile_height = 3,
+      .profile = std::vector<std::array<double, 2>>{{{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}},
+  };
+  room.features = RoomFeatures {.gravity_route = route};
+  graph.nodes.push_back(room);
+  GraphEditor editor(std::move(graph), ShippedEditor().schema());
+  const Graph original = editor.graph();
+  const std::vector<std::array<double, 2>> outline {
+      {-0.5, -0.5}, {0, -0.25}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}};
+
+  ASSERT_TRUE(editor.SetRoomRouteProfile("a", 4, 5, outline));
+  ASSERT_TRUE(editor.CanUndo());
+  const Route& changed = *editor.graph().nodes.front().features->gravity_route;
+  EXPECT_EQ(changed.profile_width, 4);
+  EXPECT_EQ(changed.profile_height, 5);
+  EXPECT_EQ(changed.profile, outline);
+  EXPECT_EQ(changed.nodes, route.nodes);
+  EXPECT_EQ(changed.links, route.links);
+
+  ASSERT_TRUE(editor.Undo());
+  EXPECT_EQ(editor.graph(), original);
+  ASSERT_TRUE(editor.Redo());
+  EXPECT_EQ(*editor.graph().nodes.front().features->gravity_route->profile, outline);
+}
+
+TEST(GraphEditorTest, RefusesInvalidOrMissingRoomRouteProfilesWithoutHistory) {
+  Graph graph;
+  Node room = RoomAt("a", 0);
+  room.features = RoomFeatures {.gravity_route = Route {
+      .id = "gravity", .name = "Gravity", .nodes = {{.id = "start"}, {.id = "end"}},
+      .profile_width = 2, .profile_height = 3,
+      .profile = std::vector<std::array<double, 2>>{{{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}}}};
+  graph.nodes.push_back(room);
+  GraphEditor editor(std::move(graph), ShippedEditor().schema());
+  const Graph original = editor.graph();
+  const std::vector<std::array<double, 2>> self_intersecting {
+      {-0.5, -0.5}, {0.5, 0.5}, {0.5, -0.5}, {-0.5, 0.5}};
+  const std::vector<std::array<double, 2>> valid {
+      {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}};
+
+  EXPECT_FALSE(editor.SetRoomRouteProfile("a", 4, 5, self_intersecting));
+  EXPECT_FALSE(editor.SetRoomRouteProfile("a", 0, 5, valid));
+  EXPECT_FALSE(editor.SetRoomRouteProfile("missing", 4, 5, valid));
+  EXPECT_EQ(editor.graph(), original);
+  EXPECT_FALSE(editor.CanUndo());
+  EXPECT_FALSE(editor.CanRedo());
+
+  ASSERT_TRUE(editor.SetRoomRouteProfile("a", 2, 3, valid));
+  EXPECT_FALSE(editor.CanUndo());
 }
 
 TEST(GraphEditorTest, UndoAndRedoWalkTheEditsBackAndForward) {

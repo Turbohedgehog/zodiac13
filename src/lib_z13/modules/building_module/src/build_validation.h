@@ -24,6 +24,7 @@
 
 #include <z13/components/station/block.h>
 #include <z13/components/station/block_brush.h>
+#include <primitives/blueprint.h>
 #include <grid/block_index.h>
 #include <primitives/palette_fwd.h>
 #include <z13_settings/building_tuning.h>
@@ -63,6 +64,9 @@ Status ValidateBuild(
 Status ValidateBlueprint(
     std::span<const z13::station::Block> blocks, const z13::building::primitives::Palette& palette,
     const BuildingTuning& tuning, std::span<const z13::station::Block> wall_panels = {});
+
+Status ValidateBlueprintGrids(std::span<const primitives::BlueprintGridPart> grids,
+                              const primitives::Palette& palette, const BuildingTuning& tuning);
 
 // The last spawn point stays, or new players would have nowhere to appear.
 Status ValidateDestroy(

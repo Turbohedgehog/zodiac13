@@ -31,6 +31,7 @@ struct GraphSceneEdit {
   std::optional<Graph> previous;
   PropertySchema schema;
   Status result = std::unexpected("no station builder is available");
+  bool validate_only {};
 };
 
 }  // namespace z13::editor::graph

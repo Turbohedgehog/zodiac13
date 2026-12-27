@@ -32,6 +32,7 @@
 #include <primitives/palette.h>
 #include <primitives/wall_bend.h>
 #include <station_graph/graph_geometry.h>
+#include <station_graph/graph_json.h>
 #include <station_graph/graph_preview.h>
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/gameplay/net.h>
@@ -45,6 +46,7 @@
 
 #include "block_entities.h"
 #include "graph_route_blueprint.h"
+#include "graph_station_blueprint.h"
 #include "blueprint_walls.h"
 #include "build_validation.h"
 #include "graph_blueprint.h"
@@ -200,6 +202,27 @@ Status ApplyGraph(flecs::world world, const graph::GraphSceneEdit& edit, const p
   return {};
 }
 
+Status ValidateGraphCandidate(const graph::GraphSceneEdit& edit, const primitives::Palette& palette,
+                              const BuildingTuning& building) {
+  if (const Status valid = graph::ValidateGraph(edit.graph, edit.schema); !valid) {
+    return valid;
+  }
+  graph::GeneratedSlabRange slabs;
+  auto scene = graph::CompileStationGraph(edit.graph, edit.schema, palette, building.max_block_cells, &slabs);
+  if (!scene) {
+    return std::unexpected(scene.error());
+  }
+  const auto panels = BlueprintPanels(scene->main.walls, palette, building, scene->main.openings);
+  if (!panels) {
+    return std::unexpected(panels.error());
+  }
+  ClipGraphSlabs(scene->main, slabs, *panels, palette);
+  if (const Status valid = ValidateBlueprint(scene->main.blocks, palette, building, *panels); !valid) {
+    return valid;
+  }
+  return ValidateBlueprintGrids(scene->grids, palette, building);
+}
+
 void AppendGravityPreview(const graph::Node& room, int height, std::vector<graph::GraphPreview::Segment>& arrows) {
   std::vector<primitives::BlueprintGravityZone> zones;
   if (!graph::AppendRoomGravity(room, height, zones) || zones.empty()) {
@@ -300,7 +323,8 @@ void RegisterGraphSceneSystem(flecs::world& world) {
                  const BuildingTuning& building, const PhysicsTuning& physics) {
           auto world = entity.world();
           const z13::ImmediateScope immediate(world);
-          edit.result = ApplyGraph(world, edit, palette.palette, building, physics);
+          edit.result = edit.validate_only ? ValidateGraphCandidate(edit, palette.palette, building)
+                                           : ApplyGraph(world, edit, palette.palette, building, physics);
         });
   });
 }

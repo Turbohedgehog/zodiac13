@@ -161,6 +161,11 @@ struct EditorProfilePresetCommand {
   std::string preset;
 };
 
+struct EditorProfileApplyCommand {
+  using Command = z13::Command<std::string, "Checks the draft corridor and applies it to the loaded graph.",
+                               Tags<kDebugTag, kEditorTag>>;
+};
+
 struct EditorSetGravityCommand {
   using Command = z13::Command<std::string, "Sets a shared frame gravity component in hundredths of m/s² for room id.",
                                Tags<kDebugTag, kEditorTag>>;
@@ -230,15 +235,18 @@ std::string SummaryOf(const graph::Graph& graph) {
   return std::format("{} rooms, {} edges", graph.nodes.size(), graph.edges.size());
 }
 
-z13::Status ApplyGraph(flecs::world world, const graph::GraphEditor& editor,
-                       std::optional<graph::Graph> previous = std::nullopt) {
+z13::Status RequestGraphEdit(flecs::world world, graph::GraphSceneEdit edit) {
   const z13::ImmediateScope immediate(world);
-  const auto request = world.entity().set(graph::GraphSceneEdit {
-      .graph = editor.graph(), .previous = std::move(previous), .schema = editor.schema()});
+  const auto request = world.entity().set(std::move(edit));
   world.event<graph::GraphSceneEdit>().id<graph::GraphSceneEdit>().entity(request).emit();
-  z13::Status result = request.get<graph::GraphSceneEdit>().result;
+  z13::Status result = std::move(request.get_mut<graph::GraphSceneEdit>().result);
   request.destruct();
   return result;
+}
+
+z13::Status ApplyGraph(flecs::world world, const graph::GraphEditor& editor,
+                       std::optional<graph::Graph> previous = std::nullopt) {
+  return RequestGraphEdit(world, {.graph = editor.graph(), .previous = std::move(previous), .schema = editor.schema()});
 }
 
 // Runs `edit` on the loaded editor and answers the graph's size, or the reason the edit was refused.
@@ -313,6 +321,7 @@ void CloseProfile(EditorGraph& state) {
 
 void UpdateProfile(flecs::world world, EditorGraph& state) {
   auto& draft = *state.profile_draft;
+  draft.apply_error.clear();
   auto selected = graph::SelectRoute(draft.preview.route, draft.start, static_cast<std::size_t>(draft.link_count),
                                     draft.choices);
   draft.branches = std::move(selected.branches);
@@ -359,9 +368,9 @@ void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyO
   for (auto& node : route.nodes) {
     Eigen::Map<Eigen::Vector3d>(node.position.data()) += origin;
   }
-  state.profile_draft = ProfileDraft {.room = room.id, .start = route.nodes.front().id,
+  state.profile_draft = ProfileDraft {.original_room = room, .start = route.nodes.front().id,
                                       .link_count = static_cast<int>(route.links.size()),
-                                      .original_profile = *route.profile, .preview = {.route = std::move(route)}};
+                                      .preview = {.route = std::move(route)}};
   UpdateProfile(world, state);
   reply.Succeed(room.id);
 }
@@ -442,10 +451,62 @@ z13::Status SetProfilePreset(ProfileDraft& draft, const EditorProfilePresetComma
                {kHalfExtent, kChamfer}, {kChamfer, kHalfExtent}, {-kChamfer, kHalfExtent},
                {-kHalfExtent, kChamfer}, {-kHalfExtent, -kChamfer}};
   } else {
-    profile = draft.original_profile;
+    profile = *draft.original_room.features->gravity_route->profile;
   }
   draft.preset = *selected;
   return {};
+}
+
+z13::Status CommitProfile(flecs::world world, EditorGraph& state, const ProfileDraft& draft) {
+  if (!draft.preview.faces) {
+    return std::unexpected(draft.preview.faces.error());
+  }
+  const auto grid = z13::station::MainGridEntity(world);
+  if (grid.is_valid() && grid.id() == state.applied_grid) {
+    return std::unexpected("close the live graph scene before applying this profile to the graph");
+  }
+  const auto& source = draft.preview.route;
+  if (draft.start != source.nodes.front().id || std::cmp_not_equal(draft.link_count, source.links.size()) ||
+      source.links.size() != source.nodes.size() - 1) {
+    return std::unexpected("select the complete room route to apply a profile");
+  }
+  auto& editor = *state.editor;
+  const auto index = graph::FindNode(editor.graph(), draft.original_room.id);
+  if (!index || editor.graph().nodes[*index] != draft.original_room) {
+    return std::unexpected("the room changed while the profile was open; reopen the draft");
+  }
+
+  auto candidate = editor;
+  if (auto changed = candidate.SetRoomRouteProfile(draft.original_room.id, source.profile_width,
+                                                   source.profile_height, *source.profile); !changed) {
+    return changed;
+  }
+  if (candidate.graph() == editor.graph()) {
+    return {};
+  }
+  if (auto validated = RequestGraphEdit(world, {.graph = candidate.graph(), .schema = candidate.schema(),
+                                                .validate_only = true}); !validated) {
+    return validated;
+  }
+  editor = std::move(candidate);
+  return {};
+}
+
+void ApplyProfile(flecs::world world, ReplyOf<EditorProfileApplyCommand>& reply) {
+  auto& state = world.get_mut<EditorGraph>();
+  if (!state.editor || !state.profile_draft || !world.get<z13::editor::EditorView>().open) {
+    reply.Fail("open a route profile first");
+    return;
+  }
+  auto& draft = *state.profile_draft;
+  if (const auto committed = CommitProfile(world, state, draft); !committed) {
+    draft.apply_error = committed.error();
+    ++state.revision;
+    reply.Fail(draft.apply_error);
+    return;
+  }
+  CloseProfile(state);
+  reply.Succeed("profile applied to the graph");
 }
 
 void Load(flecs::world world, const EditorLoadCommand& request, ReplyOf<EditorLoadCommand>& reply) {
@@ -514,7 +575,7 @@ void RegisterEditorCommandComponents(flecs::world world) {
                                   EditorRemoveRoomCommand, EditorAddEdgeCommand, EditorRemoveEdgeCommand,
                                   EditorSetSectionCommand, EditorProfileCommand, EditorProfileSizeCommand,
                                   EditorProfileStartCommand, EditorProfileLinksCommand, EditorProfileBranchCommand,
-                                  EditorProfilePresetCommand,
+                                  EditorProfilePresetCommand, EditorProfileApplyCommand,
                                   EditorSetGravityCommand, EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
                                   EditorReturnCommand, EditorWindowCommand, EditorGraphOverlayCommand,
                                   EditorUndoCommand,
@@ -605,6 +666,15 @@ void RegisterEditorCommandSystems(flecs::world world) {
       world, "EditorCommands::ProfilePreset", profile,
       [](flecs::iter& it, size_t, const EditorProfilePresetCommand& request, ReplyOf<EditorProfilePresetCommand>& reply) {
         ChangeProfile(it.world(), request, reply, SetProfilePreset);
+      });
+  CommandSystem<EditorProfileApplyCommand>(
+      world, "EditorCommands::ProfileApply",
+      [](auto& builder) {
+        builder.immediate();
+        builder.template write<EditorGraph>().template read<z13::editor::EditorView>().template read<z13::station::Grid>();
+      },
+      [](flecs::iter& it, size_t, const EditorProfileApplyCommand&, ReplyOf<EditorProfileApplyCommand>& reply) {
+        ApplyProfile(it.world(), reply);
       });
   CommandSystem<EditorSetGravityCommand>(
       world, "EditorCommands::SetGravity", applies,
