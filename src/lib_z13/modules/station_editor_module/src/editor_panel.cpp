@@ -257,13 +257,43 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
   panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "room",
                            .label = room.name.empty() ? room.id : room.name});
   z13::gui::PanelWidget canvas {.kind = PanelWidgetKind::kPolygon, .id = "cross_section"};
-  if (route.profile) {
-    for (const auto& point : *route.profile) {
-      canvas.polygon.emplace_back(static_cast<float>(point[0] * route.profile_width),
-                                  static_cast<float>(point[1] * route.profile_height));
+  canvas.polygon_editable = true;
+  canvas.polygon_scale = Eigen::Vector2f(static_cast<float>(route.profile_width),
+                                         static_cast<float>(route.profile_height));
+  canvas.action = ActionOf("editor_profile_vertex");
+  const auto& displayed_profile = draft.preset == kCustomProfile && draft.manual_profile.size() < 3
+                                      ? draft.manual_profile
+                                      : *route.profile;
+  if (draft.preset == kCustomProfile && draft.manual_profile.size() >= 3) {
+    Eigen::Vector2f minimum(std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity());
+    Eigen::Vector2f maximum = -minimum;
+    for (const auto& point : draft.manual_profile) {
+      const Eigen::Vector2f value(static_cast<float>(point[0]), static_cast<float>(point[1]));
+      minimum = minimum.cwiseMin(value);
+      maximum = maximum.cwiseMax(value);
+    }
+    const Eigen::Vector2f extent = maximum - minimum;
+    if (extent.x() > 0.f && extent.y() > 0.f) {
+      canvas.polygon_input_offset = minimum;
+      canvas.polygon_input_extent = extent;
     }
   }
+  for (const auto& point : displayed_profile) {
+    canvas.polygon.emplace_back(static_cast<float>(point[0] * route.profile_width),
+                                static_cast<float>(point[1] * route.profile_height));
+  }
   panel.widgets.push_back(std::move(canvas));
+  panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "profile_edit_hint",
+                           .label = "Click to add a vertex; drag a numbered vertex to move it."});
+  panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "profile_clear",
+                           .label = "Clear contour", .action = ActionOf("editor_profile_clear")});
+  for (std::size_t i = 0; i < displayed_profile.size(); ++i) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kButton,
+                             .id = std::format("profile_delete_{}", i),
+                             .label = std::format("Delete vertex {}", i),
+                             .action = ActionOf("editor_profile_delete_vertex",
+                                                {{"index", static_cast<std::int64_t>(i)}})});
+  }
 
   PanelWidget start {.kind = PanelWidgetKind::kPicker,
                      .id = "profile_start",

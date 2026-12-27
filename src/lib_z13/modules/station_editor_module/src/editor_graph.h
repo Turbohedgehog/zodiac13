@@ -33,7 +33,9 @@ inline constexpr std::string_view kOriginalProfile = "Original";
 inline constexpr std::string_view kRectangleProfile = "Rectangle";
 inline constexpr std::string_view kTriangleProfile = "Triangle";
 inline constexpr std::string_view kOctagonProfile = "Octagon";
-inline constexpr std::array kProfilePresets {kOriginalProfile, kRectangleProfile, kTriangleProfile, kOctagonProfile};
+inline constexpr std::string_view kCustomProfile = "Custom";
+inline constexpr std::array kProfilePresets {kOriginalProfile, kRectangleProfile, kTriangleProfile, kOctagonProfile,
+                                             kCustomProfile};
 
 struct ProfileDraft {
   z13::editor::graph::Node original_room;
@@ -41,6 +43,7 @@ struct ProfileDraft {
   int link_count {};
   std::vector<z13::editor::graph::RouteLink> choices;
   std::vector<z13::editor::graph::RouteBranch> branches;
+  std::vector<std::array<double, 2>> manual_profile;
   std::string preset {kProfilePresets.front()};
   std::string apply_error;
   z13::editor::graph::ProfilePreview preview;

@@ -17,6 +17,7 @@
 #include "panel_windows.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <string>
 #include <string_view>
@@ -50,12 +51,14 @@ constexpr int kStep = 1;
 constexpr int kFastStep = 5;
 constexpr std::string_view kTrue = "true";
 constexpr std::string_view kFalse = "false";
+constexpr float kVertexHitRadius = 14.f;
 
 std::string Labeled(std::string_view caption, std::string_view id) {
   return std::format("{}##{}", caption, id);
 }
 
-void DrawPolygon(const PanelWidget& widget) {
+void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
+                 std::optional<PolygonDrag>& drag) {
   const ImVec2 canvas_min = ImGui::GetCursorScreenPos();
   const ImVec2 available = ImGui::GetContentRegionAvail();
   const ImVec2 canvas_size(std::max(1.f, available.x), Em(kPolygonCanvasHeightEm));
@@ -65,17 +68,24 @@ void DrawPolygon(const PanelWidget& widget) {
   draw->AddRectFilled(canvas_min, canvas_max, IM_COL32(18, 22, 28, 255), 3.f);
   draw->AddRect(canvas_min, canvas_max, IM_COL32(70, 78, 88, 255), 3.f);
 
-  if (widget.polygon.size() < 3) {
-    const char* empty = "No polygon";
-    const ImVec2 text_size = ImGui::CalcTextSize(empty);
+  if (widget.polygon.empty() && !widget.polygon_editable) {
+    constexpr std::string_view empty = "No polygon";
+    const ImVec2 text_size = ImGui::CalcTextSize(empty.data());
     draw->AddText({canvas_min.x + (canvas_size.x - text_size.x) * .5f,
                    canvas_min.y + (canvas_size.y - text_size.y) * .5f},
-                  IM_COL32(150, 158, 168, 255), empty);
+                  IM_COL32(150, 158, 168, 255), empty.data());
     return;
   }
+  if (widget.polygon.empty()) {
+    constexpr std::string_view empty = "Tap or click to add vertices";
+    const ImVec2 text_size = ImGui::CalcTextSize(empty.data());
+    draw->AddText({canvas_min.x + (canvas_size.x - text_size.x) * .5f,
+                   canvas_min.y + (canvas_size.y - text_size.y) * .5f},
+                  IM_COL32(150, 158, 168, 255), empty.data());
+  }
 
-  Eigen::Vector2f minimum = widget.polygon.front();
-  Eigen::Vector2f maximum = widget.polygon.front();
+  Eigen::Vector2f minimum = widget.polygon.empty() ? Eigen::Vector2f::Constant(-0.5f) : widget.polygon.front();
+  Eigen::Vector2f maximum = widget.polygon.empty() ? Eigen::Vector2f::Constant(0.5f) : widget.polygon.front();
   for (const Eigen::Vector2f& point : widget.polygon) {
     minimum = minimum.cwiseMin(point);
     maximum = maximum.cwiseMax(point);
@@ -83,9 +93,15 @@ void DrawPolygon(const PanelWidget& widget) {
   const Eigen::Vector2f extent = maximum - minimum;
   const float plot_width = std::max(1.f, canvas_size.x - 2.f * kPolygonPadding);
   const float plot_height = std::max(1.f, canvas_size.y - 2.f * kPolygonPadding);
-  const float scale = std::min(plot_width / std::max(extent.x(), 0.001f),
-                               plot_height / std::max(extent.y(), 0.001f));
-  const Eigen::Vector2f center = (minimum + maximum) * .5f;
+  const Eigen::Vector2f canvas_extent = widget.polygon_editable ? widget.polygon_scale : extent;
+  const float safe_width = std::isfinite(canvas_extent.x()) && canvas_extent.x() > 0.f ? canvas_extent.x() : 1.f;
+  const float safe_height = std::isfinite(canvas_extent.y()) && canvas_extent.y() > 0.f ? canvas_extent.y() : 1.f;
+  const float scale = std::min(plot_width / safe_width, plot_height / safe_height);
+  const Eigen::Vector2f display_extent = widget.polygon_editable ? canvas_extent : extent;
+  Eigen::Vector2f center = (minimum + maximum) * .5f;
+  if (widget.polygon_editable) {
+    center.setZero();
+  }
   const ImVec2 canvas_center(canvas_min.x + canvas_size.x * .5f, canvas_min.y + canvas_size.y * .5f);
   const auto to_screen = [&](const Eigen::Vector2f& point) {
     const Eigen::Vector2f offset = (point - center) * scale;
@@ -93,10 +109,10 @@ void DrawPolygon(const PanelWidget& widget) {
   };
 
   draw->PushClipRect(canvas_min, canvas_max, true);
-  const float left = canvas_center.x - extent.x() * scale * .5f;
-  const float right = canvas_center.x + extent.x() * scale * .5f;
-  const float top = canvas_center.y - extent.y() * scale * .5f;
-  const float bottom = canvas_center.y + extent.y() * scale * .5f;
+  const float left = canvas_center.x - display_extent.x() * scale * .5f;
+  const float right = canvas_center.x + display_extent.x() * scale * .5f;
+  const float top = canvas_center.y - display_extent.y() * scale * .5f;
+  const float bottom = canvas_center.y + display_extent.y() * scale * .5f;
   const ImU32 axis_color = IM_COL32(90, 102, 116, 150);
   if (minimum.y() <= 0.f && maximum.y() >= 0.f) {
     const float y = canvas_center.y + center.y() * scale;
@@ -111,11 +127,67 @@ void DrawPolygon(const PanelWidget& widget) {
   for (const Eigen::Vector2f& point : widget.polygon) {
     points.push_back(to_screen(point));
   }
-  draw->AddPolyline(points.data(), static_cast<int>(points.size()), IM_COL32(125, 190, 235, 255),
-                    ImDrawFlags_Closed, 2.f);
+  if (!points.empty()) {
+    draw->AddPolyline(points.data(), static_cast<int>(points.size()), IM_COL32(125, 190, 235, 255),
+                      widget.polygon.size() >= 3 ? ImDrawFlags_Closed : ImDrawFlags_None, 2.f);
+  }
+  if (widget.polygon_editable) {
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      draw->AddCircleFilled(points[i], 5.f, IM_COL32(235, 190, 90, 255));
+      draw->AddText({points[i].x + 6.f, points[i].y + 3.f}, IM_COL32(235, 235, 235, 255),
+                    std::format("{}", i).c_str());
+    }
+    const bool canvas_hovered = ImGui::IsItemHovered();
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      drag.reset();
+    }
+    const bool clicked_canvas = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && canvas_hovered;
+    const bool dragging_vertex = drag && ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+    if ((clicked_canvas || dragging_vertex) && std::isfinite(scale) && scale > 0.f) {
+      const ImVec2 mouse = ImGui::GetIO().MousePos;
+      std::size_t nearest = points.size();
+      float distance_squared = kVertexHitRadius * kVertexHitRadius;
+      for (std::size_t i = 0; i < points.size(); ++i) {
+        const float dx = points[i].x - mouse.x;
+        const float dy = points[i].y - mouse.y;
+        const float candidate = dx * dx + dy * dy;
+        if (candidate < distance_squared) {
+          nearest = i;
+          distance_squared = candidate;
+        }
+      }
+      if (clicked_canvas) {
+        drag.reset();
+        if (nearest != points.size()) {
+          // Renormalizing the contour changes the canvas transform during the gesture.
+          drag = PolygonDrag {static_cast<std::int64_t>(nearest), widget.polygon_input_offset,
+                              widget.polygon_input_extent};
+        }
+      }
+      if (nearest == points.size() || dragging_vertex) {
+        Eigen::Vector2f meter_point((mouse.x - canvas_center.x) / scale + center.x(),
+                                    (canvas_center.y - mouse.y) / scale + center.y());
+        meter_point.x() = std::clamp(meter_point.x(), -safe_width * 0.5f, safe_width * 0.5f);
+        meter_point.y() = std::clamp(meter_point.y(), -safe_height * 0.5f, safe_height * 0.5f);
+        const Eigen::Vector2f normalized_point(meter_point.x() / safe_width, meter_point.y() / safe_height);
+        const Eigen::Vector2f input_point =
+            (normalized_point.array() + 0.5f).matrix().cwiseProduct(drag ? drag->input_extent
+                                                                        : widget.polygon_input_extent) +
+            (drag ? drag->input_offset : widget.polygon_input_offset);
+        const std::int64_t vertex_index = drag ? drag->vertex : -1;
+        PanelAction action = widget.action;
+        action.arguments["index"] = vertex_index;
+        action.arguments["x"] = static_cast<std::int64_t>(std::lround(input_point.x() *
+                                                                      z13::gui::kProfileCanvasCoordinateScale));
+        action.arguments["y"] = static_cast<std::int64_t>(std::lround(input_point.y() *
+                                                                      z13::gui::kProfileCanvasCoordinateScale));
+        actions.push_back(std::move(action));
+      }
+    }
+  }
 
-  const std::string width = std::format("{:.2f} m", extent.x());
-  const std::string height = std::format("{:.2f} m", extent.y());
+  const std::string width = std::format("{:.2f} m", display_extent.x());
+  const std::string height = std::format("{:.2f} m", display_extent.y());
   const ImVec2 width_size = ImGui::CalcTextSize(width.c_str());
   const ImVec2 height_size = ImGui::CalcTextSize(height.c_str());
   draw->AddText({canvas_center.x - width_size.x * .5f, std::max(canvas_min.y + 3.f, top - width_size.y - 3.f)},
@@ -228,7 +300,7 @@ void PanelWindows::DrawWidget(const PanelWidget& widget) {
       }
       break;
     case PanelWidgetKind::kPolygon:
-      DrawPolygon(widget);
+      DrawPolygon(widget, actions_, polygon_drag_);
       break;
   }
 }
