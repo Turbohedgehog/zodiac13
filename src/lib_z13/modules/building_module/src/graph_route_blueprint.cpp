@@ -82,6 +82,55 @@ bool CrossesAtInterior(const Eigen::Vector3d& a, const Eigen::Vector3d& b, const
          second_fraction > kRouteLinkCrossingTolerance && second_fraction < 1.0 - kRouteLinkCrossingTolerance;
 }
 
+// Moller-Trumbore with strict interior bounds so intentional seams remain valid.
+bool SegmentPiercesTriangle(const Eigen::Vector3d& start, const Eigen::Vector3d& end,
+                            const Eigen::Vector3d& a, const Eigen::Vector3d& b, const Eigen::Vector3d& c) {
+  const Eigen::Vector3d direction = end - start;
+  const Eigen::Vector3d edge_a = b - a;
+  const Eigen::Vector3d edge_b = c - a;
+  const Eigen::Vector3d cross = direction.cross(edge_b);
+  const double determinant = edge_a.dot(cross);
+  if (std::abs(determinant) <= kRouteLinkCrossingTolerance) {
+    return false;
+  }
+  const double inverse_determinant = 1.0 / determinant;
+  const Eigen::Vector3d offset = start - a;
+  const double u = offset.dot(cross) * inverse_determinant;
+  const Eigen::Vector3d q = offset.cross(edge_a);
+  const double v = direction.dot(q) * inverse_determinant;
+  const double along = edge_b.dot(q) * inverse_determinant;
+  return u > kRouteLinkCrossingTolerance && v > kRouteLinkCrossingTolerance &&
+         u + v < 1.0 - kRouteLinkCrossingTolerance && along > kRouteLinkCrossingTolerance &&
+         along < 1.0 - kRouteLinkCrossingTolerance;
+}
+
+Eigen::AlignedBox<int, 3> SurfaceBounds(const building::primitives::Triangle& triangle) {
+  Eigen::AlignedBox<int, 3> bounds;
+  for (const auto& vertex : triangle) {
+    bounds.extend(vertex);
+  }
+  return bounds;
+}
+
+bool CrossesSurface(const building::primitives::Triangle& first, const building::primitives::Triangle& second) {
+  const auto point = [](const Eigen::Vector3i& vertex) { return vertex.cast<double>(); };
+  for (std::size_t edge = 0; edge < first.size(); ++edge) {
+    const Eigen::Vector3d start = point(first[edge]);
+    const Eigen::Vector3d end = point(first[(edge + 1) % first.size()]);
+    if (SegmentPiercesTriangle(start, end, point(second[0]), point(second[1]), point(second[2]))) {
+      return true;
+    }
+  }
+  for (std::size_t edge = 0; edge < second.size(); ++edge) {
+    const Eigen::Vector3d start = point(second[edge]);
+    const Eigen::Vector3d end = point(second[(edge + 1) % second.size()]);
+    if (SegmentPiercesTriangle(start, end, point(first[0]), point(first[1]), point(first[2]))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool FitsShellGrid(double inner_cells, double width_cells, int max_width_cells, double furthest_cell) {
   return inner_cells > kShellCells && width_cells >= 2 * kPlateCells + 1 && width_cells <= max_width_cells &&
          furthest_cell <= std::numeric_limits<int>::max() / 2;
@@ -240,6 +289,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
 
   std::vector<station::Block> panels;
   std::vector<Triangle> triangles;
+  std::vector<Eigen::AlignedBox<int, 3>> surface_bounds;
   for (std::size_t link_index = 0; link_index < route.links.size(); ++link_index) {
     const auto& link = route.links[link_index];
     const auto from = slices.find(link.from);
@@ -270,6 +320,12 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
         if (area_twice < 0.0) {
           std::swap(face[1], face[2]);
         }
+        const auto bounds = SurfaceBounds(face);
+        for (std::size_t previous = 0; previous < triangles.size(); ++previous) {
+          if (bounds.intersects(surface_bounds[previous]) && CrossesSurface(face, triangles[previous])) {
+            return std::unexpected(std::format("profile surfaces cross at link '{}' to '{}'", link.from, link.to));
+          }
+        }
         const auto axis = building::primitives::ThickeningAxisOf(face);
         if (!axis) {
           return std::unexpected(std::format("profile link '{}' to '{}' collapses on the grid", link.from, link.to));
@@ -283,9 +339,8 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
         }
         block->grid = part.grid.id;
         panels.push_back(*block);
-        if (inner_faces) {
-          triangles.push_back(face);
-        }
+        triangles.push_back(face);
+        surface_bounds.push_back(bounds);
       }
     }
   }

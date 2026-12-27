@@ -134,6 +134,33 @@ TEST(BlueprintWallsTest, ProfileWallsBuildConcaveOutlinesAndRejectCrossingLinks)
   EXPECT_TRUE(crossing_part.blocks.empty());
 }
 
+TEST(BlueprintWallsTest, ProfileWallsRejectCrossingSurfacesWithSeparatedCenterlines) {
+  namespace graph = z13::editor::graph;
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(palette) << palette.error();
+  constexpr double kHalfTurn = 0.7071067811865476;
+  graph::Route route {
+      .nodes = {{.id = "west", .position = {-4.0, 0.0, 0.0}},
+                {.id = "east", .position = {4.0, 0.0, 0.0}},
+                {.id = "south", .position = {0.0, -4.0, 3.0}, .rotation = {kHalfTurn, 0.0, 0.0, kHalfTurn}},
+                {.id = "north", .position = {0.0, 4.0, 3.0}, .rotation = {kHalfTurn, 0.0, 0.0, kHalfTurn}}},
+      .links = {{.from = "west", .to = "east"}, {.from = "south", .to = "north"}},
+      .profile_width = 4.0,
+      .profile_height = 4.0,
+      .profile = std::vector<std::array<double, 2>> {
+          {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}};
+  primitives::BlueprintGridPart part;
+  const auto crossing = graph::AppendProfileWalls(route, *palette, part);
+  ASSERT_FALSE(crossing);
+  EXPECT_EQ(crossing.error(), "profile surfaces cross at link 'south' to 'north'");
+  EXPECT_TRUE(part.blocks.empty());
+
+  route.nodes[2].position = {0.0, -4.0, 8.0};
+  route.nodes[3].position = {0.0, 4.0, 8.0};
+  ASSERT_TRUE(graph::AppendProfileWalls(route, *palette, part));
+  EXPECT_EQ(part.blocks.size(), 2 * route.profile->size() * route.links.size());
+}
+
 constexpr std::string_view kDistrictJson = R"({"blocks": [], "grids": [{"id": 3,
     "origin": {"x": -40, "y": 8, "z": 0}, "yaw_degrees": 30.0, "pitch_degrees": 4.0, "roll_degrees": 8.0,
     "blocks": [{"primitive": "Panel", "cell": {"x": 1, "y": 2, "z": 3}, "size": {"x": 4, "y": 1, "z": 5}}],
