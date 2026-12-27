@@ -83,28 +83,6 @@ bool CrossesAtInterior(const Eigen::Vector3d& a, const Eigen::Vector3d& b, const
          second_fraction > kRouteLinkCrossingTolerance && second_fraction < 1.0 - kRouteLinkCrossingTolerance;
 }
 
-// Moller-Trumbore with strict interior bounds so intentional seams remain valid.
-bool SegmentPiercesTriangle(const Eigen::Vector3d& start, const Eigen::Vector3d& end,
-                            const Eigen::Vector3d& a, const Eigen::Vector3d& b, const Eigen::Vector3d& c) {
-  const Eigen::Vector3d direction = end - start;
-  const Eigen::Vector3d edge_a = b - a;
-  const Eigen::Vector3d edge_b = c - a;
-  const Eigen::Vector3d cross = direction.cross(edge_b);
-  const double determinant = edge_a.dot(cross);
-  if (std::abs(determinant) <= kRouteLinkCrossingTolerance) {
-    return false;
-  }
-  const double inverse_determinant = 1.0 / determinant;
-  const Eigen::Vector3d offset = start - a;
-  const double u = offset.dot(cross) * inverse_determinant;
-  const Eigen::Vector3d q = offset.cross(edge_a);
-  const double v = direction.dot(q) * inverse_determinant;
-  const double along = edge_b.dot(q) * inverse_determinant;
-  return u > kRouteLinkCrossingTolerance && v > kRouteLinkCrossingTolerance &&
-         u + v < 1.0 - kRouteLinkCrossingTolerance && along > kRouteLinkCrossingTolerance &&
-         along < 1.0 - kRouteLinkCrossingTolerance;
-}
-
 Eigen::AlignedBox<int, 3> SurfaceBounds(const building::primitives::Triangle& triangle) {
   Eigen::AlignedBox<int, 3> bounds;
   for (const auto& vertex : triangle) {
@@ -131,45 +109,76 @@ bool OverlapsOnEdgeAxes(const Surface& first, const Surface& second, const Eigen
   return true;
 }
 
-bool CoplanarSurfacesOverlap(const building::primitives::Triangle& first,
-                            const building::primitives::Triangle& second) {
+using LineInterval = Eigen::AlignedBox<double, 1>;
+
+LineInterval SurfaceSection(const Surface& surface, const Eigen::Vector3d& plane_origin,
+                            const Eigen::Vector3d& plane_normal, const Eigen::Vector3d& line) {
+  std::array<double, 3> distances;
+  std::ranges::transform(surface, distances.begin(), [&](const auto& vertex) {
+    const double distance = plane_normal.dot(vertex - plane_origin);
+    return std::abs(distance) <= kSurfaceDistanceTolerance ? 0.0 : distance;
+  });
+
+  LineInterval section;
+  for (std::size_t i = 0; i < surface.size(); ++i) {
+    const std::size_t next = (i + 1) % surface.size();
+    const double start = distances[i];
+    const double end = distances[next];
+    if (start == 0.0) {
+      section.extend(LineInterval::VectorType {line.dot(surface[i] - plane_origin)});
+    }
+    if (start * end < 0.0) {
+      const double fraction = start / (start - end);
+      const Eigen::Vector3d point = surface[i] + fraction * (surface[next] - surface[i]);
+      section.extend(LineInterval::VectorType {line.dot(point - plane_origin)});
+    }
+  }
+  return section;
+}
+
+bool CrossesSurface(const building::primitives::Triangle& first, const building::primitives::Triangle& second) {
   const auto convert = [](const building::primitives::Triangle& triangle) -> Surface {
     return {triangle[0].cast<double>(), triangle[1].cast<double>(), triangle[2].cast<double>()};
   };
   const auto a = convert(first);
   const auto b = convert(second);
-  const Eigen::Vector3d normal = (a[1] - a[0]).cross(a[2] - a[0]);
-  const double normal_length = normal.norm();
-  if (normal_length <= kSurfaceDistanceTolerance ||
-      std::ranges::any_of(b, [&](const auto& vertex) {
-        return std::abs(normal.dot(vertex - a[0])) > kSurfaceDistanceTolerance * normal_length;
-      })) {
+  const Eigen::Vector3d a_normal = (a[1] - a[0]).cross(a[2] - a[0]);
+  const Eigen::Vector3d b_normal = (b[1] - b[0]).cross(b[2] - b[0]);
+  const double a_length = a_normal.norm();
+  const double b_length = b_normal.norm();
+  if (a_length <= kSurfaceDistanceTolerance || b_length <= kSurfaceDistanceTolerance) {
     return false;
   }
-  // The separating axis theorem requires positive overlap on all edge normals.
-  return OverlapsOnEdgeAxes(a, b, normal) && OverlapsOnEdgeAxes(b, a, normal);
-}
+  const Eigen::Vector3d a_unit = a_normal / a_length;
+  const Eigen::Vector3d b_unit = b_normal / b_length;
+  if (std::ranges::all_of(b, [&](const auto& vertex) {
+        return std::abs(a_unit.dot(vertex - a[0])) <= kSurfaceDistanceTolerance;
+      })) {
+    // The separating axis theorem requires positive overlap on all edge normals.
+    return OverlapsOnEdgeAxes(a, b, a_normal) && OverlapsOnEdgeAxes(b, a, a_normal);
+  }
+  const Eigen::Vector3d direction = a_unit.cross(b_unit);
+  const double direction_length = direction.norm();
+  if (direction_length <= std::numeric_limits<double>::epsilon()) {
+    return false;
+  }
+  const auto shared_vertices = std::ranges::count_if(first, [&](const auto& vertex) {
+    return std::ranges::any_of(second, [&](const auto& other) { return (vertex - other).isZero(); });
+  });
+  if (shared_vertices >= 2) {
+    return false;  // Noncoplanar triangles with a common edge meet only at that seam.
+  }
 
-bool CrossesSurface(const building::primitives::Triangle& first, const building::primitives::Triangle& second) {
-  if (CoplanarSurfacesOverlap(first, second)) {
-    return true;
+  const Eigen::Vector3d line = direction / direction_length;
+  const auto a_section = SurfaceSection(a, b[0], b_unit, line);
+  const auto b_section = SurfaceSection(b, a[0], a_unit, line);
+  if (a_section.isEmpty() || b_section.isEmpty()) {
+    return false;
   }
-  const auto point = [](const Eigen::Vector3i& vertex) { return vertex.cast<double>(); };
-  for (std::size_t edge = 0; edge < first.size(); ++edge) {
-    const Eigen::Vector3d start = point(first[edge]);
-    const Eigen::Vector3d end = point(first[(edge + 1) % first.size()]);
-    if (SegmentPiercesTriangle(start, end, point(second[0]), point(second[1]), point(second[2]))) {
-      return true;
-    }
-  }
-  for (std::size_t edge = 0; edge < second.size(); ++edge) {
-    const Eigen::Vector3d start = point(second[edge]);
-    const Eigen::Vector3d end = point(second[(edge + 1) % second.size()]);
-    if (SegmentPiercesTriangle(start, end, point(first[0]), point(first[1]), point(first[2]))) {
-      return true;
-    }
-  }
-  return false;
+  const double shift = line.dot(a[0] - b[0]);
+  const double overlap = std::min(a_section.max().x(), b_section.max().x() + shift) -
+                         std::max(a_section.min().x(), b_section.min().x() + shift);
+  return overlap > kSurfaceDistanceTolerance;
 }
 
 bool FitsShellGrid(double inner_cells, double width_cells, int max_width_cells, double furthest_cell) {

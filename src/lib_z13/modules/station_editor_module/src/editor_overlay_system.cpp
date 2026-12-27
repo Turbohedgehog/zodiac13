@@ -71,6 +71,7 @@ using z13::station::OverlayLayers;
 constexpr std::string_view kKindProperty = "kind";
 
 constexpr z13::Rgba kProfileTint {90, 195, 255, 92};
+constexpr z13::Rgba kProfileRouteColor {90, 195, 255, 255};
 constexpr z13::Rgba kRoomColor {120, 170, 255, 255};
 constexpr z13::Rgba kGravityRouteColor {128, 240, 175, 255};
 constexpr z13::Rgba kDoorColor {90, 220, 110, 255};
@@ -362,12 +363,19 @@ void RegisterSystems(flecs::world world) {
         }
         Fill(it.world(), *layer, *graph.editor, view.selected, drag);
         layer->triangles.clear();
-        if (view.open && graph.profile_draft && graph.profile_draft->preview.faces) {
+        if (view.open && graph.profile_draft) {
           const auto pose = GraphToWorldCells(graph.editor->graph());
-          for (const auto& face : *graph.profile_draft->preview.faces) {
-            layer->triangles.push_back({.vertices = {pose * face[0].cast<float>(), pose * face[1].cast<float>(),
-                                                     pose * face[2].cast<float>()},
-                                        .color = kProfileTint});
+          const auto& draft = *graph.profile_draft;
+          const auto& route = draft.selected_route_cells;
+          for (std::size_t i = 1; i < route.size(); ++i) {
+            layer->segments.push_back({.a = pose * route[i - 1], .b = pose * route[i], .color = kProfileRouteColor});
+          }
+          if (draft.preview.faces) {
+            for (const auto& face : *draft.preview.faces) {
+              layer->triangles.push_back({.vertices = {pose * face[0].cast<float>(), pose * face[1].cast<float>(),
+                                                       pose * face[2].cast<float>()},
+                                          .color = kProfileTint});
+            }
           }
         }
         cache->valid = true;
