@@ -35,7 +35,6 @@ inline constexpr std::string_view kRectangleProfile = "Rectangle";
 inline constexpr std::string_view kTriangleProfile = "Triangle";
 inline constexpr std::string_view kOctagonProfile = "Octagon";
 inline constexpr std::string_view kCustomProfile = "Custom";
-inline constexpr std::string_view kCompleteProfileRouteRequired = "Select the complete room route to apply a profile.";
 inline constexpr std::array kProfilePresets {kOriginalProfile, kRectangleProfile, kTriangleProfile, kOctagonProfile,
                                              kCustomProfile};
 
@@ -46,7 +45,9 @@ struct ProfileDraft {
   std::vector<z13::editor::graph::RouteLink> choices;
   std::vector<z13::editor::graph::RouteBranch> branches;
   std::vector<Eigen::Vector3f> selected_route_cells;
+  std::vector<z13::editor::graph::RouteLink> selected_links;
   bool complete_route_selected {};
+  bool restore_selected_profile {};
   std::vector<std::array<double, 2>> manual_profile;
   std::string preset {kProfilePresets.front()};
   std::string apply_error;
@@ -60,6 +61,7 @@ struct EditorGraph {
   std::optional<z13::editor::graph::GraphEditor> editor;
   std::uint64_t revision {};
   flecs::entity_t applied_grid {};
+  bool live_profile_edits {};
   std::string source_name;
   std::optional<ProfileDraft> profile_draft;
   bool tool_equipped {};

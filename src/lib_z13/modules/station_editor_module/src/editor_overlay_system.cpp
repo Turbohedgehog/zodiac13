@@ -71,6 +71,7 @@ using z13::station::OverlayLayers;
 constexpr std::string_view kKindProperty = "kind";
 
 constexpr z13::Rgba kProfileTint {90, 195, 255, 92};
+constexpr z13::Rgba kProfileWindowTint {175, 245, 255, 42};
 constexpr z13::Rgba kProfileRouteColor {90, 195, 255, 255};
 constexpr z13::Rgba kRoomColor {120, 170, 255, 255};
 constexpr z13::Rgba kGravityRouteColor {128, 240, 175, 255};
@@ -289,6 +290,7 @@ void UpdateGraphTool(flecs::world world, EditorGraph& graph, OverlayLayers& laye
         graph.editor.emplace(std::move(*loaded), std::move(*schema));
         ++graph.revision;
         graph.applied_grid = 0;
+        graph.live_profile_edits = false;
         graph.source_name = scene->name;
       }
     }
@@ -375,6 +377,11 @@ void RegisterSystems(flecs::world world) {
               layer->triangles.push_back({.vertices = {pose * face[0].cast<float>(), pose * face[1].cast<float>(),
                                                        pose * face[2].cast<float>()},
                                           .color = kProfileTint});
+            }
+            for (const auto& face : draft.preview.windows) {
+              layer->triangles.push_back({.vertices = {pose * face[0].cast<float>(), pose * face[1].cast<float>(),
+                                                       pose * face[2].cast<float>()},
+                                          .color = kProfileWindowTint});
             }
           }
         }

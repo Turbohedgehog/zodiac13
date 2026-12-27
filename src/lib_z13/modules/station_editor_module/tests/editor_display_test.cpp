@@ -189,7 +189,7 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   ASSERT_NE(profile_panel, panels.end());
   const auto& widgets = profile_panel->widgets;
   EXPECT_EQ(std::ranges::find(widgets, "apply_profile", &z13::gui::PanelWidget::id), widgets.end());
-  EXPECT_NE(std::ranges::find(widgets, "apply_problem", &z13::gui::PanelWidget::id), widgets.end());
+  EXPECT_NE(std::ranges::find(widgets, "fit_problem", &z13::gui::PanelWidget::id), widgets.end());
   EXPECT_FALSE(RunCommand(test_world_, "editor_profile_apply"));
   EXPECT_EQ(RunCommand(test_world_, "editor_show"), original);
 
@@ -223,6 +223,13 @@ TEST_F(EditorDisplayTest, ProfileApplyRefusesAnIncompatibleShapeAndRecordsOneVal
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(room)}}));
 
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_preset", {{"preset", rfl::Generic(std::string("Triangle"))}}));
+  test_world_.Tick();
+  const auto& panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
+  const auto profile_panel = std::ranges::find(panels, "station_profile", &z13::gui::Panel::id);
+  ASSERT_NE(profile_panel, panels.end());
+  const auto& widgets = profile_panel->widgets;
+  EXPECT_NE(std::ranges::find(widgets, "fit_problem", &z13::gui::PanelWidget::id), widgets.end());
+  EXPECT_EQ(std::ranges::find(widgets, "apply_profile", &z13::gui::PanelWidget::id), widgets.end());
   const auto refused = RunCommand(test_world_, "editor_profile_apply");
   EXPECT_FALSE(refused);
   EXPECT_FALSE(RunCommand(test_world_, "editor_undo"));
@@ -242,6 +249,33 @@ TEST_F(EditorDisplayTest, ProfileApplyRefusesAnIncompatibleShapeAndRecordsOneVal
   EXPECT_FALSE(RunCommand(test_world_, "editor_undo"));
   ASSERT_TRUE(RunCommand(test_world_, "editor_redo"));
   EXPECT_EQ(RunCommand(test_world_, "editor_show"), changed);
+}
+
+TEST_F(EditorDisplayTest, AppliesAProfileToTwoLinksAndRestoresItOnUndoAndRedo) {
+  const std::string discovery(z13::testing::kDiscoveryScene);
+  ASSERT_TRUE(RunCommand(test_world_, "editor_load", {{"name", rfl::Generic(discovery)}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  Show();
+  const auto before = RunCommand(test_world_, "editor_show");
+  ASSERT_TRUE(before);
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(std::string("spine-helix"))}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_links", {{"count", rfl::Generic(std::int64_t {2})}}));
+  constexpr auto kCanvasScale = z13::gui::kProfileCanvasCoordinateScale;
+  const auto move_ceiling_corner = [&](std::int64_t index, std::int64_t x) {
+    return RunCommand(test_world_, "editor_profile_vertex",
+                      {{"index", rfl::Generic(index)}, {"x", rfl::Generic(x)}, {"y", rfl::Generic(kCanvasScale / 2)}});
+  };
+  ASSERT_TRUE(move_ceiling_corner(4, kCanvasScale / 10));
+  ASSERT_TRUE(move_ceiling_corner(5, -kCanvasScale / 10));
+  const auto applied = RunCommand(test_world_, "editor_profile_apply");
+  ASSERT_TRUE(applied) << applied.error();
+  const auto after = RunCommand(test_world_, "editor_show");
+  ASSERT_TRUE(after);
+  EXPECT_NE(*after, *before);
+  ASSERT_TRUE(RunCommand(test_world_, "editor_undo"));
+  EXPECT_EQ(RunCommand(test_world_, "editor_show"), before);
+  ASSERT_TRUE(RunCommand(test_world_, "editor_redo"));
+  EXPECT_EQ(RunCommand(test_world_, "editor_show"), after);
 }
 
 TEST_F(EditorDisplayTest, ManualProfileEditsClearInvalidPreviewAndCanBeRepaired) {

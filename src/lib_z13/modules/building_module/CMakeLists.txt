@@ -62,6 +62,7 @@ z13_add_plugin(
   zodiac13::primitives
   zodiac13::grid
   zodiac13::graph_frames
+  zodiac13::rooms
   zodiac13::sectors
   zodiac13::station_graph
   Boost::dll

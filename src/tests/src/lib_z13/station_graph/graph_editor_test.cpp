@@ -22,6 +22,8 @@
 #include <vector>
 
 #include <station_graph/graph_editor.h>
+#include <station_graph/graph_geometry.h>
+#include <z13/components/station/block_spec.h>
 #include <z13_tests/shipped_station.h>
 
 namespace z13::editor::graph {
@@ -129,6 +131,38 @@ TEST(GraphEditorTest, ChangesRoomRouteProfileAsOneUndoableEdit) {
   EXPECT_EQ(editor.graph(), original);
   ASSERT_TRUE(editor.Redo());
   EXPECT_EQ(*editor.graph().nodes.front().features->gravity_route->profile, outline);
+}
+
+TEST(GraphEditorTest, FitsRoomDimensionsAndRouteCenterInOneUndoableEdit) {
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  GraphEditor editor(*source, *schema);
+  const auto index = FindNode(*source, "spine-helix");
+  ASSERT_TRUE(index);
+  const auto& before = source->nodes[*index];
+  ASSERT_TRUE(before.features && before.features->gravity_route);
+  const auto& route = *before.features->gravity_route;
+  ASSERT_TRUE(route.profile);
+  constexpr int kAddedCells = 2;
+  constexpr double kAddedSize = kAddedCells * station::kCellSize;
+  const RouteProfileSection profile {.width = route.profile_width + kAddedSize,
+                                      .height = route.profile_height + kAddedSize, .profile = *route.profile};
+  const auto fitted = editor.ApplyRoomRouteProfile(before.id, profile);
+  ASSERT_TRUE(fitted) << fitted.error();
+  const auto& after = editor.graph().nodes[*index];
+  EXPECT_EQ(after.box.origin.y(), before.box.origin.y() - kAddedCells / 2);
+  EXPECT_EQ(after.box.origin.z(), before.box.origin.z());
+  EXPECT_EQ(after.box.size.y(), before.box.size.y() + kAddedCells);
+  EXPECT_EQ(HeightOf(after, *schema), HeightOf(before, *schema) + kAddedCells);
+  const auto& shifted = *after.features->gravity_route;
+  EXPECT_EQ(shifted.links, route.links);
+  EXPECT_DOUBLE_EQ(shifted.nodes.front().position[1], route.nodes.front().position[1] + kAddedSize / 2);
+  EXPECT_DOUBLE_EQ(shifted.nodes.front().position[2], route.nodes.front().position[2] + kAddedSize / 2);
+  ASSERT_TRUE(editor.Undo());
+  EXPECT_EQ(editor.graph(), *source);
+  EXPECT_FALSE(editor.CanUndo());
 }
 
 TEST(GraphEditorTest, RefusesInvalidOrMissingRoomRouteProfilesWithoutHistory) {

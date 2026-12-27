@@ -23,6 +23,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <set>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -65,6 +66,16 @@ bool MatchesRoutePose(const RoutePose& pose, const Eigen::Vector3d& center, cons
 bool HasValidRouteProfile(const Route& route, std::size_t samples) {
   return std::isfinite(route.profile_width) && std::isfinite(route.profile_height) &&
          route.profile_height > 0 && route.lamp_count >= 0 && static_cast<std::size_t>(route.lamp_count) <= samples;
+}
+
+double ProfileAreaTwice(std::span<const std::array<double, 2>> profile) {
+  double area = 0.0;
+  for (std::size_t i = 0; i < profile.size(); ++i) {
+    const auto& a = profile[i];
+    const auto& b = profile[(i + 1) % profile.size()];
+    area += a[0] * b[1] - a[1] * b[0];
+  }
+  return area;
 }
 
 bool CrossesAtInterior(const Eigen::Vector3d& a, const Eigen::Vector3d& b, const Eigen::Vector3d& c,
@@ -308,23 +319,56 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
   if (!dimensions.allFinite() || (dimensions.array() <= 0.0).any()) {
     return std::unexpected("invalid profile dimensions");
   }
-  double area_twice = 0.0;
-  for (std::size_t i = 0; i < profile.size(); ++i) {
-    const auto& a = profile[i];
-    const auto& b = profile[(i + 1) % profile.size()];
-    area_twice += a[0] * b[1] - a[1] * b[0];
-  }
+  const double area_twice = ProfileAreaTwice(profile);
   if (!std::isfinite(area_twice) || std::abs(area_twice) <= kTolerance) {
     return std::unexpected("invalid profile area");
   }
 
+  std::unordered_map<std::string_view, const RouteProfileSection*> section_at_node;
+  if (route.profile_sections) {
+    std::set<std::pair<std::string_view, std::string_view>> section_links;
+    for (const auto& section : *route.profile_sections) {
+      if (section.links.size() < 2) {
+        return std::unexpected("a profile section needs at least two links for transitions");
+      }
+      const Eigen::Vector2d size {section.width, section.height};
+      if (!size.allFinite() || (size.array() <= 0.0).any() || section.profile.size() != profile.size() ||
+          !IsNormalizedRouteProfile(section.profile) || ProfileAreaTwice(section.profile) * area_twice <= 0.0) {
+        return std::unexpected("a profile section needs valid dimensions and matching vertices and winding");
+      }
+      const auto selection = SelectRoute(route, section.links.front().from, section.links.size(), section.links);
+      if (!selection.error.empty() || selection.route.links != section.links) {
+        return std::unexpected("a profile section needs a continuous path through the route");
+      }
+      for (const auto& link : section.links) {
+        if (!section_links.emplace(link.from, link.to).second) {
+          return std::unexpected("route profile sections share a link");
+        }
+      }
+      // Leave the boundary slices on the base profile, so adjacent links meet on the same vertices.
+      for (std::size_t i = 1; i < section.links.size(); ++i) {
+        const auto& id = section.links[i].from;
+        const auto count = std::ranges::count_if(route.links, [&](const auto& link) {
+          return link.from == id || link.to == id;
+        });
+        if (count != 2 || !section_at_node.emplace(id, &section).second) {
+          return std::unexpected("route profile sections need unbranched interior nodes");
+        }
+      }
+    }
+  }
   std::unordered_map<std::string_view, ProfileSlice> slices;
   for (const auto& node : route.nodes) {
     const RoutePose pose = PoseOf(node);
     ProfileSlice slice {.center = pose.position};
     slice.vertices.reserve(profile.size());
-    for (const auto& point : profile) {
-      const Eigen::Vector3d offset {0.0, point[0] * dimensions.x(), point[1] * dimensions.y()};
+    const auto section = section_at_node.find(node.id);
+    const auto& outline = section == section_at_node.end() ? profile : section->second->profile;
+    const Eigen::Vector2d size = section == section_at_node.end()
+                                    ? dimensions
+                                    : Eigen::Vector2d {section->second->width, section->second->height};
+    for (const auto& point : outline) {
+      const Eigen::Vector3d offset {0.0, point[0] * size.x(), point[1] * size.y()};
       const Eigen::Vector3d cells = (pose.position + pose.orientation * offset) / station::kCellSize;
       constexpr double kMaxPanelCoordinate = std::numeric_limits<int>::max() / 4;
       if (!cells.allFinite() || cells.cwiseAbs().maxCoeff() > kMaxPanelCoordinate) {

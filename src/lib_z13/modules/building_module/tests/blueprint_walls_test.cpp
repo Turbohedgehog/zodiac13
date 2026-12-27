@@ -16,10 +16,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +36,7 @@
 
 #include "../src/blueprint_walls.h"
 #include "../src/build_validation.h"
+#include "../src/graph_blueprint.h"
 #include "../src/graph_route_blueprint.h"
 
 namespace z13::building {
@@ -210,6 +214,95 @@ TEST(BlueprintWallsTest, ProfileWallsRejectTransverseContactAlongAnUnsharedEdge)
 
   route.nodes.back().position = {0.0, -3.0, 0.0};
   ASSERT_TRUE(graph::AppendProfileWalls(route, *palette, part));
+}
+
+TEST(BlueprintWallsTest, DiscoveryProfilePreviewIncludesWindowsAndLeavesBothPassagesOpen) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  const graph::ProfileRoomContext context {.graph = *source, .schema = *schema, .room_id = "spine-helix"};
+  const auto index = graph::FindNode(context.graph, context.room_id);
+  ASSERT_TRUE(index);
+  const auto& room = context.graph.nodes[*index];
+  ASSERT_TRUE(room.features);
+  const auto preview = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(preview) << preview.error();
+
+  const auto windows = std::ranges::count_if(room.features->wall_inserts, [](const auto& insert) {
+    return insert.kind == static_cast<int>(station::OpeningKind::kWindow);
+  });
+  ASSERT_GT(windows, 0);
+  constexpr std::size_t kTrianglesPerPane = 2;
+  EXPECT_EQ(preview->windows.size(), kTrianglesPerPane * static_cast<std::size_t>(windows));
+
+  const double middle_y = room.box.origin.y() + room.box.size.y() / 2.0;
+  const int passage_z = room.box.origin.z() + 2;
+  std::set<int> end_planes;
+  for (const auto& face : preview->walls) {
+    const auto& [a, b, c] = face;
+    if (a.x() != b.x() || a.x() != c.x()) {
+      continue;
+    }
+    end_planes.insert(a.x());
+    const bool reaches_middle = std::min({a.y(), b.y(), c.y()}) < middle_y &&
+                                std::max({a.y(), b.y(), c.y()}) > middle_y;
+    const bool reaches_passage_height = std::min({a.z(), b.z(), c.z()}) <= passage_z &&
+                                        std::max({a.z(), b.z(), c.z()}) >= passage_z;
+    EXPECT_FALSE(reaches_middle && reaches_passage_height);
+  }
+  constexpr std::size_t kCorridorEnds = 2;
+  EXPECT_EQ(end_planes.size(), kCorridorEnds);
+}
+
+TEST(BlueprintWallsTest, ProfileSectionChangesInteriorSliceAndKeepsBothBoundarySlices) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  graph::ProfileRoomContext context {.graph = *source, .schema = *schema, .room_id = "spine-helix"};
+  const auto baseline = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(baseline) << baseline.error();
+  const auto index = graph::FindNode(context.graph, context.room_id);
+  ASSERT_TRUE(index);
+  auto& room = context.graph.nodes[*index];
+  ASSERT_TRUE(room.features && room.features->gravity_route);
+  auto& route = *room.features->gravity_route;
+  ASSERT_TRUE(route.profile);
+  ASSERT_GE(route.profile->size(), 6u);
+  ASSERT_GE(route.links.size(), 3u);
+  auto profile = *route.profile;
+  constexpr double kNarrowerCeilingHalfWidthCells = 3.5;
+  const double half_width = kNarrowerCeilingHalfWidthCells * station::kCellSize / route.profile_width;
+  profile[4][0] = half_width;
+  profile[5][0] = -half_width;
+  route.profile_sections = std::vector {graph::RouteProfileSection {
+      .links = {route.links[1], route.links[2]}, .width = route.profile_width,
+      .height = route.profile_height, .profile = profile}};
+  const auto adjusted = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(adjusted) << adjusted.error();
+  const auto slice_at = [&](const graph::ProfileRoomSurfaces& surfaces, std::size_t node) {
+    const long x = room.box.origin.x() + std::lround(route.nodes[node].position[0] / station::kCellSize);
+    std::set<std::array<int, 2>> slice;
+    for (const auto& face : surfaces.walls) {
+      for (const auto& point : face) {
+        if (point.x() == x) {
+          slice.insert({point.y(), point.z()});
+        }
+      }
+    }
+    return slice;
+  };
+  EXPECT_EQ(slice_at(*adjusted, 1), slice_at(*baseline, 1));
+  EXPECT_NE(slice_at(*adjusted, 2), slice_at(*baseline, 2));
+  EXPECT_EQ(slice_at(*adjusted, 3), slice_at(*baseline, 3));
+  EXPECT_EQ(adjusted->windows.size(), baseline->windows.size());
 }
 
 constexpr std::string_view kDistrictJson = R"({"blocks": [], "grids": [{"id": 3,

@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -31,9 +32,11 @@
 #include <primitives/palette.h>
 #include <primitives/placement.h>
 #include <z13/components/gameplay/gameplay.h>
+#include <z13/components/gui/gui_panels.h>
 #include <z13/components/gameplay/player.h>
 #include <z13/components/station/block.h>
 #include <z13/components/station/door.h>
+#include <z13/components/station/grid_pose.h>
 #include <z13_tests/shipped_station.h>
 #include "../../building_module/src/graph_blueprint.h"
 #include <station_graph/graph_json.h>
@@ -97,6 +100,70 @@ TEST(SceneReloadTest, TheSceneIsBuiltAgainAndThePlayerStaysWhereItStood) {
   const Eigen::Vector2f where = after.block<2, 1>(0, 3);
   const Eigen::Vector2f expected = moved.block<2, 1>(0, 3);
   EXPECT_TRUE(where.isApprox(expected, kPoseTolerance));
+}
+
+TEST(SceneReloadTest, AppliesAndUndoesProfilePanelsWithoutReplacingTheDiscoveryGrids) {
+  const std::string scene(z13::testing::kDiscoveryScene);
+  const std::string room_id = "spine-helix";
+  Z13TestWorld test_world({std::string(z13::testing::kStationSceneArg), scene});
+  test_world.Tick();
+  auto world = test_world.World();
+  const auto grid = station::MainGridEntity(world);
+  ASSERT_TRUE(grid.is_valid());
+  const auto grids = world.count<station::Grid>();
+  ASSERT_GT(grids, 1);
+  ASSERT_TRUE(RunCommand(test_world, "editor_load", {{"name", rfl::Generic(scene)}}));
+  ASSERT_TRUE(RunCommand(test_world, "editor_window"));
+  const auto original = RunCommand(test_world, "editor_show");
+  ASSERT_TRUE(original);
+  ASSERT_TRUE(RunCommand(test_world, "editor_profile", {{"id", rfl::Generic(room_id)}}));
+  ASSERT_TRUE(RunCommand(test_world, "editor_profile_links", {{"count", rfl::Generic(std::int64_t {2})}}));
+  constexpr auto kScale = z13::gui::kProfileCanvasCoordinateScale;
+  for (const std::int64_t index : {4, 5}) {
+    const auto x = index == 4 ? kScale / 10 : -kScale / 10;
+    ASSERT_TRUE(RunCommand(test_world, "editor_profile_vertex",
+                           {{"index", rfl::Generic(index)}, {"x", rfl::Generic(x)}, {"y", rfl::Generic(kScale / 2)}}));
+  }
+  const auto applied = RunCommand(test_world, "editor_profile_apply");
+  ASSERT_TRUE(applied) << applied.error();
+  const auto changed = RunCommand(test_world, "editor_show");
+  ASSERT_TRUE(changed);
+  EXPECT_NE(changed, original);
+  EXPECT_EQ(station::MainGridEntity(world).id(), grid.id());
+  EXPECT_EQ(world.count<station::Grid>(), grids);
+
+  const auto source = z13::testing::ShippedGraph(scene);
+  ASSERT_TRUE(source) << source.error();
+  const auto index = z13::editor::graph::FindNode(*source, room_id);
+  ASSERT_TRUE(index);
+  const auto& room = source->nodes[*index];
+  const auto& node = room.features->gravity_route->nodes[1];
+  const Eigen::Vector3f local = room.box.origin.cast<float>() * station::kCellSize +
+                                Eigen::Map<const Eigen::Vector3d>(node.position.data()).cast<float>();
+  const auto player = LocalPlayerEntity(test_world);
+  const Eigen::Matrix4f away = player.get<Eigen::Matrix4f>();
+  const auto pose = station::GridToWorld(grid.get<station::Grid>());
+  Eigen::Matrix4f near = away;
+  near.topRightCorner<3, 1>() = pose * local;
+  Eigen::Vector3f outside_room = local;
+  outside_room.y() = (room.box.origin.y() - 0.5f) * station::kCellSize;
+  Eigen::Matrix4f outside = near;
+  outside.topRightCorner<3, 1>() = pose * outside_room;
+  player.set(outside);
+  EXPECT_FALSE(RunCommand(test_world, "editor_undo"));
+  EXPECT_EQ(RunCommand(test_world, "editor_show"), changed);
+
+  player.set(near);
+  const auto undone = RunCommand(test_world, "editor_undo");
+  ASSERT_TRUE(undone) << undone.error();
+  const Eigen::Vector3f relocated = player.get<Eigen::Matrix4f>().topRightCorner<3, 1>();
+  EXPECT_FALSE(relocated.isApprox(near.topRightCorner<3, 1>(), kPoseTolerance));
+  EXPECT_EQ(RunCommand(test_world, "editor_show"), original);
+  player.set(away);
+  ASSERT_TRUE(RunCommand(test_world, "editor_redo"));
+  EXPECT_EQ(RunCommand(test_world, "editor_show"), changed);
+  EXPECT_EQ(station::MainGridEntity(world).id(), grid.id());
+  EXPECT_EQ(world.count<station::Grid>(), grids);
 }
 
 TEST(SceneReloadTest, NothingIsReloadedWithoutAStationGame) {

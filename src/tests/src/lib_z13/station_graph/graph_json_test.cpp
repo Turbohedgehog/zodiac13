@@ -150,6 +150,34 @@ TEST(GraphJsonTest, RejectsInvalidRouteProfiles) {
   EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [0, 0.1e999]])"));
 }
 
+TEST(GraphJsonTest, RoomRouteProfileSectionsRoundTripAndRequireDistinctConnectedLinks) {
+  auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  ASSERT_TRUE(graph) << graph.error();
+  const auto index = FindNode(*graph, "spine-helix");
+  ASSERT_TRUE(index);
+  const auto& features = graph->nodes[*index].features;
+  ASSERT_TRUE(features && features->gravity_route);
+  auto& route = *graph->nodes[*index].features->gravity_route;
+  ASSERT_TRUE(route.profile);
+  ASSERT_GE(route.links.size(), 4u);
+  EXPECT_FALSE(route.profile_sections);
+
+  const RouteProfileSection section {.links = {route.links[1], route.links[2]}, .width = route.profile_width,
+                                      .height = route.profile_height, .profile = *route.profile};
+  route.profile_sections = std::vector {section};
+  const auto read = ParseGraph(WriteGraph(*graph));
+  ASSERT_TRUE(read) << read.error();
+  EXPECT_EQ(*read, *graph);
+
+  route.profile_sections->push_back(section);
+  EXPECT_FALSE(ParseGraph(WriteGraph(*graph)));
+  route.profile_sections = std::vector {section};
+  route.profile_sections->front().links.back() = route.links[3];
+  EXPECT_FALSE(ParseGraph(WriteGraph(*graph)));
+  route.profile_sections->front().links = {{"unknown", route.links[1].to}};
+  EXPECT_FALSE(ParseGraph(WriteGraph(*graph)));
+}
+
 TEST(GraphJsonTest, RejectsInvalidReferencesAndProperties) {
   EXPECT_FALSE(ParseGraph(R"({
     "version": 1, "nodes": [], "edges": [{"id": "door", "from": "a", "to": "b"}]

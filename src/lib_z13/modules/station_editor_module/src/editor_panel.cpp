@@ -347,13 +347,13 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
   if (!draft.preview.faces) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "problem",
                              .label = draft.preview.faces.error()});
-  } else if (!draft.complete_route_selected) {
-    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "apply_problem",
-                             .label = std::string(kCompleteProfileRouteRequired)});
+  } else if (!draft.preview.fit_error.empty()) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "fit_problem",
+                             .label = draft.preview.fit_error});
   } else if (!draft.apply_error.empty()) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "apply_problem", .label = draft.apply_error});
   }
-  if (draft.preview.faces && draft.complete_route_selected) {
+  if (draft.preview.faces && draft.preview.fit_error.empty()) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "apply_profile", .label = "Apply to graph",
                              .action = ActionOf("editor_profile_apply")});
   }

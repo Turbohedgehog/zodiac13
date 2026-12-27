@@ -19,6 +19,7 @@
 #include <primitives/blueprint.h>
 
 #include <station_graph/graph.h>
+#include <station_graph/graph_preview.h>
 #include <station_graph/property_schema.h>
 
 namespace z13::editor::graph {
@@ -27,6 +28,9 @@ struct GeneratedSlabRange {
   std::size_t begin {};
   std::size_t end {};
 };
+
+std::expected<ProfileRoomSurfaces, std::string> BuildProfileRoomPreview(
+    const ProfileRoomContext& context, const building::primitives::Palette& palette);
 
 std::expected<building::primitives::BlueprintGridPart, std::string> BuildGraphBlueprint(
     const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette, int max_block_cells,
