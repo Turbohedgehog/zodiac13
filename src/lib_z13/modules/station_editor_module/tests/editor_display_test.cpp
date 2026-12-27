@@ -174,6 +174,19 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   ASSERT_FALSE(resized.empty());
   EXPECT_NE(resized.front().vertices.front().y(), initial_y);
 
+  constexpr std::int64_t kSelectedLinks = 2;
+  constexpr std::size_t kTriangleProfileEdges = 3;
+  constexpr std::size_t kFacesPerEdge = 2;
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_links", {{"count", rfl::Generic(kSelectedLinks)}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_preset", {{"preset", rfl::Generic(std::string("Triangle"))}}));
+  test_world_.Tick();
+  EXPECT_EQ(GraphLayer(test_world_).triangles.size(), kSelectedLinks * kTriangleProfileEdges * kFacesPerEdge);
+
+  constexpr std::int64_t kBeyondRoute = 100;
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_links", {{"count", rfl::Generic(kBeyondRoute)}}));
+  test_world_.Tick();
+  EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
+
   ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
   test_world_.Tick();
   EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());

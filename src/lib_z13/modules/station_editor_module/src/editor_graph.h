@@ -16,9 +16,12 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include <flecs.h>
 #include <station_graph/graph_editor.h>
@@ -26,8 +29,20 @@
 
 namespace z13::station_editor {
 
+inline constexpr std::string_view kOriginalProfile = "Original";
+inline constexpr std::string_view kRectangleProfile = "Rectangle";
+inline constexpr std::string_view kTriangleProfile = "Triangle";
+inline constexpr std::string_view kOctagonProfile = "Octagon";
+inline constexpr std::array kProfilePresets {kOriginalProfile, kRectangleProfile, kTriangleProfile, kOctagonProfile};
+
 struct ProfileDraft {
   std::string room;
+  std::string start;
+  int link_count {};
+  std::vector<z13::editor::graph::RouteLink> choices;
+  std::vector<z13::editor::graph::RouteBranch> branches;
+  std::string preset {kProfilePresets.front()};
+  std::vector<std::array<double, 2>> original_profile;
   z13::editor::graph::ProfilePreview preview;
 };
 

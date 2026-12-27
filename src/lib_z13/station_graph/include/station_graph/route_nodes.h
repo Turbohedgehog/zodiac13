@@ -17,8 +17,11 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <Eigen/Geometry>
@@ -54,6 +57,20 @@ struct Route {
 
   bool operator==(const Route&) const = default;
 };
+
+struct RouteBranch {
+  std::string from;
+  std::vector<std::string> destinations;
+};
+
+struct RouteSelection {
+  Route route;
+  std::vector<RouteBranch> branches;
+  std::string error;
+};
+
+RouteSelection SelectRoute(const Route& source, std::string_view start, std::size_t link_count,
+                           std::span<const RouteLink> choices);
 
 struct RoutePose {
   Eigen::Vector3d position = Eigen::Vector3d::Zero();
