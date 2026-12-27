@@ -31,6 +31,7 @@
 #include <primitives/panel_prism.h>
 #include <primitives/palette.h>
 #include <primitives/wall_panel.h>
+#include <station_graph/graph_json.h>
 #include <z13/components/station/grid.h>
 
 namespace z13::editor::graph {
@@ -41,7 +42,13 @@ using building::primitives::PrismFrame;
 using Point = Eigen::Vector2i;
 using Polygon = std::vector<Point>;
 
+struct ProfileSlice {
+  Eigen::Vector3d center {Eigen::Vector3d::Zero()};
+  std::vector<Eigen::Vector3i> vertices;
+};
+
 constexpr double kTolerance = 1e-6;
+constexpr double kRouteLinkCrossingTolerance = 1e-6;
 constexpr int kShellCells = 2;
 constexpr int kPlateCells = 1;
 constexpr std::size_t kMinClosedRouteNodes = 3;
@@ -57,6 +64,22 @@ bool MatchesRoutePose(const RoutePose& pose, const Eigen::Vector3d& center, cons
 bool HasValidRouteProfile(const Route& route, std::size_t samples) {
   return std::isfinite(route.profile_width) && std::isfinite(route.profile_height) &&
          route.profile_height > 0 && route.lamp_count >= 0 && static_cast<std::size_t>(route.lamp_count) <= samples;
+}
+
+bool CrossesAtInterior(const Eigen::Vector3d& a, const Eigen::Vector3d& b, const Eigen::Vector3d& c,
+                       const Eigen::Vector3d& d) {
+  const Eigen::Vector3d first = b - a;
+  const Eigen::Vector3d second = d - c;
+  const Eigen::Vector3d normal = first.cross(second);
+  const double normal_squared = normal.squaredNorm();
+  if (normal_squared <= kRouteLinkCrossingTolerance * kRouteLinkCrossingTolerance ||
+      std::abs((c - a).dot(normal)) > kRouteLinkCrossingTolerance * std::sqrt(normal_squared)) {
+    return false;
+  }
+  const double first_fraction = (c - a).cross(second).dot(normal) / normal_squared;
+  const double second_fraction = (c - a).cross(first).dot(normal) / normal_squared;
+  return first_fraction > kRouteLinkCrossingTolerance && first_fraction < 1.0 - kRouteLinkCrossingTolerance &&
+         second_fraction > kRouteLinkCrossingTolerance && second_fraction < 1.0 - kRouteLinkCrossingTolerance;
 }
 
 bool FitsShellGrid(double inner_cells, double width_cells, int max_width_cells, double furthest_cell) {
@@ -175,11 +198,13 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
                                building::primitives::BlueprintGridPart& part,
                                std::span<const std::size_t> window_faces, std::vector<building::primitives::Triangle>* inner_faces) {
   using building::primitives::Triangle;
-  using Slice = std::vector<Eigen::Vector3i>;
   if (!route.profile || route.profile->size() < 3 || route.links.empty()) {
     return std::unexpected("a profile wall needs a polygon and at least one route link");
   }
   const auto& profile = *route.profile;
+  if (!IsNormalizedRouteProfile(profile)) {
+    return std::unexpected("invalid route profile outline");
+  }
   const Eigen::Vector2d dimensions {route.profile_width, route.profile_height};
   if (!dimensions.allFinite() || (dimensions.array() <= 0.0).any()) {
     return std::unexpected("invalid profile dimensions");
@@ -194,11 +219,11 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
     return std::unexpected("invalid profile area");
   }
 
-  std::unordered_map<std::string_view, Slice> slices;
+  std::unordered_map<std::string_view, ProfileSlice> slices;
   for (const auto& node : route.nodes) {
     const RoutePose pose = PoseOf(node);
-    Slice slice;
-    slice.reserve(profile.size());
+    ProfileSlice slice {.center = pose.position};
+    slice.vertices.reserve(profile.size());
     for (const auto& point : profile) {
       const Eigen::Vector3d offset {0.0, point[0] * dimensions.x(), point[1] * dimensions.y()};
       const Eigen::Vector3d cells = (pose.position + pose.orientation * offset) / station::kCellSize;
@@ -206,7 +231,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
       if (!cells.allFinite() || cells.cwiseAbs().maxCoeff() > kMaxPanelCoordinate) {
         return std::unexpected(std::format("profile at '{}' lies outside the grid", node.id));
       }
-      slice.push_back(cells.array().round().cast<int>().matrix());
+      slice.vertices.push_back(cells.array().round().cast<int>().matrix());
     }
     if (!slices.emplace(node.id, std::move(slice)).second) {
       return std::unexpected(std::format("duplicate profile node '{}'", node.id));
@@ -215,14 +240,26 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
 
   std::vector<station::Block> panels;
   std::vector<Triangle> triangles;
-  for (const auto& link : route.links) {
+  for (std::size_t link_index = 0; link_index < route.links.size(); ++link_index) {
+    const auto& link = route.links[link_index];
     const auto from = slices.find(link.from);
     const auto to = slices.find(link.to);
     if (from == slices.end() || to == slices.end() || from == to) {
       return std::unexpected(std::format("invalid profile link '{}' to '{}'", link.from, link.to));
     }
-    const auto& a = from->second;
-    const auto& b = to->second;
+    const auto& a = from->second.vertices;
+    const auto& b = to->second.vertices;
+    for (std::size_t other_index = 0; other_index < link_index; ++other_index) {
+      const auto& other = route.links[other_index];
+      if (link.from == other.from || link.from == other.to || link.to == other.from || link.to == other.to) {
+        continue;
+      }
+      if (CrossesAtInterior(from->second.center, to->second.center, slices.at(other.from).center,
+                            slices.at(other.to).center)) {
+        return std::unexpected(std::format("profile links '{}' to '{}' and '{}' to '{}' cross",
+                                           link.from, link.to, other.from, other.to));
+      }
+    }
     for (std::size_t i = 0; i < a.size(); ++i) {
       if (std::ranges::find(window_faces, i) != window_faces.end()) {
         continue;

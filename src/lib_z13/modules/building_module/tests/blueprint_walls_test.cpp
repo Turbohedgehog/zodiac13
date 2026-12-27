@@ -97,6 +97,43 @@ TEST(BlueprintWallsTest, ProfileWallsFollowTwoLinksAndRejectACollapsedLinkAtomic
   EXPECT_EQ(part.blocks.size(), count);
 }
 
+TEST(BlueprintWallsTest, ProfileWallsBuildConcaveOutlinesAndRejectCrossingLinks) {
+  namespace graph = z13::editor::graph;
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(palette) << palette.error();
+  graph::Route route {
+      .nodes = {{.id = "start"}, {.id = "end", .position = {4.0, 0.0, 0.0}}},
+      .links = {{.from = "start", .to = "end"}},
+      .profile_width = 4.0,
+      .profile_height = 4.0,
+      .profile = std::vector<std::array<double, 2>> {
+          {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {0.0, 0.0}, {-0.5, 0.5}}};
+  primitives::BlueprintGridPart part;
+  ASSERT_TRUE(graph::AppendProfileWalls(route, *palette, part));
+  ASSERT_EQ(part.blocks.size(), 2 * route.profile->size());
+
+  route.profile = std::vector<std::array<double, 2>> {
+      {-0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}, {0.5, -0.5}, {0.0, -0.25}};
+  EXPECT_FALSE(graph::AppendProfileWalls(route, *palette, part));
+  EXPECT_EQ(part.blocks.size(), 2 * route.profile->size());
+
+  graph::Route crossing_route {
+      .nodes = {{.id = "west", .position = {-2.0, 0.0, 0.0}},
+                {.id = "east", .position = {2.0, 0.0, 0.0}},
+                {.id = "south", .position = {0.0, -2.0, 0.0}},
+                {.id = "north", .position = {0.0, 2.0, 0.0}}},
+      .links = {{.from = "west", .to = "east"}, {.from = "south", .to = "north"}},
+      .profile_width = 4.0,
+      .profile_height = 4.0,
+      .profile = std::vector<std::array<double, 2>> {
+          {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}};
+  primitives::BlueprintGridPart crossing_part;
+  const auto crossing = graph::AppendProfileWalls(crossing_route, *palette, crossing_part);
+  ASSERT_FALSE(crossing);
+  EXPECT_EQ(crossing.error(), "profile links 'south' to 'north' and 'west' to 'east' cross");
+  EXPECT_TRUE(crossing_part.blocks.empty());
+}
+
 constexpr std::string_view kDistrictJson = R"({"blocks": [], "grids": [{"id": 3,
     "origin": {"x": -40, "y": 8, "z": 0}, "yaw_degrees": 30.0, "pitch_degrees": 4.0, "roll_degrees": 8.0,
     "blocks": [{"primitive": "Panel", "cell": {"x": 1, "y": 2, "z": 3}, "size": {"x": 4, "y": 1, "z": 5}}],
