@@ -17,11 +17,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
+#include <vector>
 
 #include <lib_core/utils/file_io.h>
 #include <station_graph/graph_geometry.h>
@@ -104,6 +108,45 @@ TEST(GraphJsonTest, ReadsAnExplicitFrameAndPreservesRoomOwnership) {
   const auto again = ParseGraph(WriteGraph(*graph));
   ASSERT_TRUE(again) << again.error();
   EXPECT_EQ(*again, *graph);
+}
+
+auto ParseGraphWithProfile(std::string_view profile) {
+  return ParseGraph(std::format(R"({{
+      "version": 1, "nodes": [], "edges": [],
+      "routes": [{{"id": "route", "name": "Route", "profile_width": 8, "profile_height": 4,
+        "lamp_count": 0, "nodes": [
+          {{"id": "route-a", "position": [0, 0, 0], "rotation": [1, 0, 0, 0]}},
+          {{"id": "route-b", "position": [1, 0, 0], "rotation": [1, 0, 0, 0]}}
+        ], "links": []{}}}]
+    }})", profile));
+}
+
+TEST(GraphJsonTest, ReadsWritesAndValidatesNormalizedRouteProfiles) {
+  const std::string_view concave = R"(, "profile": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [0, 0], [-0.5, 0.5]])";
+  const auto graph = ParseGraphWithProfile(concave);
+  ASSERT_TRUE(graph) << graph.error();
+  ASSERT_EQ(graph->routes.size(), 1U);
+  EXPECT_EQ(graph->routes.front().profile,
+            (std::vector<std::array<double, 2>> {{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {0, 0}, {-0.5, 0.5}}));
+  const auto again = ParseGraph(WriteGraph(*graph));
+  ASSERT_TRUE(again) << again.error();
+  EXPECT_EQ(*again, *graph);
+
+  const auto legacy = ParseGraphWithProfile("");
+  ASSERT_TRUE(legacy) << legacy.error();
+  EXPECT_TRUE(legacy->routes.front().profile.empty());
+  const auto legacy_again = ParseGraph(WriteGraph(*legacy));
+  ASSERT_TRUE(legacy_again) << legacy_again.error();
+  EXPECT_TRUE(legacy_again->routes.front().profile.empty());
+}
+
+TEST(GraphJsonTest, RejectsInvalidRouteProfiles) {
+  EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5]])"));
+  EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [0.5, -0.5], [-0.5, 0.5]])"));
+  EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.6, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]])"));
+  EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.4, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]])"));
+  EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [-0.5, -0.5]])"));
+  EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [0, 0.1e999]])"));
 }
 
 TEST(GraphJsonTest, RejectsInvalidReferencesAndProperties) {

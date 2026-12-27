@@ -49,6 +49,7 @@ struct Route {
   std::vector<RouteLink> links;
   double profile_width {};
   double profile_height {};
+  std::vector<std::array<double, 2>> profile;
   int lamp_count {};
 
   bool operator==(const Route&) const = default;
