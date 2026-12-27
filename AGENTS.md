@@ -8,6 +8,7 @@
 
 ## Build & test
 
+- Run builds only when the user explicitly asks for a build. Implementation, review, `finish-branch`, a push, and a request to run tests do not authorize a build. A test request uses the existing binaries. If they are missing or stale, report the blocker and wait for a build request.
 - Run tests only on request. Limit the run to newly added tests or tests involved in the problem being investigated, unless the user requests broader coverage. A build, code review or push does not trigger a test run.
 - Run long builds detached. Wait for builds, tests and other background jobs to finish using a background waiter. For a status request, check the expected artifact or short status summary first. Read relevant log lines only after a failure or if the summary cannot answer the question.
 - Delegate raw build-log reading to the lightest available model, preferring `gpt-6-luna` at `low` when available. Have it return a short summary. Wait for completion and use the exit code or status summary first. Read only relevant lines after completion when the build fails or the summary is insufficient, or on an explicit status request when the short status cannot answer it. Avoid periodic log reads.

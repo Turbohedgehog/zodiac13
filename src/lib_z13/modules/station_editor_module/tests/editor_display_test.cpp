@@ -195,6 +195,38 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   EXPECT_EQ(*after, *original);
 }
 
+TEST_F(EditorDisplayTest, ProfileApplyRefusesAnIncompatibleShapeAndRecordsOneValidEdit) {
+  const std::string discovery(z13::testing::kDiscoveryScene);
+  const std::string room = "spine-helix";
+  ASSERT_TRUE(RunCommand(test_world_, "editor_load", {{"name", rfl::Generic(discovery)}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  Show();
+  const auto initial = RunCommand(test_world_, "editor_show");
+  ASSERT_TRUE(initial);
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(room)}}));
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_preset", {{"preset", rfl::Generic(std::string("Triangle"))}}));
+  const auto refused = RunCommand(test_world_, "editor_profile_apply");
+  EXPECT_FALSE(refused);
+  EXPECT_FALSE(RunCommand(test_world_, "editor_undo"));
+  EXPECT_EQ(RunCommand(test_world_, "editor_show"), initial);
+  EXPECT_FALSE(GraphLayer(test_world_).triangles.empty());
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_preset", {{"preset", rfl::Generic(std::string("Rectangle"))}}));
+  const auto applied = RunCommand(test_world_, "editor_profile_apply");
+  ASSERT_TRUE(applied) << applied.error();
+  const auto changed = RunCommand(test_world_, "editor_show");
+  ASSERT_TRUE(changed);
+  EXPECT_NE(*changed, *initial);
+  EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_undo"));
+  EXPECT_EQ(RunCommand(test_world_, "editor_show"), initial);
+  EXPECT_FALSE(RunCommand(test_world_, "editor_undo"));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_redo"));
+  EXPECT_EQ(RunCommand(test_world_, "editor_show"), changed);
+}
+
 TEST_F(EditorDisplayTest, ARoomsBoxIsInTheViewAndMovingItChangesIt) {
   ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
   test_world_.Tick();

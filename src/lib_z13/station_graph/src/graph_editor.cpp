@@ -16,6 +16,8 @@
 
 #include "station_graph/graph_editor.h"
 
+#include "station_graph/graph_json.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -200,6 +202,34 @@ z13::Status GraphEditor::SetRoomBox(std::string_view id, const RoomBox& box) {
       return valid;
     }
     graph.nodes[*index].box = box;
+    return {};
+  });
+}
+
+z13::Status GraphEditor::SetRoomRouteProfile(std::string_view id, double width, double height,
+                                             std::span<const std::array<double, 2>> outline) {
+  if (!std::isfinite(width) || width <= 0 || !std::isfinite(height) || height <= 0 ||
+      !IsNormalizedRouteProfile(outline)) {
+    return std::unexpected("route profile needs positive finite dimensions and a normalized simple outline");
+  }
+  const auto index = FindNode(graph_, id);
+  if (!index) {
+    return std::unexpected(std::format("no room '{}'", id));
+  }
+  const Node& room = graph_.nodes[*index];
+  if (!room.features || !room.features->gravity_route || !room.features->gravity_route->profile) {
+    return std::unexpected(std::format("room '{}' has no profiled gravity route", id));
+  }
+  const Route& route = *room.features->gravity_route;
+  const std::vector<std::array<double, 2>> profile(outline.begin(), outline.end());
+  if (route.profile_width == width && route.profile_height == height && *route.profile == profile) {
+    return {};
+  }
+  return Edit([index = *index, width, height, profile](Graph& graph) -> z13::Status {
+    Route& changed_route = *graph.nodes[index].features->gravity_route;
+    changed_route.profile_width = width;
+    changed_route.profile_height = height;
+    changed_route.profile = profile;
     return {};
   });
 }

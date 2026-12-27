@@ -50,13 +50,19 @@ std::expected<SceneBlueprint, std::string> CompileStationGraph(std::string_view 
   if (!schema) {
     return std::unexpected(schema.error());
   }
-  auto main = BuildGraphBlueprint(*source, *schema, palette, max_block_cells, slabs);
+  return CompileStationGraph(*source, *schema, palette, max_block_cells, slabs);
+}
+
+std::expected<SceneBlueprint, std::string> CompileStationGraph(const Graph& graph, const PropertySchema& schema,
+                                                               const primitives::Palette& palette, int max_block_cells,
+                                                               GeneratedSlabRange* slabs) {
+  auto main = BuildGraphBlueprint(graph, schema, palette, max_block_cells, slabs);
   if (!main) {
     return std::unexpected(main.error());
   }
   SceneBlueprint scene {.main = std::move(*main)};
   const auto block_count = scene.main.blocks.size();
-  if (auto routes = AppendRouteDocks(*source, scene, palette); !routes) {
+  if (auto routes = AppendRouteDocks(graph, scene, palette); !routes) {
     return std::unexpected(routes.error());
   }
   if (slabs) {
@@ -64,8 +70,8 @@ std::expected<SceneBlueprint, std::string> CompileStationGraph(std::string_view 
     slabs->begin += inserted;
     slabs->end += inserted;
   }
-  for (const auto& room : source->nodes) {
-    const int height = HeightOf(room, *schema);
+  for (const auto& room : graph.nodes) {
+    const int height = HeightOf(room, schema);
     if (auto inserts = AppendWallInsertBlocks(room, palette, scene.main.grid.id, scene.main.blocks); !inserts) {
       return std::unexpected(inserts.error());
     }

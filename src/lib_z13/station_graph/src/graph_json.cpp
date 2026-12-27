@@ -132,7 +132,7 @@ bool SegmentsIntersect(const std::array<double, 2>& a, const std::array<double, 
          (std::abs(cd_b) <= kProfileTolerance && OnSegment(c, d, b));
 }
 
-bool CheckProfile(const std::vector<std::array<double, 2>>& profile) {
+bool CheckProfile(std::span<const std::array<double, 2>> profile) {
   if (profile.size() < 3 ||
       !std::ranges::all_of(profile, [](const auto& point) {
         return std::ranges::all_of(point, IsFinite) && point[0] >= -0.5 - kProfileTolerance &&
@@ -222,11 +222,7 @@ bool CheckRouteLink(const RouteLink& link, const Route& route, const std::set<st
          links.emplace(link.from, link.to).second;
 }
 
-z13::Status Validate(const Graph& graph) {
-  auto schema = StationPropertySchema();
-  if (!schema) {
-    return std::unexpected(schema.error());
-  }
+z13::Status Validate(const Graph& graph, const PropertySchema& schema) {
   constexpr double kQuaternionNormTolerance = 1e-6;
   std::set<std::string_view> frames;
   for (const GraphFrame& frame : graph.frames) {
@@ -252,7 +248,7 @@ z13::Status Validate(const Graph& graph) {
     if (!IsSectionPreset(node.section)) {
       return std::unexpected(std::format("unknown section preset for room '{}'", node.id));
     }
-    if (auto checked = CheckProperties(schema->node, node.properties); !checked) {
+    if (auto checked = CheckProperties(schema.node, node.properties); !checked) {
       return std::unexpected(std::format("room '{}': {}", node.id, checked.error()));
     }
     if (node.features && node.features->gravity_route) {
@@ -263,7 +259,7 @@ z13::Status Validate(const Graph& graph) {
         return std::unexpected(std::format("invalid route profile for room '{}'", node.id));
       }
     }
-    if (auto valid = ValidateRoomFeatures(node, HeightOf(node, *schema)); !valid) {
+    if (auto valid = ValidateRoomFeatures(node, HeightOf(node, schema)); !valid) {
       return std::unexpected(valid.error());
     }
   }
@@ -273,7 +269,7 @@ z13::Status Validate(const Graph& graph) {
         !nodes.contains(edge.to)) {
       return std::unexpected(std::format("invalid or duplicate passage ID or invalid endpoints for '{}'", edge.id));
     }
-    if (auto checked = CheckProperties(schema->edge, edge.properties); !checked) {
+    if (auto checked = CheckProperties(schema.edge, edge.properties); !checked) {
       return std::unexpected(std::format("passage '{}': {}", edge.id, checked.error()));
     }
   }
@@ -308,6 +304,10 @@ z13::Status Validate(const Graph& graph) {
 
 }  // namespace
 
+bool IsNormalizedRouteProfile(std::span<const std::array<double, 2>> profile) { return CheckProfile(profile); }
+
+z13::Status ValidateGraph(const Graph& graph, const PropertySchema& schema) { return Validate(graph, schema); }
+
 std::expected<Graph, std::string> ParseGraph(std::string_view json) {
   const auto parsed = rfl::json::read<GraphJson>(std::string(json));
   if (!parsed) {
@@ -328,7 +328,11 @@ std::expected<Graph, std::string> ParseGraph(std::string_view json) {
                  .to = edge.to,
                  .properties = edge.properties.value_or(PropertyMap {})};
   });
-  if (auto checked = Validate(graph); !checked) {
+  auto schema = StationPropertySchema();
+  if (!schema) {
+    return std::unexpected(schema.error());
+  }
+  if (auto checked = ValidateGraph(graph, *schema); !checked) {
     return std::unexpected(checked.error());
   }
   return graph;

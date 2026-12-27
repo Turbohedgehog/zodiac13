@@ -253,7 +253,9 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
   auto close = ActionOf("editor_profile", {{"id", std::string {}}});
   z13::gui::Panel panel {.id = std::string(kProfilePanelId), .title = "Corridor cross-section", .open = true,
                          .on_close = close};
-  panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "room", .label = draft.room});
+  const auto& room = draft.original_room;
+  panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "room",
+                           .label = room.name.empty() ? room.id : room.name});
   z13::gui::PanelWidget canvas {.kind = PanelWidgetKind::kPolygon, .id = "cross_section"};
   if (route.profile) {
     for (const auto& point : *route.profile) {
@@ -315,6 +317,13 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
   if (!draft.preview.faces) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "problem",
                              .label = draft.preview.faces.error()});
+  }
+  if (!draft.apply_error.empty()) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "apply_problem", .label = draft.apply_error});
+  }
+  if (draft.preview.faces) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "apply_profile", .label = "Apply to graph",
+                             .action = ActionOf("editor_profile_apply")});
   }
   panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "close", .label = "Close preview",
                            .action = std::move(close)});

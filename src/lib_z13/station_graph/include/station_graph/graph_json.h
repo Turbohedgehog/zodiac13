@@ -16,13 +16,21 @@
 
 #pragma once
 
+#include <array>
 #include <expected>
+#include <span>
 #include <string>
 #include <string_view>
 
+#include <lib_core/utils/status.h>
+
 #include "station_graph/graph.h"
+#include "station_graph/property_schema.h"
 
 namespace z13::editor::graph {
+
+bool IsNormalizedRouteProfile(std::span<const std::array<double, 2>> profile);
+z13::Status ValidateGraph(const Graph& graph, const PropertySchema& schema);
 
 // The graph file (assets/station/graph/<name>.json); a file of another version or with a field out of shape is an error.
 std::expected<Graph, std::string> ParseGraph(std::string_view json);

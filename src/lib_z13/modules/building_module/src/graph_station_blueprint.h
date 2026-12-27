@@ -23,4 +23,8 @@ namespace z13::editor::graph {
 std::expected<building::primitives::SceneBlueprint, std::string> CompileStationGraph(
     std::string_view text, const building::primitives::Palette& palette, int max_block_cells, GeneratedSlabRange* slabs = nullptr);
 
+std::expected<building::primitives::SceneBlueprint, std::string> CompileStationGraph(
+    const Graph& graph, const PropertySchema& schema, const building::primitives::Palette& palette,
+    int max_block_cells, GeneratedSlabRange* slabs = nullptr);
+
 }  // namespace z13::editor::graph
