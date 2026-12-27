@@ -23,6 +23,7 @@
 
 #include <lib_core/utils/status.h>
 #include <primitives/blueprint.h>
+#include <primitives/triangle_panel.h>
 #include <station_graph/route_nodes.h>
 
 namespace z13::editor::graph {
@@ -36,7 +37,8 @@ struct RouteClip {
 // Profile routes use local X along the route, Y across it, and Z up.
 z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
                                building::primitives::BlueprintGridPart& part,
-                               std::span<const std::size_t> window_faces = {});
+                               std::span<const std::size_t> window_faces = {},
+                               std::vector<building::primitives::Triangle>* inner_faces = nullptr);
 
 // The ring builder supports uniformly sampled planar closed routes.
 std::optional<Eigen::Vector3d> RouteCenter(const Route& route);

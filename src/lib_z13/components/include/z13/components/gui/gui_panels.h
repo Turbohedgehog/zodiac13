@@ -22,6 +22,8 @@
 #include <variant>
 #include <vector>
 
+#include <Eigen/Core>
+
 namespace z13::gui {
 
 using PanelArgument = std::variant<std::string, std::int64_t>;
@@ -37,7 +39,17 @@ struct PanelAction {
   bool value_as_text {};
 };
 
-enum class PanelWidgetKind : std::uint8_t { kHeading, kText, kProblem, kButton, kChoice, kNumber, kToggle, kPicker };
+enum class PanelWidgetKind : std::uint8_t {
+  kHeading,
+  kText,
+  kProblem,
+  kButton,
+  kChoice,
+  kNumber,
+  kToggle,
+  kPicker,
+  kPolygon,
+};
 
 struct PanelWidget {
   PanelWidgetKind kind {};
@@ -56,6 +68,8 @@ struct PanelWidget {
   // What a picker shows now.
   std::string current;
   PanelAction action;
+  // Closed, read-only outline in meters, scaled to fit the panel canvas.
+  std::vector<Eigen::Vector2f> polygon;
 };
 
 // A window the modules describe and the renderer draws, knowing nothing of what it is for: the panel's owner rebuilds

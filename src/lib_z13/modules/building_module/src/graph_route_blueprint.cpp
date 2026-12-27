@@ -173,7 +173,7 @@ Eigen::Vector3d Angles(const Eigen::Matrix3d& rotation) {
 
 z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
                                building::primitives::BlueprintGridPart& part,
-                               std::span<const std::size_t> window_faces) {
+                               std::span<const std::size_t> window_faces, std::vector<building::primitives::Triangle>* inner_faces) {
   using building::primitives::Triangle;
   using Slice = std::vector<Eigen::Vector3i>;
   if (!route.profile || route.profile->size() < 3 || route.links.empty()) {
@@ -214,6 +214,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
   }
 
   std::vector<station::Block> panels;
+  std::vector<Triangle> triangles;
   for (const auto& link : route.links) {
     const auto from = slices.find(link.from);
     const auto to = slices.find(link.to);
@@ -245,10 +246,16 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
         }
         block->grid = part.grid.id;
         panels.push_back(*block);
+        if (inner_faces) {
+          triangles.push_back(face);
+        }
       }
     }
   }
   part.blocks.insert(part.blocks.end(), std::make_move_iterator(panels.begin()), std::make_move_iterator(panels.end()));
+  if (inner_faces) {
+    *inner_faces = std::move(triangles);
+  }
   return {};
 }
 

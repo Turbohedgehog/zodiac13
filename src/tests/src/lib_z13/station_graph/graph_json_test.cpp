@@ -145,7 +145,7 @@ TEST(GraphJsonTest, RejectsInvalidRouteProfiles) {
   EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5]])"));
   EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [0.5, -0.5], [-0.5, 0.5]])"));
   EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.6, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]])"));
-  EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.4, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]])"));
+  EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.4, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.4, 0.5]])"));
   EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [-0.5, -0.5]])"));
   EXPECT_FALSE(ParseGraphWithProfile(R"(, "profile": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [0, 0.1e999]])"));
 }

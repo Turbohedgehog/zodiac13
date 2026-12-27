@@ -33,6 +33,7 @@
 #include <z13/components/editor/editor_camera.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/gameplay/gameplay.h>
+#include <z13/components/station/block_spec.h>
 #include <z13/components/station/grid.h>
 #include <z13/components/station/overlay_layers.h>
 #include <z13/components/station/station_mode.h>
@@ -117,6 +118,19 @@ struct EditorSetSectionCommand {
                                Tags<kDebugTag, kEditorTag>>;
   std::string id;
   std::string section;
+};
+
+struct EditorProfileCommand {
+  using Command = z13::Command<std::string, "Opens a route profile draft for a room; an empty id closes it.",
+                               Tags<kDebugTag, kEditorTag>>;
+  std::string id;
+};
+
+struct EditorProfileSizeCommand {
+  using Command = z13::Command<std::string, "Sets one draft profile dimension in cells (axis 0 width, 1 height).",
+                               Tags<kDebugTag, kEditorTag>>;
+  int axis {};
+  int cells {};
 };
 
 struct EditorSetGravityCommand {
@@ -262,6 +276,73 @@ z13::Status SetRoom(graph::GraphEditor& editor, const EditorSetRoomCommand& requ
                          .frame = frames.size() == 1 ? frames.front().id : std::string(graph::kDefaultFrameId)});
 }
 
+void CloseProfile(EditorGraph& state) {
+  if (state.profile_draft) {
+    state.profile_draft.reset();
+    ++state.revision;
+  }
+}
+
+void UpdateProfile(flecs::world world, EditorGraph& state) {
+  const z13::ImmediateScope immediate(world);
+  auto& preview = state.profile_draft->preview;
+  const auto request = world.entity().set(graph::ProfilePreview {.route = preview.route});
+  world.event<graph::ProfilePreview>().id<graph::ProfilePreview>().entity(request).emit();
+  preview.faces = std::move(request.get_mut<graph::ProfilePreview>().faces);
+  request.destruct();
+  ++state.revision;
+}
+
+void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyOf<EditorProfileCommand>& reply) {
+  auto& state = world.get_mut<EditorGraph>();
+  if (command.id.empty()) {
+    CloseProfile(state);
+    reply.Succeed("profile closed");
+    return;
+  }
+  if (!state.editor || !world.get<z13::editor::EditorView>().open) {
+    reply.Fail("open the station editor first");
+    return;
+  }
+  const auto& graph = state.editor->graph();
+  const auto index = graph::FindNode(graph, command.id);
+  if (!index) {
+    reply.Fail("unknown room");
+    return;
+  }
+  const auto& room = graph.nodes[*index];
+  if (!room.features || !room.features->gravity_route || !room.features->gravity_route->profile) {
+    reply.Fail("the room has no route profile");
+    return;
+  }
+  auto route = *room.features->gravity_route;
+  const Eigen::Vector3d origin = room.box.origin.cast<double>() * z13::station::kCellSize;
+  for (auto& node : route.nodes) {
+    Eigen::Map<Eigen::Vector3d>(node.position.data()) += origin;
+  }
+  state.profile_draft = ProfileDraft {.room = room.id, .preview = {.route = std::move(route)}};
+  UpdateProfile(world, state);
+  reply.Succeed(room.id);
+}
+
+void ResizeProfile(flecs::world world, const EditorProfileSizeCommand& command,
+                   ReplyOf<EditorProfileSizeCommand>& reply) {
+  auto& state = world.get_mut<EditorGraph>();
+  if (!state.profile_draft || !world.get<z13::editor::EditorView>().open) {
+    reply.Fail("open a route profile first");
+    return;
+  }
+  if (command.axis < 0 || command.axis > 1 || command.cells <= 0) {
+    reply.Fail("the dimension needs a positive number of grid cells");
+    return;
+  }
+  auto& route = state.profile_draft->preview.route;
+  double& dimension = command.axis == 0 ? route.profile_width : route.profile_height;
+  dimension = command.cells * static_cast<double>(z13::station::kCellSize);
+  UpdateProfile(world, state);
+  reply.Succeed("profile draft updated");
+}
+
 void Load(flecs::world world, const EditorLoadCommand& request, ReplyOf<EditorLoadCommand>& reply) {
   const z13::AssetSource& assets = world.get<z13::Assets>().source;
   auto schema = graph::StationPropertySchema();
@@ -279,6 +360,7 @@ void Load(flecs::world world, const EditorLoadCommand& request, ReplyOf<EditorLo
   const std::string summary = SummaryOf(*loaded);
   auto& state = world.get_mut<EditorGraph>();
   state.editor.emplace(std::move(*loaded), std::move(*schema));
+  state.profile_draft.reset();
   ++state.revision;
   state.applied_grid = 0;
   state.source_name = request.name;
@@ -325,7 +407,8 @@ void ReloadScene(flecs::world world, const EditorReloadSceneCommand& request, Re
 void RegisterEditorCommandComponents(flecs::world world) {
   flecs_tools::RegisterComponents<EditorLoadCommand, EditorShowCommand, EditorSaveCommand, EditorSetRoomCommand,
                                   EditorRemoveRoomCommand, EditorAddEdgeCommand, EditorRemoveEdgeCommand,
-                                  EditorSetSectionCommand, EditorSetGravityCommand, EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
+                                  EditorSetSectionCommand, EditorProfileCommand, EditorProfileSizeCommand,
+                                  EditorSetGravityCommand, EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
                                   EditorReturnCommand, EditorWindowCommand, EditorGraphOverlayCommand,
                                   EditorUndoCommand,
                                   EditorRedoCommand, EditorDiagnoseCommand>(world);
@@ -382,6 +465,20 @@ void RegisterEditorCommandSystems(flecs::world world) {
           return editor.SetNodeSection(request.id, request.section);
         });
       });
+  const auto profile = [](auto& builder) {
+    builder.immediate();
+    builder.template write<EditorGraph>().template read<z13::editor::EditorView>();
+  };
+  CommandSystem<EditorProfileCommand>(
+      world, "EditorCommands::Profile", profile,
+      [](flecs::iter& it, size_t, const EditorProfileCommand& request, ReplyOf<EditorProfileCommand>& reply) {
+        OpenProfile(it.world(), request, reply);
+      });
+  CommandSystem<EditorProfileSizeCommand>(
+      world, "EditorCommands::ProfileSize", profile,
+      [](flecs::iter& it, size_t, const EditorProfileSizeCommand& request, ReplyOf<EditorProfileSizeCommand>& reply) {
+        ResizeProfile(it.world(), request, reply);
+      });
   CommandSystem<EditorSetGravityCommand>(
       world, "EditorCommands::SetGravity", applies,
       [](flecs::iter& it, size_t, const EditorSetGravityCommand& request, ReplyOf<EditorSetGravityCommand>& reply) {
@@ -437,11 +534,12 @@ void RegisterEditorCommandSystems(flecs::world world) {
       [](auto& builder) {
         builder.template write<z13::editor::EditorCamera>()
             .template write<z13::gameplay::FreeCursor>()
-            .template write<z13::editor::EditorView>();
+            .template write<z13::editor::EditorView>().template write<EditorGraph>();
       },
       [](flecs::iter& it, size_t, const EditorReturnCommand&, ReplyOf<EditorReturnCommand>& reply) {
         CloseEditorCamera(it.world(), false);
         it.world().get_mut<z13::editor::EditorView>().open = false;
+        CloseProfile(it.world().get_mut<EditorGraph>());
         reply.Succeed("returned to the game");
       });
   CommandSystem<EditorWindowCommand>(
@@ -449,12 +547,13 @@ void RegisterEditorCommandSystems(flecs::world world) {
       [](auto& builder) {
         builder.template write<z13::editor::EditorCamera>()
             .template write<z13::gameplay::FreeCursor>()
-            .template write<z13::editor::EditorView>();
+            .template write<z13::editor::EditorView>().template write<EditorGraph>();
       },
       [](flecs::iter& it, size_t, const EditorWindowCommand&, ReplyOf<EditorWindowCommand>& reply) {
         auto& view = it.world().get_mut<z13::editor::EditorView>();
         view.open = !view.open;
         if (!view.open) {
+          CloseProfile(it.world().get_mut<EditorGraph>());
           CloseEditorCamera(it.world(), true);
         }
         reply.Succeed(view.open ? "the editor's window is open" : "the editor's window is closed");

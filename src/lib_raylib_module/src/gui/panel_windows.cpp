@@ -22,6 +22,7 @@
 #include <string_view>
 #include <utility>
 
+#include <Eigen/Core>
 #include <imgui.h>
 
 #include <lib_core/commands/command_registry.h>
@@ -43,6 +44,8 @@ constexpr float kWindowWidthEm = 26.f;
 constexpr float kWindowHeightEm = 30.f;
 constexpr float kRowHeightEm = 2.2f;
 constexpr float kFieldWidthEm = 10.f;
+constexpr float kPolygonCanvasHeightEm = 14.f;
+constexpr float kPolygonPadding = 24.f;
 constexpr int kStep = 1;
 constexpr int kFastStep = 5;
 constexpr std::string_view kTrue = "true";
@@ -50,6 +53,78 @@ constexpr std::string_view kFalse = "false";
 
 std::string Labeled(std::string_view caption, std::string_view id) {
   return std::format("{}##{}", caption, id);
+}
+
+void DrawPolygon(const PanelWidget& widget) {
+  const ImVec2 canvas_min = ImGui::GetCursorScreenPos();
+  const ImVec2 available = ImGui::GetContentRegionAvail();
+  const ImVec2 canvas_size(std::max(1.f, available.x), Em(kPolygonCanvasHeightEm));
+  ImGui::Dummy(canvas_size);
+  const ImVec2 canvas_max(canvas_min.x + canvas_size.x, canvas_min.y + canvas_size.y);
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled(canvas_min, canvas_max, IM_COL32(18, 22, 28, 255), 3.f);
+  draw->AddRect(canvas_min, canvas_max, IM_COL32(70, 78, 88, 255), 3.f);
+
+  if (widget.polygon.size() < 3) {
+    const char* empty = "No polygon";
+    const ImVec2 text_size = ImGui::CalcTextSize(empty);
+    draw->AddText({canvas_min.x + (canvas_size.x - text_size.x) * .5f,
+                   canvas_min.y + (canvas_size.y - text_size.y) * .5f},
+                  IM_COL32(150, 158, 168, 255), empty);
+    return;
+  }
+
+  Eigen::Vector2f minimum = widget.polygon.front();
+  Eigen::Vector2f maximum = widget.polygon.front();
+  for (const Eigen::Vector2f& point : widget.polygon) {
+    minimum = minimum.cwiseMin(point);
+    maximum = maximum.cwiseMax(point);
+  }
+  const Eigen::Vector2f extent = maximum - minimum;
+  const float plot_width = std::max(1.f, canvas_size.x - 2.f * kPolygonPadding);
+  const float plot_height = std::max(1.f, canvas_size.y - 2.f * kPolygonPadding);
+  const float scale = std::min(plot_width / std::max(extent.x(), 0.001f),
+                               plot_height / std::max(extent.y(), 0.001f));
+  const Eigen::Vector2f center = (minimum + maximum) * .5f;
+  const ImVec2 canvas_center(canvas_min.x + canvas_size.x * .5f, canvas_min.y + canvas_size.y * .5f);
+  const auto to_screen = [&](const Eigen::Vector2f& point) {
+    const Eigen::Vector2f offset = (point - center) * scale;
+    return ImVec2(canvas_center.x + offset.x(), canvas_center.y - offset.y());
+  };
+
+  draw->PushClipRect(canvas_min, canvas_max, true);
+  const float left = canvas_center.x - extent.x() * scale * .5f;
+  const float right = canvas_center.x + extent.x() * scale * .5f;
+  const float top = canvas_center.y - extent.y() * scale * .5f;
+  const float bottom = canvas_center.y + extent.y() * scale * .5f;
+  const ImU32 axis_color = IM_COL32(90, 102, 116, 150);
+  if (minimum.y() <= 0.f && maximum.y() >= 0.f) {
+    const float y = canvas_center.y + center.y() * scale;
+    draw->AddLine({left, y}, {right, y}, axis_color);
+  }
+  if (minimum.x() <= 0.f && maximum.x() >= 0.f) {
+    const float x = canvas_center.x - center.x() * scale;
+    draw->AddLine({x, top}, {x, bottom}, axis_color);
+  }
+  std::vector<ImVec2> points;
+  points.reserve(widget.polygon.size());
+  for (const Eigen::Vector2f& point : widget.polygon) {
+    points.push_back(to_screen(point));
+  }
+  draw->AddPolyline(points.data(), static_cast<int>(points.size()), IM_COL32(125, 190, 235, 255),
+                    ImDrawFlags_Closed, 2.f);
+
+  const std::string width = std::format("{:.2f} m", extent.x());
+  const std::string height = std::format("{:.2f} m", extent.y());
+  const ImVec2 width_size = ImGui::CalcTextSize(width.c_str());
+  const ImVec2 height_size = ImGui::CalcTextSize(height.c_str());
+  draw->AddText({canvas_center.x - width_size.x * .5f, std::max(canvas_min.y + 3.f, top - width_size.y - 3.f)},
+                IM_COL32(218, 224, 232, 255), width.c_str());
+  draw->AddText({std::min(canvas_max.x - height_size.x - 4.f, right + 5.f),
+                 std::clamp(canvas_center.y - height_size.y * .5f, canvas_min.y + 2.f,
+                            canvas_max.y - height_size.y - 2.f)},
+                IM_COL32(218, 224, 232, 255), height.c_str());
+  draw->PopClipRect();
 }
 
 }  // namespace
@@ -85,7 +160,10 @@ std::vector<PanelAction> PanelWindows::TakeActions() {
 }
 
 void PanelWindows::DrawPanel(const z13::gui::Panel& panel) {
-  ImGui::SetNextWindowSize({Em(kWindowWidthEm), Em(kWindowHeightEm)}, ImGuiCond_FirstUseEver);
+  const auto viewport = ImGui::GetMainViewport()->WorkSize;
+  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, viewport);
+  ImGui::SetNextWindowSize({std::min(Em(kWindowWidthEm), viewport.x), std::min(Em(kWindowHeightEm), viewport.y)},
+                           ImGuiCond_FirstUseEver);
   bool kept = true;
   if (ImGui::Begin(Labeled(panel.title, panel.id).c_str(), &kept)) {
     for (const PanelWidget& widget : panel.widgets) {
@@ -114,7 +192,7 @@ void PanelWindows::DrawWidget(const PanelWidget& widget) {
       ImGui::TextColored(kErrorColor, "%s", widget.label.c_str());
       break;
     case PanelWidgetKind::kButton:
-      if (ImGui::Button(label.c_str())) {
+      if (ImGui::Button(label.c_str(), {0.f, Em(kRowHeightEm)})) {
         Ask(widget.action, {});
       }
       break;
@@ -148,6 +226,9 @@ void PanelWindows::DrawWidget(const PanelWidget& widget) {
         }
         ImGui::EndCombo();
       }
+      break;
+    case PanelWidgetKind::kPolygon:
+      DrawPolygon(widget);
       break;
   }
 }

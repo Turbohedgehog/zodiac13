@@ -17,12 +17,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <string>
 
 #include <lib_core/commands/command_registry.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/station/overlay_layers.h>
+#include <z13_tests/shipped_station.h>
 
 #include "editor_test_support.h"
 
@@ -148,6 +150,36 @@ TEST_F(EditorDisplayTest, AnEditChangesTheValueTheViewShowsAndTheWindowCommandCl
   EXPECT_EQ(PropertyOf(RoomOf(test_world_, "hall"), "height").value, std::to_string(taller));
   ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
   EXPECT_FALSE(test_world_.World().get<z13::editor::EditorView>().open);
+}
+
+TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEditingTheGraph) {
+  const std::string discovery(z13::testing::kDiscoveryScene);
+  ASSERT_TRUE(RunCommand(test_world_, "editor_load", {{"name", rfl::Generic(discovery)}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  Show();
+  const auto original = RunCommand(test_world_, "editor_show");
+  ASSERT_TRUE(original);
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(std::string("spine-helix"))}}));
+  test_world_.Tick();
+  const auto& initial = GraphLayer(test_world_).triangles;
+  ASSERT_FALSE(initial.empty());
+  const float initial_y = initial.front().vertices.front().y();
+
+  constexpr std::int64_t kResizedWidth = 21;
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_size",
+                         {{"axis", rfl::Generic(std::int64_t {0})}, {"cells", rfl::Generic(kResizedWidth)}}));
+  test_world_.Tick();
+  const auto& resized = GraphLayer(test_world_).triangles;
+  ASSERT_FALSE(resized.empty());
+  EXPECT_NE(resized.front().vertices.front().y(), initial_y);
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  test_world_.Tick();
+  EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
+  const auto after = RunCommand(test_world_, "editor_show");
+  ASSERT_TRUE(after);
+  EXPECT_EQ(*after, *original);
 }
 
 TEST_F(EditorDisplayTest, ARoomsBoxIsInTheViewAndMovingItChangesIt) {

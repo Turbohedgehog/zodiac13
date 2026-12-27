@@ -70,6 +70,7 @@ using z13::station::OverlayLayers;
 
 constexpr std::string_view kKindProperty = "kind";
 
+constexpr z13::Rgba kProfileTint {90, 195, 255, 92};
 constexpr z13::Rgba kRoomColor {120, 170, 255, 255};
 constexpr z13::Rgba kGravityRouteColor {128, 240, 175, 255};
 constexpr z13::Rgba kDoorColor {90, 220, 110, 255};
@@ -306,6 +307,8 @@ struct OverlayCache {
   z13::editor::EditorDrag drag;
   std::size_t boxes {};
   std::size_t segments {};
+  std::size_t triangles {};
+  bool window_open {};
 };
 
 bool SamePreview(const z13::editor::EditorDrag& a, const z13::editor::EditorDrag& b) {
@@ -344,7 +347,7 @@ void RegisterSystems(flecs::world world) {
           return;
         }
         if (!layers.IsShown(layer->name) || !graph.editor) {
-          if (cache->valid || !layer->boxes.empty() || !layer->segments.empty() || !layer->label.empty()) {
+          if (cache->valid || !layer->boxes.empty() || !layer->segments.empty() || !layer->triangles.empty() || !layer->label.empty()) {
             *layer = {.name = layer->name};
           }
           cache->valid = false;
@@ -352,11 +355,21 @@ void RegisterSystems(flecs::world world) {
         }
         const auto restores = RestoreCount(it.world());
         if (cache->valid && cache->revision == graph.revision && cache->restores == restores &&
-            cache->selection == view.selected && SamePreview(cache->drag, drag) &&
-            cache->boxes == layer->boxes.size() && cache->segments == layer->segments.size()) {
+            cache->selection == view.selected && cache->window_open == view.open && SamePreview(cache->drag, drag) &&
+            cache->boxes == layer->boxes.size() && cache->segments == layer->segments.size() &&
+            cache->triangles == layer->triangles.size()) {
           return;
         }
         Fill(it.world(), *layer, *graph.editor, view.selected, drag);
+        layer->triangles.clear();
+        if (view.open && graph.profile_draft && graph.profile_draft->preview.faces) {
+          const auto pose = GraphToWorldCells(graph.editor->graph());
+          for (const auto& face : *graph.profile_draft->preview.faces) {
+            layer->triangles.push_back({.vertices = {pose * face[0].cast<float>(), pose * face[1].cast<float>(),
+                                                     pose * face[2].cast<float>()},
+                                        .color = kProfileTint});
+          }
+        }
         cache->valid = true;
         cache->revision = graph.revision;
         cache->restores = restores;
@@ -364,6 +377,8 @@ void RegisterSystems(flecs::world world) {
         cache->drag = drag;
         cache->boxes = layer->boxes.size();
         cache->segments = layer->segments.size();
+        cache->triangles = layer->triangles.size();
+        cache->window_open = view.open;
       });
 }
 
