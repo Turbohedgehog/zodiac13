@@ -16,11 +16,14 @@
 
 #include "editor_commands.h"
 
+#include <algorithm>
+#include <array>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -131,6 +134,31 @@ struct EditorProfileSizeCommand {
                                Tags<kDebugTag, kEditorTag>>;
   int axis {};
   int cells {};
+};
+
+struct EditorProfileStartCommand {
+  using Command = z13::Command<std::string, "Sets the first node of the draft corridor.",
+                               Tags<kDebugTag, kEditorTag>>;
+  std::string id;
+};
+
+struct EditorProfileLinksCommand {
+  using Command = z13::Command<std::string, "Sets the number of route links in the draft corridor.",
+                               Tags<kDebugTag, kEditorTag>>;
+  int count {};
+};
+
+struct EditorProfileBranchCommand {
+  using Command = z13::Command<std::string, "Chooses an outgoing link at a branch in the draft corridor.",
+                               Tags<kDebugTag, kEditorTag>>;
+  std::string from;
+  std::string to;
+};
+
+struct EditorProfilePresetCommand {
+  using Command = z13::Command<std::string, "Sets the template of the draft corridor profile.",
+                               Tags<kDebugTag, kEditorTag>>;
+  std::string preset;
 };
 
 struct EditorSetGravityCommand {
@@ -284,13 +312,20 @@ void CloseProfile(EditorGraph& state) {
 }
 
 void UpdateProfile(flecs::world world, EditorGraph& state) {
-  const z13::ImmediateScope immediate(world);
-  auto& preview = state.profile_draft->preview;
-  const auto request = world.entity().set(graph::ProfilePreview {.route = preview.route});
-  world.event<graph::ProfilePreview>().id<graph::ProfilePreview>().entity(request).emit();
-  preview.faces = std::move(request.get_mut<graph::ProfilePreview>().faces);
-  request.destruct();
+  auto& draft = *state.profile_draft;
+  auto selected = graph::SelectRoute(draft.preview.route, draft.start, static_cast<std::size_t>(draft.link_count),
+                                    draft.choices);
+  draft.branches = std::move(selected.branches);
   ++state.revision;
+  if (!selected.error.empty()) {
+    draft.preview.faces = std::unexpected(std::move(selected.error));
+    return;
+  }
+  const z13::ImmediateScope immediate(world);
+  const auto request = world.entity().set(graph::ProfilePreview {.route = std::move(selected.route)});
+  world.event<graph::ProfilePreview>().id<graph::ProfilePreview>().entity(request).emit();
+  draft.preview.faces = std::move(request.get_mut<graph::ProfilePreview>().faces);
+  request.destruct();
 }
 
 void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyOf<EditorProfileCommand>& reply) {
@@ -316,31 +351,101 @@ void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyO
     return;
   }
   auto route = *room.features->gravity_route;
+  if (route.nodes.empty() || route.links.empty() || route.links.size() > std::numeric_limits<int>::max()) {
+    reply.Fail("the room needs a nonempty route");
+    return;
+  }
   const Eigen::Vector3d origin = room.box.origin.cast<double>() * z13::station::kCellSize;
   for (auto& node : route.nodes) {
     Eigen::Map<Eigen::Vector3d>(node.position.data()) += origin;
   }
-  state.profile_draft = ProfileDraft {.room = room.id, .preview = {.route = std::move(route)}};
+  state.profile_draft = ProfileDraft {.room = room.id, .start = route.nodes.front().id,
+                                      .link_count = static_cast<int>(route.links.size()),
+                                      .original_profile = *route.profile, .preview = {.route = std::move(route)}};
   UpdateProfile(world, state);
   reply.Succeed(room.id);
 }
 
-void ResizeProfile(flecs::world world, const EditorProfileSizeCommand& command,
-                   ReplyOf<EditorProfileSizeCommand>& reply) {
+template <class Command, class Edit>
+void ChangeProfile(flecs::world world, const Command& command, ReplyOf<Command>& reply, Edit edit) {
   auto& state = world.get_mut<EditorGraph>();
   if (!state.profile_draft || !world.get<z13::editor::EditorView>().open) {
     reply.Fail("open a route profile first");
     return;
   }
-  if (command.axis < 0 || command.axis > 1 || command.cells <= 0) {
-    reply.Fail("the dimension needs a positive number of grid cells");
+  if (auto changed = edit(*state.profile_draft, command); !changed) {
+    reply.Fail(changed.error());
     return;
   }
-  auto& route = state.profile_draft->preview.route;
-  double& dimension = command.axis == 0 ? route.profile_width : route.profile_height;
-  dimension = command.cells * static_cast<double>(z13::station::kCellSize);
   UpdateProfile(world, state);
   reply.Succeed("profile draft updated");
+}
+
+z13::Status ResizeProfile(ProfileDraft& draft, const EditorProfileSizeCommand& command) {
+  if (command.axis < 0 || command.axis > 1 || command.cells <= 0) {
+    return std::unexpected("the dimension needs a positive number of grid cells");
+  }
+  auto& route = draft.preview.route;
+  double& dimension = command.axis == 0 ? route.profile_width : route.profile_height;
+  dimension = command.cells * static_cast<double>(z13::station::kCellSize);
+  return {};
+}
+
+z13::Status SetProfileStart(ProfileDraft& draft, const EditorProfileStartCommand& command) {
+  const auto& nodes = draft.preview.route.nodes;
+  if (std::ranges::find(nodes, command.id, &graph::RouteNode::id) == nodes.end()) {
+    return std::unexpected("unknown route node");
+  }
+  draft.start = command.id;
+  return {};
+}
+
+z13::Status SetProfileLinks(ProfileDraft& draft, const EditorProfileLinksCommand& command) {
+  if (command.count <= 0) {
+    return std::unexpected("select at least one route link");
+  }
+  draft.link_count = command.count;
+  return {};
+}
+
+z13::Status SetProfileBranch(ProfileDraft& draft, const EditorProfileBranchCommand& command) {
+  const auto branch = std::ranges::find(draft.branches, command.from, &graph::RouteBranch::from);
+  if (branch == draft.branches.end() ||
+      std::ranges::find(branch->destinations, command.to) == branch->destinations.end()) {
+    return std::unexpected("choose an outgoing link at a branch on the selected route");
+  }
+  const auto choice = std::ranges::find(draft.choices, command.from, &graph::RouteLink::from);
+  if (choice == draft.choices.end()) {
+    draft.choices.push_back({.from = command.from, .to = command.to});
+  } else {
+    choice->to = command.to;
+  }
+  return {};
+}
+
+z13::Status SetProfilePreset(ProfileDraft& draft, const EditorProfilePresetCommand& command) {
+  using Point = std::array<double, 2>;
+  constexpr double kHalfExtent = 0.5;
+  constexpr double kChamfer = 0.25;
+  const auto selected = std::ranges::find(kProfilePresets, command.preset);
+  if (selected == kProfilePresets.end()) {
+    return std::unexpected("unknown cross-section template");
+  }
+  auto& profile = *draft.preview.route.profile;
+  if (*selected == kRectangleProfile) {
+    profile = {Point {-kHalfExtent, -kHalfExtent}, {kHalfExtent, -kHalfExtent},
+               {kHalfExtent, kHalfExtent}, {-kHalfExtent, kHalfExtent}};
+  } else if (*selected == kTriangleProfile) {
+    profile = {Point {-kHalfExtent, -kHalfExtent}, {kHalfExtent, -kHalfExtent}, {0.0, kHalfExtent}};
+  } else if (*selected == kOctagonProfile) {
+    profile = {Point {-kChamfer, -kHalfExtent}, {kChamfer, -kHalfExtent}, {kHalfExtent, -kChamfer},
+               {kHalfExtent, kChamfer}, {kChamfer, kHalfExtent}, {-kChamfer, kHalfExtent},
+               {-kHalfExtent, kChamfer}, {-kHalfExtent, -kChamfer}};
+  } else {
+    profile = draft.original_profile;
+  }
+  draft.preset = *selected;
+  return {};
 }
 
 void Load(flecs::world world, const EditorLoadCommand& request, ReplyOf<EditorLoadCommand>& reply) {
@@ -408,6 +513,8 @@ void RegisterEditorCommandComponents(flecs::world world) {
   flecs_tools::RegisterComponents<EditorLoadCommand, EditorShowCommand, EditorSaveCommand, EditorSetRoomCommand,
                                   EditorRemoveRoomCommand, EditorAddEdgeCommand, EditorRemoveEdgeCommand,
                                   EditorSetSectionCommand, EditorProfileCommand, EditorProfileSizeCommand,
+                                  EditorProfileStartCommand, EditorProfileLinksCommand, EditorProfileBranchCommand,
+                                  EditorProfilePresetCommand,
                                   EditorSetGravityCommand, EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
                                   EditorReturnCommand, EditorWindowCommand, EditorGraphOverlayCommand,
                                   EditorUndoCommand,
@@ -477,7 +584,27 @@ void RegisterEditorCommandSystems(flecs::world world) {
   CommandSystem<EditorProfileSizeCommand>(
       world, "EditorCommands::ProfileSize", profile,
       [](flecs::iter& it, size_t, const EditorProfileSizeCommand& request, ReplyOf<EditorProfileSizeCommand>& reply) {
-        ResizeProfile(it.world(), request, reply);
+        ChangeProfile(it.world(), request, reply, ResizeProfile);
+      });
+  CommandSystem<EditorProfileStartCommand>(
+      world, "EditorCommands::ProfileStart", profile,
+      [](flecs::iter& it, size_t, const EditorProfileStartCommand& request, ReplyOf<EditorProfileStartCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, SetProfileStart);
+      });
+  CommandSystem<EditorProfileLinksCommand>(
+      world, "EditorCommands::ProfileLinks", profile,
+      [](flecs::iter& it, size_t, const EditorProfileLinksCommand& request, ReplyOf<EditorProfileLinksCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, SetProfileLinks);
+      });
+  CommandSystem<EditorProfileBranchCommand>(
+      world, "EditorCommands::ProfileBranch", profile,
+      [](flecs::iter& it, size_t, const EditorProfileBranchCommand& request, ReplyOf<EditorProfileBranchCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, SetProfileBranch);
+      });
+  CommandSystem<EditorProfilePresetCommand>(
+      world, "EditorCommands::ProfilePreset", profile,
+      [](flecs::iter& it, size_t, const EditorProfilePresetCommand& request, ReplyOf<EditorProfilePresetCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, SetProfilePreset);
       });
   CommandSystem<EditorSetGravityCommand>(
       world, "EditorCommands::SetGravity", applies,

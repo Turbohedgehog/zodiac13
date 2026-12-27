@@ -72,6 +72,29 @@ PanelWidget SliceButton(std::string label, std::int64_t step, bool same_line) {
   return button;
 }
 
+void AddSteppedNumber(z13::gui::Panel& panel, std::string id, std::string label, int value, PanelAction action) {
+  const std::string value_argument = action.value_argument;
+  panel.widgets.push_back({.kind = PanelWidgetKind::kNumber,
+                           .id = id,
+                           .label = label,
+                           .value = value,
+                           .min = 1,
+                           .max = std::numeric_limits<int>::max(),
+                           .action = action});
+  for (const int step : {-1, 1}) {
+    const int next = step < 0 ? (value <= 1 ? 1 : value - 1)
+                              : value == std::numeric_limits<int>::max() ? value : value + 1;
+    PanelAction step_action = action;
+    step_action.arguments[value_argument] = std::int64_t {next};
+    step_action.value_argument.clear();
+    panel.widgets.push_back({.kind = PanelWidgetKind::kButton,
+                             .id = std::format("{}_{}", id, step),
+                             .label = std::format("{} {}", label, step < 0 ? "−" : "+"),
+                             .same_line = step > 0,
+                             .action = std::move(step_action)});
+  }
+}
+
 std::string_view TargetName(EditorTarget target) {
   return target == EditorTarget::kEdge ? kEdgeTarget : kNodeTarget;
 }
@@ -239,6 +262,46 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
     }
   }
   panel.widgets.push_back(std::move(canvas));
+
+  PanelWidget start {.kind = PanelWidgetKind::kPicker,
+                     .id = "profile_start",
+                     .label = "Start node",
+                     .current = draft.start.empty() ? "Choose start node" : draft.start};
+  start.action = ActionOf("editor_profile_start");
+  start.action.value_argument = "id";
+  for (const auto& node : route.nodes) {
+    start.options.push_back(node.id);
+  }
+  panel.widgets.push_back(std::move(start));
+
+  PanelWidget preset {.kind = PanelWidgetKind::kPicker,
+                      .id = "profile_preset",
+                      .label = "Shape",
+                      .current = draft.preset.empty() ? "Choose shape" : draft.preset};
+  preset.action = ActionOf("editor_profile_preset");
+  preset.action.value_argument = "preset";
+  for (const std::string_view name : kProfilePresets) {
+    preset.options.emplace_back(name);
+  }
+  panel.widgets.push_back(std::move(preset));
+
+  for (const auto& branch : draft.branches) {
+    const auto selected = std::ranges::find(draft.choices, branch.from, &z13::editor::graph::RouteLink::from);
+    const std::string current = selected == draft.choices.end() ? "Choose continuation" : selected->to;
+    PanelWidget continuation {.kind = PanelWidgetKind::kPicker,
+                              .id = std::format("profile_branch_{}", branch.from),
+                              .label = std::format("Continue from {}", branch.from),
+                              .current = current};
+    continuation.action = ActionOf("editor_profile_branch", {{"from", branch.from}});
+    continuation.action.value_argument = "to";
+    continuation.options = branch.destinations;
+    panel.widgets.push_back(std::move(continuation));
+  }
+
+  PanelAction link_count = ActionOf("editor_profile_links");
+  link_count.value_argument = "count";
+  AddSteppedNumber(panel, "profile_link_count", "Links", draft.link_count, std::move(link_count));
+
   const std::array sizes {route.profile_width, route.profile_height};
   for (std::size_t axis = 0; axis < sizes.size(); ++axis) {
     const double meters = sizes[axis];
@@ -247,15 +310,7 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
     const std::string name = axis == 0 ? "Width" : "Height";
     auto input = ActionOf("editor_profile_size", {{"axis", axis_value}});
     input.value_argument = "cells";
-    panel.widgets.push_back({.kind = PanelWidgetKind::kNumber, .id = name,
-                             .label = std::format("{} (cells)", name), .value = cells, .action = std::move(input)});
-    for (const int step : {-1, 1}) {
-      const auto next = step > 0 && cells == std::numeric_limits<int>::max() ? cells : std::max(1, cells + step);
-      panel.widgets.push_back({
-          .kind = PanelWidgetKind::kButton, .id = std::format("{}_{}", name, step),
-          .label = std::format("{} {}", name, step < 0 ? "−" : "+"), .same_line = step > 0,
-          .action = ActionOf("editor_profile_size", {{"axis", axis_value}, {"cells", std::int64_t {next}}})});
-    }
+    AddSteppedNumber(panel, name, std::format("{} (cells)", name), cells, std::move(input));
   }
   if (!draft.preview.faces) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "problem",
