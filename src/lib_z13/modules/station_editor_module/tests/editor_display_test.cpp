@@ -23,6 +23,7 @@
 
 #include <lib_core/commands/command_registry.h>
 #include <z13/components/editor/editor_view.h>
+#include <z13/components/gui/gui_panels.h>
 #include <z13/components/station/overlay_layers.h>
 #include <z13_tests/shipped_station.h>
 
@@ -157,6 +158,7 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   ASSERT_TRUE(RunCommand(test_world_, "editor_load", {{"name", rfl::Generic(discovery)}}));
   ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
   Show();
+  const auto base_segments = GraphLayer(test_world_).segments.size();
   const auto original = RunCommand(test_world_, "editor_show");
   ASSERT_TRUE(original);
 
@@ -181,11 +183,26 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_preset", {{"preset", rfl::Generic(std::string("Triangle"))}}));
   test_world_.Tick();
   EXPECT_EQ(GraphLayer(test_world_).triangles.size(), kSelectedLinks * kTriangleProfileEdges * kFacesPerEdge);
+  EXPECT_EQ(GraphLayer(test_world_).segments.size(), base_segments + kSelectedLinks);
+  const auto& panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
+  const auto profile_panel = std::ranges::find(panels, "station_profile", &z13::gui::Panel::id);
+  ASSERT_NE(profile_panel, panels.end());
+  const auto& widgets = profile_panel->widgets;
+  EXPECT_EQ(std::ranges::find(widgets, "apply_profile", &z13::gui::PanelWidget::id), widgets.end());
+  EXPECT_NE(std::ranges::find(widgets, "apply_problem", &z13::gui::PanelWidget::id), widgets.end());
+  EXPECT_FALSE(RunCommand(test_world_, "editor_profile_apply"));
+  EXPECT_EQ(RunCommand(test_world_, "editor_show"), original);
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_clear"));
+  test_world_.Tick();
+  EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
+  EXPECT_EQ(GraphLayer(test_world_).segments.size(), base_segments + kSelectedLinks);
 
   constexpr std::int64_t kBeyondRoute = 100;
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_links", {{"count", rfl::Generic(kBeyondRoute)}}));
   test_world_.Tick();
   EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
+  EXPECT_EQ(GraphLayer(test_world_).segments.size(), base_segments);
 
   ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
   test_world_.Tick();

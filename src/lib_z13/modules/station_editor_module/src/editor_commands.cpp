@@ -345,11 +345,19 @@ void UpdateProfile(flecs::world world, EditorGraph& state) {
   auto selected = graph::SelectRoute(draft.preview.route, draft.start, static_cast<std::size_t>(draft.link_count),
                                     draft.choices);
   draft.branches = std::move(selected.branches);
+  draft.selected_route_cells.clear();
+  draft.complete_route_selected = false;
   ++state.revision;
   if (!selected.error.empty()) {
     draft.preview.faces = std::unexpected(std::move(selected.error));
     return;
   }
+  for (const auto& node : selected.route.nodes) {
+    draft.selected_route_cells.push_back((graph::PoseOf(node).position / z13::station::kCellSize).cast<float>());
+  }
+  const auto& source = draft.preview.route;
+  draft.complete_route_selected = selected.route.links == source.links &&
+                                 selected.route.nodes.size() == source.nodes.size();
   const z13::ImmediateScope immediate(world);
   const auto request = world.entity().set(graph::ProfilePreview {.route = std::move(selected.route)});
   world.event<graph::ProfilePreview>().id<graph::ProfilePreview>().entity(request).emit();
@@ -568,11 +576,10 @@ z13::Status CommitProfile(flecs::world world, EditorGraph& state, const ProfileD
   if (grid.is_valid() && grid.id() == state.applied_grid) {
     return std::unexpected("close the live graph scene before applying this profile to the graph");
   }
-  const auto& source = draft.preview.route;
-  if (draft.start != source.nodes.front().id || std::cmp_not_equal(draft.link_count, source.links.size()) ||
-      source.links.size() != source.nodes.size() - 1) {
-    return std::unexpected("select the complete room route to apply a profile");
+  if (!draft.complete_route_selected) {
+    return std::unexpected(std::string(kCompleteProfileRouteRequired));
   }
+  const auto& source = draft.preview.route;
   auto& editor = *state.editor;
   const auto index = graph::FindNode(editor.graph(), draft.original_room.id);
   if (!index || editor.graph().nodes[*index] != draft.original_room) {

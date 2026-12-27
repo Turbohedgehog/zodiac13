@@ -23,6 +23,7 @@
 #include <string_view>
 #include <vector>
 
+#include <Eigen/Core>
 #include <flecs.h>
 #include <station_graph/graph_editor.h>
 #include <station_graph/graph_preview.h>
@@ -34,6 +35,7 @@ inline constexpr std::string_view kRectangleProfile = "Rectangle";
 inline constexpr std::string_view kTriangleProfile = "Triangle";
 inline constexpr std::string_view kOctagonProfile = "Octagon";
 inline constexpr std::string_view kCustomProfile = "Custom";
+inline constexpr std::string_view kCompleteProfileRouteRequired = "Select the complete room route to apply a profile.";
 inline constexpr std::array kProfilePresets {kOriginalProfile, kRectangleProfile, kTriangleProfile, kOctagonProfile,
                                              kCustomProfile};
 
@@ -43,6 +45,8 @@ struct ProfileDraft {
   int link_count {};
   std::vector<z13::editor::graph::RouteLink> choices;
   std::vector<z13::editor::graph::RouteBranch> branches;
+  std::vector<Eigen::Vector3f> selected_route_cells;
+  bool complete_route_selected {};
   std::vector<std::array<double, 2>> manual_profile;
   std::string preset {kProfilePresets.front()};
   std::string apply_error;

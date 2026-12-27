@@ -185,6 +185,33 @@ TEST(BlueprintWallsTest, ProfileWallsRejectCoplanarOverlapButAllowSharedSeams) {
   EXPECT_EQ(part.blocks.size(), 2 * route.profile->size() * route.links.size());
 }
 
+TEST(BlueprintWallsTest, ProfileWallsRejectTransverseContactAlongAnUnsharedEdge) {
+  namespace graph = z13::editor::graph;
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(palette) << palette.error();
+  constexpr double kQuarterTurnQuaternion = 0.7071067811865476;
+  graph::Route route {
+      .nodes = {{.id = "west", .position = {-4.0, 0.0, 0.0}},
+                {.id = "east", .position = {4.0, 0.0, 0.0}},
+                {.id = "south", .position = {0.0, -8.0, 0.0},
+                 .rotation = {kQuarterTurnQuaternion, 0.0, 0.0, kQuarterTurnQuaternion}},
+                {.id = "end", .position = {0.0, -2.0, 0.0},
+                 .rotation = {kQuarterTurnQuaternion, 0.0, 0.0, kQuarterTurnQuaternion}}},
+      .links = {{.from = "west", .to = "east"}, {.from = "south", .to = "end"}},
+      .profile_width = 4.0,
+      .profile_height = 4.0,
+      .profile = std::vector<std::array<double, 2>> {
+          {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}};
+  primitives::BlueprintGridPart part;
+  const auto overlap = graph::AppendProfileWalls(route, *palette, part);
+  ASSERT_FALSE(overlap);
+  EXPECT_EQ(overlap.error(), "profile surfaces cross at link 'south' to 'end'");
+  EXPECT_TRUE(part.blocks.empty());
+
+  route.nodes.back().position = {0.0, -3.0, 0.0};
+  ASSERT_TRUE(graph::AppendProfileWalls(route, *palette, part));
+}
+
 constexpr std::string_view kDistrictJson = R"({"blocks": [], "grids": [{"id": 3,
     "origin": {"x": -40, "y": 8, "z": 0}, "yaw_degrees": 30.0, "pitch_degrees": 4.0, "roll_degrees": 8.0,
     "blocks": [{"primitive": "Panel", "cell": {"x": 1, "y": 2, "z": 3}, "size": {"x": 4, "y": 1, "z": 5}}],
