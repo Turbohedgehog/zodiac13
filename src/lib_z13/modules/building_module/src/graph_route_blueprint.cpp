@@ -127,7 +127,7 @@ LineInterval SurfaceSection(const Surface& surface, const Eigen::Vector3d& plane
     if (start == 0.0) {
       section.extend(LineInterval::VectorType {line.dot(surface[i] - plane_origin)});
     }
-    if ((start < 0.0 && end > 0.0) || (start > 0.0 && end < 0.0)) {
+    if (start * end < 0.0) {
       const double fraction = start / (start - end);
       const Eigen::Vector3d point = surface[i] + fraction * (surface[next] - surface[i]);
       section.extend(LineInterval::VectorType {line.dot(point - plane_origin)});
