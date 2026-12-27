@@ -126,7 +126,8 @@ TEST(GraphJsonTest, ReadsWritesAndValidatesNormalizedRouteProfiles) {
   const auto graph = ParseGraphWithProfile(concave);
   ASSERT_TRUE(graph) << graph.error();
   ASSERT_EQ(graph->routes.size(), 1U);
-  EXPECT_EQ(graph->routes.front().profile,
+  ASSERT_TRUE(graph->routes.front().profile);
+  EXPECT_EQ(*graph->routes.front().profile,
             (std::vector<std::array<double, 2>> {{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {0, 0}, {-0.5, 0.5}}));
   const auto again = ParseGraph(WriteGraph(*graph));
   ASSERT_TRUE(again) << again.error();
@@ -134,10 +135,10 @@ TEST(GraphJsonTest, ReadsWritesAndValidatesNormalizedRouteProfiles) {
 
   const auto legacy = ParseGraphWithProfile("");
   ASSERT_TRUE(legacy) << legacy.error();
-  EXPECT_TRUE(legacy->routes.front().profile.empty());
+  EXPECT_FALSE(legacy->routes.front().profile);
   const auto legacy_again = ParseGraph(WriteGraph(*legacy));
   ASSERT_TRUE(legacy_again) << legacy_again.error();
-  EXPECT_TRUE(legacy_again->routes.front().profile.empty());
+  EXPECT_FALSE(legacy_again->routes.front().profile);
 }
 
 TEST(GraphJsonTest, RejectsInvalidRouteProfiles) {
@@ -158,6 +159,42 @@ TEST(GraphJsonTest, RejectsInvalidReferencesAndProperties) {
     "nodes": [{"id": "room", "box": {"x": 0, "y": 0, "z": 0, "w": 8, "d": 8},
                "properties": {"height": 1}}]
   })"));
+}
+
+TEST(GraphBlueprintTest, DiscoveryOneBuildsTheHelixProfileWithWindows) {
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(palette) << palette.error();
+  const auto graph = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  ASSERT_TRUE(graph) << graph.error();
+  const auto room_index = FindNode(*graph, "spine-helix");
+  ASSERT_TRUE(room_index);
+  const auto& room = graph->nodes[*room_index];
+  ASSERT_TRUE(room.features && room.features->gravity_route);
+  const auto& route = *room.features->gravity_route;
+  ASSERT_TRUE(route.profile);
+  ASSERT_EQ(route.profile->size(), 8U);
+  EXPECT_FALSE(room.features->panels);
+
+  const auto scene = z13::testing::ShippedCompiledGraph(z13::testing::kDiscoveryScene, *palette);
+  ASSERT_TRUE(scene) << scene.error();
+  const int first = room.box.origin.x() + 1;
+  const int last = room.box.origin.x() + room.box.size.x() - 1;
+  const auto profile_panels = std::ranges::count_if(scene->main.blocks, [&](const station::Block& block) {
+    return block.spec.HasCorners() && block.cell.x() >= first && block.cell.x() < last;
+  });
+  constexpr std::size_t kWindowFaces = 2;
+  constexpr std::size_t kTrianglesPerFace = 2;
+  EXPECT_EQ(profile_panels, (route.profile->size() - kWindowFaces) * kTrianglesPerFace * route.links.size());
+
+  std::size_t windows = 0;
+  for (std::size_t i = 0; i < scene->main.walls.size(); ++i) {
+    const auto& wall = scene->main.walls[i];
+    if (wall.node_a.x() < first || wall.node_b.x() > last || wall.node_a.x() == wall.node_b.x()) {
+      continue;
+    }
+    windows += std::ranges::count(scene->main.openings[i], station::OpeningKind::kWindow, &station::WallOpening::kind);
+  }
+  EXPECT_EQ(windows, room.features->wall_inserts.size());
 }
 
 TEST(GraphBlueprintTest, DiscoveryOneRingWallsMatchTheShippedBlueprint) {

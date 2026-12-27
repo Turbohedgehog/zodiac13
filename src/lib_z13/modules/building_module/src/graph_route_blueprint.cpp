@@ -172,20 +172,22 @@ Eigen::Vector3d Angles(const Eigen::Matrix3d& rotation) {
 }  // namespace
 
 z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
-                               building::primitives::BlueprintGridPart& part) {
+                               building::primitives::BlueprintGridPart& part,
+                               std::span<const std::size_t> window_faces) {
   using building::primitives::Triangle;
   using Slice = std::vector<Eigen::Vector3i>;
-  if (route.profile.size() < 3 || route.links.empty()) {
+  if (!route.profile || route.profile->size() < 3 || route.links.empty()) {
     return std::unexpected("a profile wall needs a polygon and at least one route link");
   }
+  const auto& profile = *route.profile;
   const Eigen::Vector2d dimensions {route.profile_width, route.profile_height};
   if (!dimensions.allFinite() || (dimensions.array() <= 0.0).any()) {
     return std::unexpected("invalid profile dimensions");
   }
   double area_twice = 0.0;
-  for (std::size_t i = 0; i < route.profile.size(); ++i) {
-    const auto& a = route.profile[i];
-    const auto& b = route.profile[(i + 1) % route.profile.size()];
+  for (std::size_t i = 0; i < profile.size(); ++i) {
+    const auto& a = profile[i];
+    const auto& b = profile[(i + 1) % profile.size()];
     area_twice += a[0] * b[1] - a[1] * b[0];
   }
   if (!std::isfinite(area_twice) || std::abs(area_twice) <= kTolerance) {
@@ -196,8 +198,8 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
   for (const auto& node : route.nodes) {
     const RoutePose pose = PoseOf(node);
     Slice slice;
-    slice.reserve(route.profile.size());
-    for (const auto& point : route.profile) {
+    slice.reserve(profile.size());
+    for (const auto& point : profile) {
       const Eigen::Vector3d offset {0.0, point[0] * dimensions.x(), point[1] * dimensions.y()};
       const Eigen::Vector3d cells = (pose.position + pose.orientation * offset) / station::kCellSize;
       constexpr double kMaxPanelCoordinate = std::numeric_limits<int>::max() / 4;
@@ -221,6 +223,9 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
     const auto& a = from->second;
     const auto& b = to->second;
     for (std::size_t i = 0; i < a.size(); ++i) {
+      if (std::ranges::find(window_faces, i) != window_faces.end()) {
+        continue;
+      }
       const auto next = (i + 1) % a.size();
       std::array faces {Triangle {a[i], a[next], b[next]}, Triangle {a[i], b[next], b[i]}};
       for (auto& face : faces) {

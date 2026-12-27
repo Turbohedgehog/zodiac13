@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <expected>
 #include <optional>
 #include <span>
@@ -34,7 +35,8 @@ struct RouteClip {
 
 // Profile routes use local X along the route, Y across it, and Z up.
 z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
-                               building::primitives::BlueprintGridPart& part);
+                               building::primitives::BlueprintGridPart& part,
+                               std::span<const std::size_t> window_faces = {});
 
 // The ring builder supports uniformly sampled planar closed routes.
 std::optional<Eigen::Vector3d> RouteCenter(const Route& route);
