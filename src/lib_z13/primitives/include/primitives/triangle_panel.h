@@ -35,17 +35,17 @@ Eigen::Vector3<int64_t> TriangleNormal(const Triangle& triangle);
 
 // The axis (0 to 2) a triangular wall thickens along: the one nearest the triangle's normal, the
 // lower on a tie. Nothing for corners on one line.
-std::optional<int> ThickeningAxisOf(const Triangle& triangle);
+std::optional<int> ThickeningAxisOf(const Triangle& triangle, bool keep_x_extent = false);
 
 // The thinnest triangular wall that holds air back: a panel's rule (palette Panel's AllowsSize)
 // over both slopes, thickness * |n| >= |n| + |p| + |q|, n the normal's component along the
 // thickening axis, p and q the others. Nothing for corners on one line.
-std::optional<int> MinTriangleThickness(const Triangle& triangle);
+std::optional<int> MinTriangleThickness(const Triangle& triangle, bool keep_x_extent = false);
 
 // The Panel block of the triangle, thickened by |thickness| cells along ThickeningAxisOf, toward
 // the positive side if `thickness` is. An error for corners on one line, a thickness of none or
 // under the least that holds air back, or a size the palette doesn't allow.
 std::expected<z13::station::Block, std::string> TrianglePanelBlock(
-    const Triangle& triangle, int thickness, const Palette& palette);
+    const Triangle& triangle, int thickness, const Palette& palette, bool keep_x_extent = false);
 
 }  // namespace z13::building::primitives

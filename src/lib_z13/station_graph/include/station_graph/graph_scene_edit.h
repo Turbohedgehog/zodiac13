@@ -32,6 +32,7 @@ struct GraphSceneEdit {
   PropertySchema schema;
   Status result = std::unexpected("no station builder is available");
   bool validate_only {};
+  bool prototype_profile {};
   std::optional<std::string> live_profile_scene;
 };
 

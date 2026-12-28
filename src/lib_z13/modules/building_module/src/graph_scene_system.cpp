@@ -20,8 +20,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -39,10 +39,10 @@
 #include <station_graph/graph_json.h>
 #include <station_graph/graph_preview.h>
 #include <z13/components/gameplay/gameplay.h>
-#include <z13/components/gameplay/kinematic_body.h>
 #include <z13/components/gameplay/net.h>
 #include <z13/components/gameplay/player_parts.h>
 #include <z13/components/station/block_changes.h>
+#include <z13/components/station/conduit.h>
 #include <z13/components/station/graph_replacement.h>
 #include <z13/components/station/grid_pose.h>
 #include <z13/components/station/spawn_point.h>
@@ -222,8 +222,10 @@ Status ValidateGraphCandidate(const graph::GraphSceneEdit& edit, const primitive
     return std::unexpected(panels.error());
   }
   ClipGraphSlabs(scene->main, slabs, *panels, palette);
-  if (const Status valid = ValidateBlueprint(scene->main.blocks, palette, building, *panels); !valid) {
-    return valid;
+  if (!edit.prototype_profile) {
+    if (const Status valid = ValidateBlueprint(scene->main.blocks, palette, building, *panels); !valid) {
+      return valid;
+    }
   }
   return ValidateBlueprintGrids(scene->grids, palette, building);
 }
@@ -240,7 +242,20 @@ bool OnlyProfileShapesChanged(const graph::Graph& original, const graph::Graph& 
     const bool has_route = after && after->gravity_route;
     if (had_route && has_route) {
       before->gravity_route->profile = after->gravity_route->profile;
+      before->gravity_route->profile_width = after->gravity_route->profile_width;
+      before->gravity_route->profile_height = after->gravity_route->profile_height;
       before->gravity_route->profile_sections = after->gravity_route->profile_sections;
+    }
+    const auto straight = after ? after->straight_profile : std::nullopt;
+    if (!before && straight) {
+      before.emplace();
+    }
+    if (before) {
+      before->straight_profile = straight;
+      before->straight_profile_size = after ? after->straight_profile_size : std::nullopt;
+      if (!after && *before == graph::RoomFeatures {}) {
+        before.reset();
+      }
     }
   }
   return expected == candidate;
@@ -249,14 +264,83 @@ bool OnlyProfileShapesChanged(const graph::Graph& original, const graph::Graph& 
 std::vector<station::Block> ChangedPanels(std::span<const station::Block> before,
                                           std::span<const station::Block> after) {
   const auto [first, other] = std::ranges::mismatch(before, after);
-  // Graph compilation emits blocks in stable order.
+  std::vector<bool> matched(static_cast<std::size_t>(after.end() - other));
   std::vector<station::Block> changed;
+  const auto indices = std::views::iota(std::size_t {}, matched.size());
   for (auto block = first; block != before.end(); ++block) {
-    if (std::find(other, after.end(), *block) == after.end()) {
+    const auto match = std::ranges::find_if(indices, [&](std::size_t i) { return !matched[i] && other[i] == *block; });
+    if (match == indices.end()) {
       changed.push_back(*block);
+    } else {
+      matched[*match] = true;
     }
   }
   return changed;
+}
+
+struct ProfileWiringChange {
+  std::vector<flecs::entity> removed;
+  std::vector<conduit::Conduit> added;
+};
+
+std::expected<ProfileWiringChange, std::string> PlanProfileWiring(
+    flecs::world world, const primitives::SceneBlueprint& before, const primitives::SceneBlueprint& after) {
+  const auto* kinds = world.try_get<conduit::ConduitKinds>();
+  if (!kinds) {
+    return ProfileWiringChange {};
+  }
+  const auto resolve = [&](const primitives::SceneBlueprint& scene) {
+    std::vector<conduit::Conduit> runs;
+    for (const auto& run : scene.conduits) {
+      if (run.grid != scene.main.grid.id) {
+        continue;
+      }
+      const auto kind = std::ranges::find(kinds->kinds, run.kind, &conduit::ConduitKind::name);
+      if (kind != kinds->kinds.end()) {
+        runs.push_back({.kind = kind->id, .grid = run.grid, .cell = run.cell, .axis = run.axis, .length = run.length});
+      }
+    }
+    return runs;
+  };
+  const auto old = resolve(before);
+  const auto next = resolve(after);
+  ProfileWiringChange change;
+  std::vector<conduit::Conduit> removed;
+  for (const auto& run : old) {
+    if (!std::ranges::contains(next, run)) {
+      removed.push_back(run);
+    }
+  }
+  for (const auto& run : next) {
+    if (!std::ranges::contains(old, run)) {
+      change.added.push_back(run);
+    }
+  }
+  change.removed.resize(removed.size());
+  bool conflict = false;
+  const auto overlaps = [](const conduit::Conduit& a, const conduit::Conduit& b) {
+    if (a.kind != b.kind || a.grid != b.grid || a.axis != b.axis) {
+      return false;
+    }
+    const int axis = static_cast<int>(a.axis);
+    const Eigen::Vector3i delta = a.cell - b.cell;
+    return delta[(axis + 1) % 3] == 0 && delta[(axis + 2) % 3] == 0 &&
+           delta[axis] < b.length && -delta[axis] < a.length;
+  };
+  world.query<const conduit::Conduit>().each([&](flecs::entity entity, const conduit::Conduit& run) {
+    const auto old_run = std::ranges::find(removed, run);
+    if (old_run != removed.end()) {
+      auto& slot = change.removed[static_cast<std::size_t>(old_run - removed.begin())];
+      conflict |= slot.is_valid();
+      slot = entity;
+    } else {
+      conflict |= std::ranges::any_of(change.added, [&](const auto& added) { return overlaps(run, added); });
+    }
+  });
+  if (conflict || std::ranges::any_of(change.removed, [](auto entity) { return !entity.is_valid(); })) {
+    return std::unexpected("the open scene wiring no longer matches the room profile");
+  }
+  return change;
 }
 
 Eigen::AlignedBox3f WorldBounds(const station::Block& block, const Eigen::Isometry3f& pose) {
@@ -281,38 +365,26 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
   if (!edit.previous || !OnlyProfileShapesChanged(*edit.previous, edit.graph)) {
     return std::unexpected("close the scene before changing more than the route profile shape");
   }
-  if (world.count<kinematic::KinematicBody>() != 0) {
-    return std::unexpected("live profiles require a scene without moving station geometry");
-  }
-  if (auto valid = ValidateGraphCandidate(edit, palette.palette, building); !valid) {
-    return valid;
-  }
-
-  graph::GeneratedSlabRange slabs;
-  auto before = graph::CompileStationGraph(*edit.previous, edit.schema, palette.palette, building.max_block_cells, &slabs);
-  const auto after = graph::BuildGraphBlueprint(edit.graph, edit.schema, palette.palette, building.max_block_cells);
-  const auto before_layout = graph::BuildGraphBlueprint(*edit.previous, edit.schema, palette.palette, building.max_block_cells);
-  if (!before || !after || !before_layout) {
+  graph::GeneratedSlabRange old_slabs;
+  graph::GeneratedSlabRange new_slabs;
+  auto before = graph::CompileStationGraph(*edit.previous, edit.schema, palette.palette, building.max_block_cells, &old_slabs);
+  auto after = graph::CompileStationGraph(edit.graph, edit.schema, palette.palette, building.max_block_cells, &new_slabs);
+  if (!before || !after) {
     return std::unexpected("could not prepare the old and new layouts for a live profile edit");
   }
-  const bool same_grid = grid->get() == after->grid && before_layout->grid == after->grid;
-  const bool same_walls = before_layout->walls == after->walls && before_layout->openings == after->openings;
-  if (!same_grid || !same_walls) {
-    return std::unexpected("close the scene before changing the room walls or openings");
+  if (grid->get() != after->main.grid || before->main.grid != after->main.grid) {
+    return std::unexpected("the open scene has a different main grid");
   }
-  const auto removed = ChangedPanels(before_layout->blocks, after->blocks);
-  const auto added = ChangedPanels(after->blocks, before_layout->blocks);
-  const auto is_panel = [](const station::Block& block) {
-    return block.spec.type_id == station::kPanelPrimitiveId && block.spec.HasCorners();
-  };
-  if (!std::ranges::all_of(removed, is_panel) || !std::ranges::all_of(added, is_panel)) {
-    return std::unexpected("a live profile edit can only replace corridor panels");
+  const auto panels = BlueprintPanels(before->main.walls, palette.palette, building, before->main.openings);
+  if (!panels) {
+    return std::unexpected(panels.error());
   }
-  const auto wall_panels = BlueprintPanels(before->main.walls, palette.palette, building, before->main.openings);
-  if (!wall_panels) {
-    return std::unexpected(wall_panels.error());
-  }
-  ClipGraphSlabs(before->main, slabs, *wall_panels, palette.palette);
+  // Existing wall segments and their opening entities remain in place during a prototype edit.
+  ClipGraphSlabs(before->main, old_slabs, *panels, palette.palette);
+  ClipGraphSlabs(after->main, new_slabs, *panels, palette.palette);
+  const auto removed = ChangedPanels(before->main.blocks, after->main.blocks);
+  const auto added = ChangedPanels(after->main.blocks, before->main.blocks);
+  const auto wiring = PlanProfileWiring(world, *before, *after);
   const auto pose = station::GridToWorld(grid->get());
   std::vector<Eigen::AlignedBox3f> affected;
   for (const auto blocks : {std::span(removed), std::span(added)}) {
@@ -320,46 +392,21 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
       affected.push_back(WorldBounds(block, pose));
     }
   }
-  const auto touches = [&](const Eigen::AlignedBox3f& box) {
-    return std::ranges::any_of(affected, [&](const auto& change) { return change.intersects(box); });
-  };
   std::vector<flecs::entity> matching(removed.size());
-  bool obstructed = false;
-  std::map<station::GridId, Eigen::Isometry3f> poses;
-  world.query<const station::Grid>().each([&](const station::Grid& part) {
-    poses.emplace(part.id, station::GridToWorld(part));
-  });
   world.query<const station::Block>().each([&](flecs::entity entity, const station::Block& block) {
-    if (block.grid == grid->get().id) {
-      const auto old = std::ranges::find(removed, block);
-      if (old != removed.end()) {
-        auto& match = matching[static_cast<std::size_t>(old - removed.begin())];
-        obstructed |= match.is_valid();
-        match = entity;
-      } else if (touches(WorldBounds(block, pose))) {
-        const bool known = std::ranges::find(before->main.blocks, block) != before->main.blocks.end() ||
-                           std::ranges::find(*wall_panels, block) != wall_panels->end();
-        obstructed |= !known;
-      }
-    } else {
-      const auto part = poses.find(block.grid);
-      if (part != poses.end()) {
-        obstructed |= touches(WorldBounds(block, part->second));
-      } else {
-        obstructed = true;
+    for (std::size_t i = 0; i < removed.size(); ++i) {
+      if (!matching[i].is_valid() && removed[i] == block) {
+        matching[i] = entity;
+        break;
       }
     }
   });
-  if (obstructed || std::ranges::any_of(matching, [](auto entity) { return !entity.is_valid(); })) {
-    return std::unexpected("the open scene no longer matches the corridor panels");
-  }
-  const LiveProfileChange change {.removed = matching, .added = added, .affected = affected, .gravity = before->gravity};
+  const LiveProfileChange change {.removed = matching, .added = added, .affected = affected, .gravity = after->gravity};
   const auto placements = PlanLiveProfilePlacements(world, edit, change, palette.palette, physics);
-  if (!placements) {
-    return std::unexpected(placements.error());
-  }
   for (std::size_t i = 0; i < matching.size(); ++i) {
-    station::DestroyBlock(matching[i], removed[i]);
+    if (matching[i].is_valid()) {
+      station::DestroyBlock(matching[i], removed[i]);
+    }
   }
   gameplay::SpawnNamer namer(StampNow(world, gameplay::kSceneSpawner));
   for (const auto& block : added) {
@@ -369,9 +416,23 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
     }
     CreateBlock(world, name, block, palette.palette, building);
   }
-  for (const auto& [player, transform] : *placements) {
-    player.set(transform);
-    player.set(gameplay::PlayerMotion {});
+  if (wiring) {
+    for (const auto entity : wiring->removed) {
+      entity.destruct();
+    }
+    for (const auto& run : wiring->added) {
+      auto name = namer.NextName("ProfileCable");
+      while (world.lookup(name.c_str()).is_valid()) {
+        name = namer.NextName("ProfileCable");
+      }
+      world.entity(name.c_str()).add<flecs_tools::StateEntity>().set(run);
+    }
+  }
+  if (placements) {
+    for (const auto& [player, transform] : *placements) {
+      player.set(transform);
+      player.set(gameplay::PlayerMotion {});
+    }
   }
   return {};
 }

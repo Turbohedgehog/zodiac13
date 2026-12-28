@@ -119,6 +119,16 @@ Status ValidateBlueprint(
       .palette = palette, .index = index, .tuning = tuning, .players = {}, .spawn_clearances = spawn_clearances};
   for (size_t i = 0; i < wall_panels.size(); ++i) {
     if (const Status valid = ValidateBuild(wall_panels[i], view); !valid) {
+      if (valid.error() == "cells are taken") {
+        const auto wall = z13::building::primitives::ShapeOfBlock(wall_panels[i], palette);
+        for (std::size_t j = 0; j < blocks.size(); ++j) {
+          if (wall.Overlaps(z13::building::primitives::ShapeOfBlock(blocks[j], palette))) {
+            const auto& cell = blocks[j].cell;
+            return std::unexpected(std::format("wall panel {} overlaps block {} at ({}, {}, {})",
+                                               i, j, cell.x(), cell.y(), cell.z()));
+          }
+        }
+      }
       return std::unexpected(std::format("wall panel {}: {}", i, valid.error()));
     }
   }

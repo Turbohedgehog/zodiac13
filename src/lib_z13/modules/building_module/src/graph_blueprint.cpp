@@ -83,32 +83,12 @@ Side MakeSide(const Node& room, int axis, bool upper, int height) {
 
 struct ProfiledRoom {
   Route route;
-  std::array<std::size_t, 2> side_faces;
-  Span floor;
-  std::vector<Eigen::Vector2i> corners;
+  std::vector<std::size_t> side_faces;
+  std::vector<int> covered_side_planes;
 };
 
-bool EndOpeningFits(const ProfiledRoom& profile, const WallGeometry& wall, const WallOpening& opening) {
-  const int y = wall.node_a.y() + opening.offset;
-  const int z = wall.node_a.z() + opening.sill;
-  for (const int side : {y, y + opening.width}) {
-    for (const int level : {z, z + opening.height}) {
-      bool positive = false;
-      bool negative = false;
-      for (std::size_t i = 0; i < profile.corners.size(); ++i) {
-        const auto& a = profile.corners[i];
-        const auto& b = profile.corners[(i + 1) % profile.corners.size()];
-        const auto cross = (static_cast<std::int64_t>(b.x()) - a.x()) * (static_cast<std::int64_t>(level) - a.y()) -
-                           (static_cast<std::int64_t>(b.y()) - a.y()) * (static_cast<std::int64_t>(side) - a.x());
-        positive |= cross > 0;
-        negative |= cross < 0;
-      }
-      if (positive && negative) {
-        return false;
-      }
-    }
-  }
-  return true;
+bool Contains(Span outer, Span inner) {
+  return outer.low <= inner.low && outer.high >= inner.high;
 }
 
 std::expected<std::array<Side, 4>, std::string> RoomSides(const Node& room, int height) {
@@ -224,7 +204,19 @@ std::expected<ProfiledRoom, std::string> MakeProfiledRoom(const Node& room, cons
         return error("each outer side needs one vertical face");
       }
       faces[side] = i;
-      auto& wall = sides[side];
+    }
+  }
+  const bool has_legacy_faces = floor_span && flat_ceiling && faces[0] && faces[1];
+  if (!has_legacy_faces) {
+    return error("the profile needs a flat floor and ceiling and two vertical sides");
+  }
+  ProfiledRoom result {.route = std::move(route)};
+  for (std::size_t side = 0; side < faces.size(); ++side) {
+    auto& wall = sides[side];
+    if (faces[side]) {
+      const auto face = *faces[side];
+      const auto& a = corners[face];
+      const auto& b = corners[(face + 1) % corners.size()];
       const int low = std::min(a.y(), b.y());
       const int high = std::max(a.y(), b.y());
       for (auto& opening : wall.openings) {
@@ -235,60 +227,19 @@ std::expected<ProfiledRoom, std::string> MakeProfiledRoom(const Node& room, cons
       }
       wall.wall.node_a.z() = wall.wall.node_b.z() = low;
       wall.wall.stick_a.length = wall.wall.stick_b.length = high - low;
-    }
-  }
-  if (!floor_span || !flat_ceiling || !faces[0] || !faces[1]) {
-    return error("the profile needs a flat floor and ceiling and two vertical sides");
-  }
-  ProfiledRoom result {.route = std::move(route), .side_faces = {*faces[0], *faces[1]}, .floor = *floor_span,
-                       .corners = std::move(corners)};
-  if (room.features && room.features->straight_profile) {
-    for (const Side& wall : std::span(sides).subspan(2)) {
-      for (const auto& opening : wall.openings) {
-        if (!EndOpeningFits(result, wall.wall, opening)) {
-          return error("an end opening does not fit the profile");
-        }
-      }
+      result.side_faces.push_back(face);
     }
   }
   return result;
 }
 
-Status CheckRoomProfileSections(const Node& room, const ProfiledRoom& base, int height) {
-  if (!base.route.profile_sections || base.route.profile_sections->empty()) {
-    return {};
+ProfiledRoom MakePrototypeRoom(const Node& room, Route route) {
+  const Eigen::Vector3d origin = room.box.origin.cast<double>() * station::kCellSize;
+  for (auto& node : route.nodes) {
+    Eigen::Map<Eigen::Vector3d>(node.position.data()) += origin;
   }
-  auto candidate = room;
-  auto& route = *candidate.features->gravity_route;
-  route.profile_sections.reset();
-  for (const auto& section : *base.route.profile_sections) {
-    route.profile_width = section.width;
-    route.profile_height = section.height;
-    route.profile = section.profile;
-    auto sides = RoomSides(candidate, height);
-    if (!sides) {
-      return std::unexpected(sides.error());
-    }
-    const auto fitted = MakeProfiledRoom(candidate, route, *sides, height);
-    if (!fitted) {
-      return std::unexpected(fitted.error());
-    }
-    const auto& outline = *base.route.profile;
-    if (outline.size() != section.profile.size() || fitted->side_faces != base.side_faces) {
-      return std::unexpected("a room profile section must preserve corresponding window faces");
-    }
-    for (const auto index : base.side_faces) {
-      const auto next = (index + 1) % outline.size();
-      if (outline[index] != section.profile[index] || outline[next] != section.profile[next]) {
-        return std::unexpected("a room profile section must keep the window faces in place");
-      }
-    }
-  }
-  return {};
-}
-
-bool Contains(Span outer, Span inner) {
-  return outer.low <= inner.low && outer.high >= inner.high;
+  const Span width = Inner(room.box, 1);
+  return {.route = std::move(route), .covered_side_planes = {width.low, width.high}};
 }
 
 void AddBlock(BlueprintGridPart& result, uint32_t type, Eigen::Vector3i cell, Eigen::Vector3i size) {
@@ -477,19 +428,18 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
     }
     const bool routed = HasProfileRoute(node);
     const bool straight = node.features && node.features->straight_profile;
-    if (routed || straight) {
-      const auto route = routed ? *node.features->gravity_route : StraightRoomRoute(node, schema);
-      if (straight && !std::get<bool>(WithDefaults(schema.node, node.properties).at("ceiling"))) {
-        return std::unexpected("a custom straight profile requires a ceiling");
+    if (routed) {
+      auto fitted_sides = *sides;
+      const auto& route = *node.features->gravity_route;
+      auto fitted = MakeProfiledRoom(node, route, fitted_sides, height);
+      if (fitted) {
+        profiles.emplace_back(std::move(*fitted));
+        *sides = std::move(fitted_sides);
+      } else {
+        profiles.emplace_back(MakePrototypeRoom(node, route));
       }
-      auto profile = MakeProfiledRoom(node, route, *sides, height);
-      if (!profile) {
-        return std::unexpected(profile.error());
-      }
-      if (auto checked = CheckRoomProfileSections(node, *profile, height); !checked) {
-        return std::unexpected(checked.error());
-      }
-      profiles.emplace_back(std::move(*profile));
+    } else if (straight) {
+      profiles.emplace_back(MakePrototypeRoom(node, StraightRoomRoute(node, schema)));
     } else {
       profiles.emplace_back();
     }
@@ -509,15 +459,24 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
         continue;
       }
       const int axis = Overlap(Along(a.box, 0), Along(b.box, 0))->Length() == 1 ? 1 : 0;
-      if (axis == 0 && (profiles[i] || profiles[j])) {
-        return std::unexpected("profile rooms only support connections at the ends");
-      }
       const bool a_lower = a.box.origin[1 - axis] < b.box.origin[1 - axis];
       const auto first_side = static_cast<std::size_t>(2 * axis + a_lower);
       const auto second_side = static_cast<std::size_t>(2 * axis + !a_lower);
       SideLocation owner {i, first_side};
       Side* first = &walls[i][first_side];
       Side* second = &walls[j][second_side];
+      if (axis == 0) {
+        for (Side* side : {first, second}) {
+          const auto& node = side == first ? a : b;
+          const int floor = node.box.origin.z() + 1;
+          const int sill_shift = side->wall.node_a.z() - floor;
+          for (auto& opening : side->openings) {
+            opening.sill += sill_shift;
+          }
+          side->wall.node_a.z() = side->wall.node_b.z() = floor;
+          side->wall.stick_a.length = side->wall.stick_b.length = HeightOf(node, schema);
+        }
+      }
       const Span first_run = Inner(a.box, axis);
       const Span second_run = Inner(b.box, axis);
       if (!Contains(first_run, second_run) && !Contains(second_run, first_run)) {
@@ -565,17 +524,6 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
     const bool window = *kind == OpeningKind::kWindow;
     const WallOpening opening {.kind = *kind, .offset = offset, .width = width,
                                .sill = window ? 4 : 0, .height = window ? 5 : 10};
-    for (const auto room : {*from, *to}) {
-      if (const auto& profile = profiles[room]; profile) {
-        const int start = side.wall.node_a[side.along] + offset;
-        const bool fits = HasProfileRoute(graph.nodes[room])
-                              ? *kind == OpeningKind::kPassage && Contains(profile->floor, {start, start + width})
-                              : EndOpeningFits(*profile, side.wall, opening);
-        if (!fits) {
-          return std::unexpected(std::format("passage '{}' does not fit the profile floor", edge.id));
-        }
-      }
-    }
     for (const auto& other : side.openings) {
       if (Overlap({opening.offset - kSideMargin, opening.offset + opening.width + kSideMargin},
                   {other.offset - kSideMargin, other.offset + other.width + kSideMargin})) {
@@ -615,7 +563,10 @@ std::expected<ProfileRoomSurfaces, std::string> BuildProfileRoomPreview(
       Eigen::Map<Eigen::Vector3d>(node.position.data()) += origin;
     }
   }
-  if (auto added = AppendProfileWalls(route, palette, panels, sides, &result.walls); !added) {
+  const auto covered = profile ? std::span<const int>(profile->covered_side_planes) : std::span<const int> {};
+  if (auto added = AppendProfileWalls(route, palette, panels, ProfileWallOptions {
+          .window_faces = sides, .inner_faces = &result.walls, .covered_side_planes = covered,
+          .keep_x_extent = !HasProfileRoute(room), .prototype = profile.has_value()}); !added) {
     return std::unexpected(added.error());
   }
   std::optional<Span> run;
@@ -725,7 +676,9 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
     }
     if (std::get<bool>(values.at("spawn"))) {
       const Eigen::Vector2i center = node.box.origin.head<2>() + node.box.size / 2;
-      AddBlock(result, spawn->get().id, {center.x() - 2, center.y() - 2, z + 1}, {4, 4, 1});
+      Eigen::Vector3i cell {center.x() - 2, center.y() - 2, z + 1};
+      constexpr int kSpawnWidth = 4;
+      AddBlock(result, spawn->get().id, cell, {kSpawnWidth, kSpawnWidth, 1});
     }
   }
 
@@ -750,11 +703,14 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
   if (slabs) {
     *slabs = {.begin = slab_begin, .end = result.blocks.size()};
   }
-  for (const auto& profile : profiles) {
+  for (std::size_t i = 0; i < profiles.size(); ++i) {
+    const auto& profile = profiles[i];
     if (!profile) {
       continue;
     }
-    if (auto added = AppendProfileWalls(profile->route, palette, result, profile->side_faces); !added) {
+    if (auto added = AppendProfileWalls(profile->route, palette, result, ProfileWallOptions {
+            .window_faces = profile->side_faces, .covered_side_planes = profile->covered_side_planes,
+            .keep_x_extent = !HasProfileRoute(graph.nodes[i]), .prototype = true}); !added) {
       return std::unexpected(added.error());
     }
   }

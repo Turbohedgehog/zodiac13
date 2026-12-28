@@ -20,6 +20,8 @@
 #include <string>
 
 #include <z13/components/editor/editor_view.h>
+#include <z13/components/editor/editor_camera.h>
+#include <z13/components/gameplay/gameplay.h>
 #include <z13/components/gui/gui_panels.h>
 #include <z13_tests/shipped_station.h>
 
@@ -148,6 +150,23 @@ TEST_F(EditorPanelTest, ClosingTheWindowClosesThePanel) {
   ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
   test_world_.Tick();
 
+  EXPECT_FALSE(EditorPanel(test_world_).open);
+}
+
+TEST_F(EditorPanelTest, LeavingGameplayClosesTheEditorAndItsCamera) {
+  auto world = test_world_.World();
+  if (!world.has<z13::gameplay::Gameplay>()) {
+    world.add<z13::gameplay::Gameplay>();
+  }
+  ASSERT_TRUE(RunCommand(test_world_, "editor_camera"));
+  ASSERT_TRUE(world.get<z13::editor::EditorCamera>().active);
+  ASSERT_TRUE(EditorPanel(test_world_).open);
+
+  world.remove<z13::gameplay::Gameplay>();
+  test_world_.Tick();
+
+  EXPECT_FALSE(world.get<z13::editor::EditorView>().open);
+  EXPECT_FALSE(world.get<z13::editor::EditorCamera>().active);
   EXPECT_FALSE(EditorPanel(test_world_).open);
 }
 
