@@ -26,6 +26,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -135,6 +136,36 @@ struct EditorProfileCommand {
   std::string id;
 };
 
+struct ProfileDraftInfo {
+  std::string room_id;
+  std::string start;
+  int link_count {};
+  std::vector<graph::RouteLink> choices;
+  std::vector<std::array<double, 2>> vertices;
+  double width_m {};
+  double height_m {};
+  std::string preview_error;
+  std::string apply_error;
+};
+
+struct EditorProfileGetCommand {
+  using Command = z13::Command<ProfileDraftInfo,
+                               "Reads the open draft's contour as ordered [x, y] pairs in profile canvas coordinates, "
+                               "dimensions in meters, route selection, and preview and Apply errors.",
+                               Tags<kDebugTag, kEditorTag>>;
+};
+
+struct EditorProfileSetCommand {
+  using Command = z13::Command<std::string,
+                               "Replaces the open draft's entire contour with ordered [x, y] pairs in profile canvas "
+                               "coordinates. Optional width_m and height_m override dimensions in meters. "
+                               "Updates the preview without applying the draft.",
+                               Tags<kDebugTag, kEditorTag>>;
+  std::vector<std::array<double, 2>> vertices;
+  std::optional<double> width_m;
+  std::optional<double> height_m;
+};
+
 struct EditorProfileSizeCommand {
   using Command = z13::Command<std::string, "Sets one draft profile dimension in cells (axis 0 width, 1 height).",
                                Tags<kDebugTag, kEditorTag>>;
@@ -185,7 +216,8 @@ struct EditorProfileClearCommand {
 };
 
 struct EditorProfileApplyCommand {
-  using Command = z13::Command<std::string, "Checks the draft corridor and applies it to the loaded graph.",
+  using Command = z13::Command<std::string, "Applies the open profile draft like the Apply button. On failure, "
+                                            "returns the error and keeps the draft open.",
                                Tags<kDebugTag, kEditorTag>>;
 };
 
@@ -353,6 +385,14 @@ void ReturnFromEditor(flecs::world world) {
   }
   if (auto* graph = world.try_get_mut<EditorGraph>()) {
     CloseProfile(*graph);
+    if (graph->tool_owns_overlay) {
+      if (auto* layers = world.try_get_mut<z13::station::OverlayLayers>();
+          layers && layers->IsShown(std::string(kGraphLayerName))) {
+        layers->shown = std::move(graph->previous_overlay);
+      }
+      graph->tool_owns_overlay = false;
+      graph->previous_overlay.reset();
+    }
   }
 }
 
@@ -523,6 +563,50 @@ void ChangeProfile(flecs::world world, const Command& command, ReplyOf<Command>&
   }
   UpdateProfile(world, state);
   reply.Succeed("profile draft updated");
+}
+
+void ReadProfileDraft(flecs::world world, ReplyOf<EditorProfileGetCommand>& reply) {
+  const auto& state = world.get<EditorGraph>();
+  if (!state.profile_draft || !world.get<z13::editor::EditorView>().open) {
+    reply.Fail("open a route profile first");
+    return;
+  }
+
+  const auto& draft = *state.profile_draft;
+  const auto& preview = draft.preview;
+  reply.Succeed(ProfileDraftInfo {
+      .room_id = draft.original_room.id,
+      .start = draft.start,
+      .link_count = draft.link_count,
+      .choices = draft.choices,
+      .vertices = *preview.route.profile,
+      .width_m = preview.route.profile_width,
+      .height_m = preview.route.profile_height,
+      .preview_error = preview.fit_error.empty() && !preview.faces ? preview.faces.error() : preview.fit_error,
+      .apply_error = draft.apply_error});
+}
+
+z13::Status SetProfileDraft(ProfileDraft& draft, const EditorProfileSetCommand& command) {
+  const auto invalid_dimension = [](const auto& value) {
+    return value && (!std::isfinite(*value) || *value <= 0.0);
+  };
+  if (invalid_dimension(command.width_m) || invalid_dimension(command.height_m)) {
+    return std::unexpected("profile dimensions must be finite and positive");
+  }
+  if (std::ranges::any_of(command.vertices, [](const auto& point) {
+        return !std::isfinite(point[0]) || !std::isfinite(point[1]);
+      })) {
+    return std::unexpected("profile vertices must be finite");
+  }
+
+  auto& route = draft.preview.route;
+  route.profile = command.vertices;
+  route.profile_width = command.width_m.value_or(route.profile_width);
+  route.profile_height = command.height_m.value_or(route.profile_height);
+  draft.manual_profile = command.vertices;
+  draft.preset = kCustomProfile;
+  draft.restore_selected_profile = false;
+  return {};
 }
 
 z13::Status ResizeProfile(ProfileDraft& draft, const EditorProfileSizeCommand& command) {
@@ -776,7 +860,8 @@ void ReloadScene(flecs::world world, const EditorReloadSceneCommand& request, Re
 void RegisterEditorCommandComponents(flecs::world world) {
   flecs_tools::RegisterComponents<EditorLoadCommand, EditorShowCommand, EditorSaveCommand, EditorSetRoomCommand,
                                   EditorRemoveRoomCommand, EditorAddEdgeCommand, EditorRemoveEdgeCommand,
-                                  EditorSetSectionCommand, EditorProfileCommand, EditorProfileSizeCommand,
+                                  EditorSetSectionCommand, EditorProfileCommand, EditorProfileGetCommand,
+                                  EditorProfileSetCommand, EditorProfileSizeCommand,
                                   EditorProfileStartCommand, EditorProfileLinksCommand, EditorProfileBranchCommand,
                                   EditorProfilePresetCommand, EditorProfileVertexCommand,
                                   EditorProfileDeleteVertexCommand, EditorProfileClearCommand,
@@ -851,6 +936,17 @@ void RegisterEditorCommandSystems(flecs::world world) {
       world, "EditorCommands::Profile", profile,
       [](flecs::iter& it, size_t, const EditorProfileCommand& request, ReplyOf<EditorProfileCommand>& reply) {
         OpenProfile(it.world(), request, reply);
+      });
+  CommandSystem<EditorProfileGetCommand>(
+      world, "EditorCommands::ProfileGet",
+      [](auto& builder) { builder.template read<EditorGraph>().template read<z13::editor::EditorView>(); },
+      [](flecs::iter& it, size_t, const EditorProfileGetCommand&, ReplyOf<EditorProfileGetCommand>& reply) {
+        ReadProfileDraft(it.world(), reply);
+      });
+  CommandSystem<EditorProfileSetCommand>(
+      world, "EditorCommands::ProfileSet", profile,
+      [](flecs::iter& it, size_t, const EditorProfileSetCommand& request, ReplyOf<EditorProfileSetCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, SetProfileDraft);
       });
   CommandSystem<EditorProfileSizeCommand>(
       world, "EditorCommands::ProfileSize", profile,
@@ -945,7 +1041,9 @@ void RegisterEditorCommandSystems(flecs::world world) {
       });
   CommandSystem<EditorGraphOverlayCommand>(
       world, "EditorCommands::GraphOverlay",
-      [](auto& builder) { builder.template write<z13::station::OverlayLayers>(); },
+      [](auto& builder) {
+        builder.template write<z13::station::OverlayLayers>().template write<EditorGraph>();
+      },
       [](flecs::iter& it, size_t, const EditorGraphOverlayCommand&, ReplyOf<EditorGraphOverlayCommand>& reply) {
         auto* layers = it.world().try_get_mut<z13::station::OverlayLayers>();
         if (layers == nullptr || layers->Find(std::string(kGraphLayerName)) == nullptr) {
@@ -956,6 +1054,11 @@ void RegisterEditorCommandSystems(flecs::world world) {
           layers->shown.reset();
           reply.Succeed("the station graph overlay is hidden");
         } else {
+          auto& graph = it.world().get_mut<EditorGraph>();
+          if (graph.tool_equipped && !graph.tool_owns_overlay) {
+            graph.previous_overlay = layers->shown;
+            graph.tool_owns_overlay = true;
+          }
           layers->shown = std::string(kGraphLayerName);
           reply.Succeed("the station graph overlay is shown");
         }
@@ -965,7 +1068,8 @@ void RegisterEditorCommandSystems(flecs::world world) {
       [](auto& builder) {
         builder.template write<z13::editor::EditorCamera>()
             .template write<z13::gameplay::FreeCursor>()
-            .template write<z13::editor::EditorView>().template write<EditorGraph>();
+            .template write<z13::editor::EditorView>().template write<EditorGraph>()
+            .template write<z13::station::OverlayLayers>();
       },
       [](flecs::iter& it, size_t, const EditorReturnCommand&, ReplyOf<EditorReturnCommand>& reply) {
         ReturnFromEditor(it.world());

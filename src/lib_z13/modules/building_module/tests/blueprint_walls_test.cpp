@@ -30,8 +30,10 @@
 
 #include <primitives/blueprint.h>
 #include <primitives/geometry.h>
+#include <primitives/occupancy.h>
 #include <primitives/placement.h>
 #include <primitives/wall_panel.h>
+#include <rooms/room_builder.h>
 #include <station_graph/graph_geometry.h>
 #include <z13_tests/shipped_station.h>
 #include <z13_settings/building_tuning.h>
@@ -40,6 +42,8 @@
 #include "../src/build_validation.h"
 #include "../src/graph_blueprint.h"
 #include "../src/graph_route_blueprint.h"
+#include "../src/graph_slab_clipping.h"
+#include "../src/graph_station_blueprint.h"
 
 namespace z13::building {
 namespace {
@@ -49,6 +53,19 @@ using z13::station::WallAxis;
 
 constexpr int kFloorStick = 1;
 constexpr int kBandWidth = 4;
+constexpr int kProfileEndTransitionCells = 2;
+
+std::set<std::array<int, 2>> ProfileSliceAt(const z13::editor::graph::ProfileRoomSurfaces& surfaces, int x) {
+  std::set<std::array<int, 2>> slice;
+  for (const auto& face : surfaces.walls) {
+    for (const auto& point : face) {
+      if (point.x() == x) {
+        slice.insert({point.y(), point.z()});
+      }
+    }
+  }
+  return slice;
+}
 
 // Two horizontal bands one after another, meeting at (20, 0) at 45 degrees.
 const std::vector<WallGeometry> kBands {
@@ -349,7 +366,9 @@ TEST(BlueprintWallsTest, SlopedCommandWallKeepsTheHalDoor) {
   ASSERT_TRUE(palette) << palette.error();
   graph::ProfileRoomContext context {.graph = *source, .schema = *schema, .room_id = "command"};
   const auto baseline = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
+  const auto baseline_preview = graph::BuildProfileRoomPreview(context, *palette);
   ASSERT_TRUE(baseline) << baseline.error();
+  ASSERT_TRUE(baseline_preview) << baseline_preview.error();
   const auto index = graph::FindNode(context.graph, context.room_id);
   ASSERT_TRUE(index);
   auto& room = context.graph.nodes[*index];
@@ -366,8 +385,62 @@ TEST(BlueprintWallsTest, SlopedCommandWallKeepsTheHalDoor) {
   EXPECT_FALSE(preview->walls.empty());
   const auto rebuilt = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
   ASSERT_TRUE(rebuilt) << rebuilt.error();
+  EXPECT_NE(rebuilt->blocks, baseline->blocks);
   EXPECT_EQ(rebuilt->walls, baseline->walls);
   EXPECT_EQ(rebuilt->openings, baseline->openings);
+
+  const int end_x = room.box.origin.x() + 1;
+  EXPECT_EQ(ProfileSliceAt(*preview, end_x), ProfileSliceAt(*baseline_preview, end_x));
+  EXPECT_NE(ProfileSliceAt(*preview, end_x + kProfileEndTransitionCells),
+            ProfileSliceAt(*baseline_preview, end_x + kProfileEndTransitionCells));
+}
+
+TEST(BlueprintWallsTest, StraightProfileEndTransitionsSupportTriangleAndClockwiseOctagon) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  graph::ProfileRoomContext context {.graph = *source, .schema = *schema, .room_id = "command"};
+  const auto baseline_preview = graph::BuildProfileRoomPreview(context, *palette);
+  const auto baseline_blueprint = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(baseline_preview) << baseline_preview.error();
+  ASSERT_TRUE(baseline_blueprint) << baseline_blueprint.error();
+  const auto index = graph::FindNode(context.graph, context.room_id);
+  ASSERT_TRUE(index);
+  auto& room = context.graph.nodes[*index];
+  if (!room.features) {
+    room.features.emplace();
+  }
+  const std::vector<std::vector<std::array<double, 2>>> outlines {
+      {{-0.5, -0.5}, {0.5, -0.5}, {0.0, 0.5}},
+      {{-0.5, -0.35}, {-0.5, 0.35}, {-0.35, 0.5}, {0.35, 0.5}, {0.5, 0.35},
+       {0.5, -0.35}, {0.35, -0.5}, {-0.35, -0.5}}};
+  const int end_x = room.box.origin.x() + 1;
+  const auto rectangular_end = ProfileSliceAt(*baseline_preview, end_x);
+  ASSERT_FALSE(rectangular_end.empty());
+  const auto [min_y_point, max_y_point] =
+      std::ranges::minmax(rectangular_end, {}, [](const auto& point) { return point[0]; });
+  const auto [min_z_point, max_z_point] =
+      std::ranges::minmax(rectangular_end, {}, [](const auto& point) { return point[1]; });
+  for (const auto& outline : outlines) {
+    room.features->straight_profile = outline;
+    const auto preview = graph::BuildProfileRoomPreview(context, *palette);
+    ASSERT_TRUE(preview) << preview.error();
+    const auto endpoint = ProfileSliceAt(*preview, end_x);
+    EXPECT_TRUE(std::ranges::all_of(rectangular_end, [&](const auto& point) { return endpoint.contains(point); }));
+    EXPECT_TRUE(std::ranges::all_of(endpoint, [&](const auto& point) {
+      return point[0] == min_y_point[0] || point[0] == max_y_point[0] || point[1] == min_z_point[1] ||
+             point[1] == max_z_point[1];
+    }));
+    EXPECT_NE(ProfileSliceAt(*preview, end_x + kProfileEndTransitionCells),
+              ProfileSliceAt(*baseline_preview, end_x + kProfileEndTransitionCells));
+    const auto blueprint = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
+    ASSERT_TRUE(blueprint) << blueprint.error();
+    EXPECT_NE(blueprint->blocks, baseline_blueprint->blocks);
+  }
 }
 
 TEST(BlueprintWallsTest, SlopedBridgeWallKeepsItsWindow) {
@@ -439,6 +512,135 @@ TEST(BlueprintWallsTest, BridgeProfileCanCrossEndAndSideOpenings) {
   EXPECT_EQ(rebuilt->openings, original->openings);
 }
 
+TEST(BlueprintWallsTest, AProfileReplacesPlainSideWallsAndRetainsWindowWalls) {
+  namespace graph = z13::editor::graph;
+  auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+
+  const auto index = graph::FindNode(*source, "bridge");
+  ASSERT_TRUE(index);
+  auto& bridge = source->nodes[*index];
+  ASSERT_TRUE(bridge.features);
+  std::erase_if(bridge.features->wall_inserts, [](const auto& insert) {
+    return insert.axis == 1 && insert.side < 0;
+  });
+
+  const BuildingTuning tuning;
+  auto before = graph::BuildGraphBlueprint(*source, *schema, *palette, tuning.max_block_cells);
+  ASSERT_TRUE(before) << before.error();
+  bridge.features->straight_profile = std::vector<std::array<double, 2>> {
+      {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {0.0, 0.5}, {-0.5, 0.0}};
+  auto after = graph::BuildGraphBlueprint(*source, *schema, *palette, tuning.max_block_cells);
+  ASSERT_TRUE(after) << after.error();
+
+  const auto find_side = [&](const auto& part, int y) {
+    return std::ranges::find_if(part.walls, [&](const auto& wall) {
+      return wall.node_a.x() == bridge.box.origin.x() + 1 && wall.node_b.x() > wall.node_a.x() &&
+             wall.node_a.y() == y && wall.node_b.y() == y;
+    });
+  };
+  const int low_y = bridge.box.origin.y() + 1;
+  const int high_y = bridge.box.origin.y() + bridge.box.size.y() - 1;
+  ASSERT_NE(find_side(*before, low_y), before->walls.end());
+  EXPECT_EQ(find_side(*after, low_y), after->walls.end());
+  const auto window_wall = find_side(*after, high_y);
+  ASSERT_NE(window_wall, after->walls.end());
+  EXPECT_FALSE(after->openings[window_wall - after->walls.begin()].empty());
+}
+
+TEST(BlueprintWallsTest, BridgeProfileTransitionsKeepTheRoomSealed) {
+  namespace graph = z13::editor::graph;
+  namespace rooms = z13::station::rooms;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+
+  const std::vector<std::vector<std::array<double, 2>>> profiles {
+      {{-0.5, -0.5}, {0.375494, -0.318182}, {0.5, 0.5}, {-0.5, 0.5}},
+      {{-0.5, -0.5}, {0.5, -0.495868}, {0.5, 0.5}, {-0.003234, 0.5}, {-0.496137, 0.014463}},
+      {{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {0.025692, 0.5}, {-0.5, 0.018595}},
+      {{-0.25, -0.5}, {0.25, -0.5}, {0.5, -0.25}, {0.5, 0.25},
+       {0.25, 0.5}, {-0.25, 0.5}, {-0.5, 0.25}, {-0.5, -0.25}}};
+  const BuildingTuning tuning;
+  const Eigen::Vector3i bridge_interior {-79, -1, 10};
+  for (const auto& outline : profiles) {
+    SCOPED_TRACE(::testing::PrintToString(outline));
+    auto candidate = *source;
+    const auto room_index = graph::FindNode(candidate, "bridge");
+    ASSERT_TRUE(room_index);
+    auto& bridge = candidate.nodes[*room_index];
+    ASSERT_TRUE(bridge.features);
+    bridge.features->straight_profile = outline;
+
+    graph::GeneratedSlabRange slabs;
+    auto scene = graph::CompileStationGraph(candidate, *schema, *palette, tuning.max_block_cells, &slabs);
+    ASSERT_TRUE(scene) << scene.error();
+    auto& part = scene->main;
+    const int outer_y_low = bridge.box.origin.y();
+    const int outer_y_high = bridge.box.origin.y() + bridge.box.size.y();
+    const int outer_z_low = bridge.box.origin.z();
+    const int outer_z_high = bridge.box.origin.z() + 1 + graph::HeightOf(bridge, *schema) + 1;
+    std::size_t profile_panels = 0;
+    for (const auto& block : part.blocks) {
+      const auto cells = z13::building::primitives::OccupiedCells(block);
+      if (!block.spec.HasCorners() || cells.min.x() <= bridge.box.origin.x() ||
+          cells.End().x() >= bridge.box.origin.x() + bridge.box.size.x() || cells.min.y() >= outer_y_high ||
+          cells.End().y() <= outer_y_low) {
+        continue;
+      }
+      ++profile_panels;
+      EXPECT_GE(cells.min.y(), outer_y_low) << block.cell.transpose();
+      EXPECT_LE(cells.End().y(), outer_y_high) << block.cell.transpose();
+      EXPECT_GE(cells.min.z(), outer_z_low) << block.cell.transpose();
+      EXPECT_LE(cells.End().z(), outer_z_high) << block.cell.transpose();
+    }
+    EXPECT_GT(profile_panels, 0);
+    const auto panels = BlueprintPanels(part.walls, *palette, tuning, part.openings);
+    ASSERT_TRUE(panels) << panels.error();
+    ClipGraphSlabs(part, slabs, *panels, *palette);
+
+    rooms::RoomSources sources;
+    for (const auto blocks : {std::span<const station::Block>(part.blocks), std::span<const station::Block>(*panels)}) {
+      for (const auto& block : blocks) {
+        rooms::AddBlockSources(block, *palette, sources);
+      }
+    }
+    const auto topology = rooms::BuildRooms(sources);
+    ASSERT_TRUE(topology) << topology.error();
+    const auto room = topology->RoomAt(bridge_interior);
+    ASSERT_TRUE(room);
+    EXPECT_NE(*room, rooms::kVacuumRoom);
+  }
+
+  auto expanded = *source;
+  const auto room_index = graph::FindNode(expanded, "bridge");
+  ASSERT_TRUE(room_index);
+  auto& bridge = expanded.nodes[*room_index];
+  ASSERT_TRUE(bridge.features);
+  bridge.features->straight_profile = profiles[1];
+  bridge.features->straight_profile_size = std::array {7.0, 3.5};
+  const auto expanded_blueprint = graph::BuildGraphBlueprint(expanded, *schema, *palette, tuning.max_block_cells);
+  ASSERT_TRUE(expanded_blueprint) << expanded_blueprint.error();
+  const int original_low_y = bridge.box.origin.y();
+  const int original_high_y = bridge.box.origin.y() + bridge.box.size.y();
+  EXPECT_TRUE(std::ranges::any_of(expanded_blueprint->blocks, [&](const auto& block) {
+    if (!block.spec.HasCorners()) {
+      return false;
+    }
+    const auto cells = z13::building::primitives::OccupiedCells(block);
+    return cells.min.x() > bridge.box.origin.x() &&
+           cells.End().x() < bridge.box.origin.x() + bridge.box.size.x() &&
+           (cells.min.y() < original_low_y || cells.End().y() > original_high_y);
+  }));
+}
+
 TEST(BlueprintWallsTest, ProfileSectionChangesInteriorSliceAndKeepsBothBoundarySlices) {
   namespace graph = z13::editor::graph;
   const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
@@ -484,6 +686,45 @@ TEST(BlueprintWallsTest, ProfileSectionChangesInteriorSliceAndKeepsBothBoundaryS
   EXPECT_NE(slice_at(*adjusted, 2), slice_at(*baseline, 2));
   EXPECT_EQ(slice_at(*adjusted, 3), slice_at(*baseline, 3));
   EXPECT_EQ(adjusted->windows.size(), baseline->windows.size());
+}
+
+TEST(BlueprintWallsTest, ProfileSectionStitchesDifferentVertexCountsAndWinding) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(palette) << palette.error();
+  const auto index = graph::FindNode(*source, "spine-helix");
+  ASSERT_TRUE(index);
+  ASSERT_TRUE(source->nodes[*index].features && source->nodes[*index].features->gravity_route);
+  graph::Route route = *source->nodes[*index].features->gravity_route;
+  ASSERT_TRUE(route.profile);
+  ASSERT_GE(route.links.size(), 3u);
+  const auto append_faces = [&](const graph::Route& candidate) {
+    z13::building::primitives::BlueprintGridPart part;
+    std::vector<z13::building::primitives::Triangle> faces;
+    const auto added = graph::AppendProfileWalls(candidate, *palette, part, graph::ProfileWallOptions {
+        .inner_faces = &faces, .prototype = true});
+    return std::pair {added, faces};
+  };
+  const auto baseline = append_faces(route);
+  ASSERT_TRUE(baseline.first) << baseline.first.error();
+
+  std::vector<std::array<double, 2>> triangle {
+      {-0.5, -0.5}, {0.5, -0.5}, {0.0, 0.5}};
+  route.profile_sections = std::vector {graph::RouteProfileSection {
+      .links = {route.links[1], route.links[2]}, .width = route.profile_width, .height = route.profile_height,
+      .profile = triangle}};
+  const auto canonical = append_faces(route);
+  ASSERT_TRUE(canonical.first) << canonical.first.error();
+
+  std::ranges::reverse(triangle);
+  std::rotate(triangle.begin(), triangle.begin() + 1, triangle.end());
+  route.profile_sections->front().profile = triangle;
+  const auto adjusted = append_faces(route);
+  ASSERT_TRUE(adjusted.first) << adjusted.first.error();
+  EXPECT_EQ(adjusted.second, canonical.second);
+  EXPECT_NE(canonical.second, baseline.second);
 }
 
 constexpr std::string_view kDistrictJson = R"({"blocks": [], "grids": [{"id": 3,

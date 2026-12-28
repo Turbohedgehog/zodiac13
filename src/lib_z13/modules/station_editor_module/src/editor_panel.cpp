@@ -222,7 +222,7 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph
   z13::gui::Panel panel {.id = std::string(kEditorPanelId),
                          .title = "Station editor",
                          .open = view.open,
-                         .on_close = ActionOf("editor_window")};
+                         .on_close = ActionOf("editor_return")};
   panel.widgets.push_back(Button("Return to game", "editor_return", false));
   if (!view.loaded) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "no_graph", .label = std::string(kNoGraphText)});

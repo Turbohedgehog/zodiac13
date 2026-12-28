@@ -42,7 +42,10 @@ struct ProfileWallOptions {
   std::span<const int> covered_side_planes;
   bool keep_x_extent {};
   bool prototype {};
+  bool straight_room_transitions {};
 };
+
+double ProfileAreaTwice(std::span<const std::array<double, 2>> profile);
 
 // Profile routes use local X along the route, Y across it, and Z up.
 z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
