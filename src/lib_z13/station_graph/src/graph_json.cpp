@@ -132,6 +132,12 @@ bool SegmentsIntersect(const std::array<double, 2>& a, const std::array<double, 
          (std::abs(cd_b) <= kProfileTolerance && OnSegment(c, d, b));
 }
 
+bool CheckRoomProfile(std::span<const std::array<double, 2>> profile) {
+  return profile.size() >= 3 && std::ranges::all_of(profile, [](const auto& point) {
+    return std::ranges::all_of(point, IsFinite);
+  });
+}
+
 bool CheckProfile(std::span<const std::array<double, 2>> profile) {
   if (profile.size() < 3 ||
       !std::ranges::all_of(profile, [](const auto& point) {
@@ -230,7 +236,7 @@ bool CheckProfileSections(const Route& route) {
     if (!valid_width || !valid_height) {
       return false;
     }
-    if (!CheckProfile(section.profile) || section.links.empty()) {
+    if (!CheckRoomProfile(section.profile) || section.links.empty()) {
       return false;
     }
     const auto selected = SelectRoute(route, section.links.front().from, section.links.size(), section.links);
@@ -279,7 +285,7 @@ z13::Status Validate(const Graph& graph, const PropertySchema& schema) {
       const auto& route = *node.features->gravity_route;
       const bool valid_dimensions = IsFinite(route.profile_width) && route.profile_width > 0 &&
                                     IsFinite(route.profile_height) && route.profile_height > 0;
-      if (route.profile && (!valid_dimensions || !CheckProfile(*route.profile) || node.features->panels)) {
+      if (route.profile && (!valid_dimensions || !CheckRoomProfile(*route.profile) || node.features->panels)) {
         return std::unexpected(std::format("invalid route profile for room '{}'", node.id));
       }
       if (route.profile_sections && (!route.profile || !CheckProfileSections(route))) {
@@ -288,8 +294,15 @@ z13::Status Validate(const Graph& graph, const PropertySchema& schema) {
     }
     if (node.features && node.features->straight_profile) {
       const auto& features = *node.features;
-      if (features.gravity_route || features.panels || !CheckProfile(*features.straight_profile)) {
+      if (features.gravity_route || features.panels || !CheckRoomProfile(*features.straight_profile)) {
         return std::unexpected(std::format("invalid straight profile for room '{}'", node.id));
+      }
+    }
+    if (node.features && node.features->straight_profile_size) {
+      const auto& size = *node.features->straight_profile_size;
+      if (!node.features->straight_profile ||
+          !std::ranges::all_of(size, [](double value) { return IsFinite(value) && value > 0.0; })) {
+        return std::unexpected(std::format("invalid straight profile dimensions for room '{}'", node.id));
       }
     }
     if (auto valid = ValidateRoomFeatures(node, HeightOf(node, schema)); !valid) {

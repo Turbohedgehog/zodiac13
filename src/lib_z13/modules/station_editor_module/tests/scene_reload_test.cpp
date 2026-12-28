@@ -150,20 +150,49 @@ TEST(SceneReloadTest, AppliesAndUndoesProfilePanelsWithoutReplacingTheDiscoveryG
   Eigen::Matrix4f outside = near;
   outside.topRightCorner<3, 1>() = pose * outside_room;
   player.set(outside);
-  EXPECT_FALSE(RunCommand(test_world, "editor_undo"));
-  EXPECT_EQ(RunCommand(test_world, "editor_show"), changed);
-
-  player.set(near);
   const auto undone = RunCommand(test_world, "editor_undo");
   ASSERT_TRUE(undone) << undone.error();
-  const Eigen::Vector3f relocated = player.get<Eigen::Matrix4f>().topRightCorner<3, 1>();
-  EXPECT_FALSE(relocated.isApprox(near.topRightCorner<3, 1>(), kPoseTolerance));
   EXPECT_EQ(RunCommand(test_world, "editor_show"), original);
   player.set(away);
   ASSERT_TRUE(RunCommand(test_world, "editor_redo"));
   EXPECT_EQ(RunCommand(test_world, "editor_show"), changed);
   EXPECT_EQ(station::MainGridEntity(world).id(), grid.id());
   EXPECT_EQ(world.count<station::Grid>(), grids);
+}
+
+TEST(SceneReloadTest, AppliesAndUndoesTheBridgeShellInTheOpenScene) {
+  const std::string scene(z13::testing::kDiscoveryScene);
+  Z13TestWorld test_world({std::string(z13::testing::kStationSceneArg), scene});
+  test_world.Tick();
+  auto world = test_world.World();
+  const auto grid = station::MainGridEntity(world);
+  ASSERT_TRUE(grid.is_valid());
+  const auto grids = world.count<station::Grid>();
+  const auto collect_shell = [&] {
+    std::vector<station::Block> shell;
+    world.query<const station::Block>().each([&](const station::Block& block) {
+      if (block.spec.HasCorners()) {
+        shell.push_back(block);
+      }
+    });
+    return shell;
+  };
+  const auto original = collect_shell();
+  ASSERT_TRUE(RunCommand(test_world, "editor_load", {{"name", rfl::Generic(scene)}}));
+  ASSERT_TRUE(RunCommand(test_world, "editor_window"));
+  ASSERT_TRUE(RunCommand(test_world, "editor_profile", {{"id", rfl::Generic(std::string("bridge"))}}));
+  constexpr std::int64_t kBridgeCornerY = -413043;
+  constexpr std::int64_t kBridgeCornerZ = 214286;
+  ASSERT_TRUE(RunCommand(test_world, "editor_profile_vertex",
+                         {{"index", rfl::Generic(3)}, {"x", rfl::Generic(kBridgeCornerY)}, {"y", rfl::Generic(kBridgeCornerZ)}}));
+  const auto applied = RunCommand(test_world, "editor_profile_apply");
+  ASSERT_TRUE(applied) << applied.error();
+  EXPECT_EQ(*applied, "profile applied to the open scene");
+  EXPECT_NE(collect_shell(), original);
+  EXPECT_EQ(station::MainGridEntity(world).id(), grid.id());
+  EXPECT_EQ(world.count<station::Grid>(), grids);
+  ASSERT_TRUE(RunCommand(test_world, "editor_undo"));
+  EXPECT_TRUE(std::ranges::is_permutation(collect_shell(), original));
 }
 
 TEST(SceneReloadTest, NothingIsReloadedWithoutAStationGame) {

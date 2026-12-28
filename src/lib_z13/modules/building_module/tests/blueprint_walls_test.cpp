@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 #include <string_view>
@@ -31,6 +32,7 @@
 #include <primitives/geometry.h>
 #include <primitives/placement.h>
 #include <primitives/wall_panel.h>
+#include <station_graph/graph_geometry.h>
 #include <z13_tests/shipped_station.h>
 #include <z13_settings/building_tuning.h>
 
@@ -256,6 +258,185 @@ TEST(BlueprintWallsTest, DiscoveryProfilePreviewIncludesWindowsAndLeavesBothPass
   }
   constexpr std::size_t kCorridorEnds = 2;
   EXPECT_EQ(end_planes.size(), kCorridorEnds);
+}
+
+TEST(BlueprintWallsTest, SlopedSpineForwardKeepsItsEndOpenings) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  graph::ProfileRoomContext context {.graph = *source, .schema = *schema, .room_id = "spine-forward"};
+  const auto baseline = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(baseline) << baseline.error();
+  const auto index = graph::FindNode(context.graph, context.room_id);
+  ASSERT_TRUE(index);
+  auto& room = context.graph.nodes[*index];
+  const auto route = graph::StraightRoomRoute(room, *schema);
+  room.features.emplace();
+  room.features->straight_profile = route.profile;
+  auto& outline = *room.features->straight_profile;
+  const double height_step = station::kCellSize / route.profile_height;
+  const double width_step = station::kCellSize / route.profile_width;
+  outline[1][1] += height_step;
+  outline[2][0] -= width_step;
+  outline[2][1] -= height_step;
+
+  const auto preview = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(preview) << preview.error();
+  const auto is_end_wall = [](const auto& face) {
+    return face[0].x() == face[1].x() && face[0].x() == face[2].x();
+  };
+  std::vector<graph::ProfileFace> original_ends;
+  std::vector<graph::ProfileFace> changed_ends;
+  std::ranges::copy_if(baseline->walls, std::back_inserter(original_ends), is_end_wall);
+  std::ranges::copy_if(preview->walls, std::back_inserter(changed_ends), is_end_wall);
+  ASSERT_FALSE(original_ends.empty());
+  EXPECT_EQ(original_ends, changed_ends);
+  EXPECT_NE(preview->walls, baseline->walls);
+  const auto rebuilt = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
+  EXPECT_TRUE(rebuilt) << rebuilt.error();
+}
+
+TEST(BlueprintWallsTest, ConcaveCommandCeilingKeepsTheSharedDoors) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  graph::ProfileRoomContext context {.graph = *source, .schema = *schema, .room_id = "command"};
+  const auto baseline = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(baseline) << baseline.error();
+  const auto index = graph::FindNode(context.graph, context.room_id);
+  ASSERT_TRUE(index);
+  auto& room = context.graph.nodes[*index];
+  const auto route = graph::StraightRoomRoute(room, *schema);
+  const double height_step = station::kCellSize / route.profile_height;
+  const double width_step = station::kCellSize / route.profile_width;
+  constexpr double kHalf = 0.5;
+  constexpr int kNotchHalfWidthCells = 6;
+  const double right = kHalf - kNotchHalfWidthCells * width_step;
+  const double left = -right;
+  using Point = std::array<double, 2>;
+  if (!room.features) {
+    room.features.emplace();
+  }
+  room.features->straight_profile = std::vector {
+      Point {-kHalf, -kHalf}, Point {kHalf, -kHalf}, Point {kHalf, kHalf - height_step},
+      Point {right, kHalf}, Point {right, kHalf - 2 * height_step}, Point {left, kHalf - 2 * height_step},
+      Point {left, kHalf}, Point {-kHalf, kHalf - height_step}};
+
+  const auto preview = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(preview) << preview.error();
+  EXPECT_FALSE(preview->walls.empty());
+  const auto rebuilt = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(rebuilt) << rebuilt.error();
+  EXPECT_EQ(rebuilt->walls, baseline->walls);
+  EXPECT_EQ(rebuilt->openings, baseline->openings);
+}
+
+TEST(BlueprintWallsTest, SlopedCommandWallKeepsTheHalDoor) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  graph::ProfileRoomContext context {.graph = *source, .schema = *schema, .room_id = "command"};
+  const auto baseline = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(baseline) << baseline.error();
+  const auto index = graph::FindNode(context.graph, context.room_id);
+  ASSERT_TRUE(index);
+  auto& room = context.graph.nodes[*index];
+  const auto route = graph::StraightRoomRoute(room, *schema);
+  if (!room.features) {
+    room.features.emplace();
+  }
+  room.features->straight_profile = route.profile;
+  constexpr int kInsetCells = 2;
+  (*room.features->straight_profile)[2][0] -= kInsetCells * station::kCellSize / route.profile_width;
+
+  const auto preview = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(preview) << preview.error();
+  EXPECT_FALSE(preview->walls.empty());
+  const auto rebuilt = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(rebuilt) << rebuilt.error();
+  EXPECT_EQ(rebuilt->walls, baseline->walls);
+  EXPECT_EQ(rebuilt->openings, baseline->openings);
+}
+
+TEST(BlueprintWallsTest, SlopedBridgeWallKeepsItsWindow) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  graph::ProfileRoomContext context {.graph = *source, .schema = *schema, .room_id = "bridge"};
+  const auto baseline = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(baseline) << baseline.error();
+  const auto index = graph::FindNode(context.graph, context.room_id);
+  ASSERT_TRUE(index);
+  auto& room = context.graph.nodes[*index];
+  ASSERT_TRUE(room.features);
+  const auto route = graph::StraightRoomRoute(room, *schema);
+  room.features->straight_profile = route.profile;
+  constexpr int kInsetCells = 2;
+  (*room.features->straight_profile)[2][0] -= kInsetCells * station::kCellSize / route.profile_width;
+  const auto preview = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(preview) << preview.error();
+  ASSERT_FALSE(baseline->windows.empty());
+  EXPECT_EQ(preview->windows, baseline->windows);
+  EXPECT_NE(preview->walls, baseline->walls);
+}
+
+TEST(BlueprintWallsTest, BridgeProfileCanCrossEndAndSideOpenings) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  graph::ProfileRoomContext context {.graph = *source, .schema = *schema, .room_id = "bridge"};
+  const auto baseline = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(baseline) << baseline.error();
+  const auto index = graph::FindNode(context.graph, context.room_id);
+  ASSERT_TRUE(index);
+  auto& room = context.graph.nodes[*index];
+  ASSERT_TRUE(room.features);
+  const auto route = graph::StraightRoomRoute(room, *schema);
+  room.features->straight_profile = route.profile;
+  constexpr int kInsetCells = 2;
+  constexpr int kLoweredCells = 4;
+  auto& corner = (*room.features->straight_profile)[3];
+  corner[0] += kInsetCells * station::kCellSize / route.profile_width;
+  corner[1] -= kLoweredCells * station::kCellSize / route.profile_height;
+  const auto preview = graph::BuildProfileRoomPreview(context, *palette);
+  ASSERT_TRUE(preview) << preview.error();
+  ASSERT_FALSE(baseline->windows.empty());
+  EXPECT_EQ(preview->windows, baseline->windows);
+  EXPECT_NE(preview->walls, baseline->walls);
+  const int middle = room.box.origin.x() + room.box.size.x() / 2;
+  EXPECT_TRUE(std::ranges::any_of(preview->walls, [&](const auto& face) {
+    const auto [near, far] = std::ranges::minmax_element(face, {}, [](const auto& point) { return point.x(); });
+    const auto [low, high] = std::ranges::minmax_element(face, {}, [](const auto& point) { return point.z(); });
+    const bool spans_middle = near->x() < middle && far->x() > middle;
+    const int ceiling = room.box.origin.z() + 1 + graph::HeightOf(room, *schema);
+    return spans_middle && low->z() > room.box.origin.z() + 1 && low->z() < ceiling && high->z() == ceiling;
+  }));
+  const auto original = graph::BuildGraphBlueprint(*source, *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(original) << original.error();
+  const auto rebuilt = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(rebuilt) << rebuilt.error();
+  EXPECT_EQ(rebuilt->walls, original->walls);
+  EXPECT_EQ(rebuilt->openings, original->openings);
 }
 
 TEST(BlueprintWallsTest, ProfileSectionChangesInteriorSliceAndKeepsBothBoundarySlices) {

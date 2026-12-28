@@ -311,20 +311,6 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
   const auto& displayed_profile = draft.preset == kCustomProfile && draft.manual_profile.size() < 3
                                       ? draft.manual_profile
                                       : *route.profile;
-  if (draft.preset == kCustomProfile && draft.manual_profile.size() >= 3) {
-    Eigen::Vector2f minimum(std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity());
-    Eigen::Vector2f maximum = -minimum;
-    for (const auto& point : draft.manual_profile) {
-      const Eigen::Vector2f value(static_cast<float>(point[0]), static_cast<float>(point[1]));
-      minimum = minimum.cwiseMin(value);
-      maximum = maximum.cwiseMax(value);
-    }
-    const Eigen::Vector2f extent = maximum - minimum;
-    if (extent.x() > 0.f && extent.y() > 0.f) {
-      canvas.polygon_input_offset = minimum;
-      canvas.polygon_input_extent = extent;
-    }
-  }
   for (const auto& point : displayed_profile) {
     canvas.polygon.emplace_back(static_cast<float>(point[0] * route.profile_width),
                                 static_cast<float>(point[1] * route.profile_height));
@@ -340,12 +326,8 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "apply_problem", .label = draft.apply_error, .copyable_problem = true});
   }
   if (draft.preview.faces && draft.preview.fit_error.empty()) {
-    panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "apply_profile", .label = "Apply to graph",
+    panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "apply_profile", .label = "Apply profile",
                              .action = ActionOf("editor_profile_apply")});
-    if (!draft.original_room.features || !draft.original_room.features->gravity_route) {
-      panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "straight_profile_scope",
-                               .label = "Build the saved graph to update the room in the world."});
-    }
   }
   const std::array sizes {route.profile_width, route.profile_height};
   for (std::size_t axis = 0; axis < sizes.size(); ++axis) {

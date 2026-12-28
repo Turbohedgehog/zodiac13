@@ -257,47 +257,11 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
     if (uses_base) {
       return {};
     }
-    constexpr double kCellTolerance = 1e-6;
-    constexpr int kRoomWallCells = 2;
-    const Eigen::Vector2d cells {profile.width / station::kCellSize, profile.height / station::kCellSize};
-    const Eigen::Vector2d rounded = cells.array().round();
-    const bool size_in_range = (rounded.array() > 0).all() &&
-                               rounded.maxCoeff() <= std::numeric_limits<int>::max() - kRoomWallCells;
-    const bool whole_cells = cells.allFinite() && (cells - rounded).cwiseAbs().maxCoeff() <= kCellTolerance;
-    if (!size_in_range || !whole_cells) {
-      return std::unexpected("room profile dimensions must be positive whole cells");
-    }
-    const auto size = rounded.cast<int>().eval();
-    const int width = size.x() + kRoomWallCells;
-    const auto width_delta = static_cast<std::int64_t>(width) - room.box.size.y();
-    const auto origin_y = static_cast<std::int64_t>(room.box.origin.y()) - width_delta / 2;
-    if (!std::in_range<int>(origin_y) || !std::in_range<int>(origin_y + width)) {
-      return std::unexpected("the resized room lies outside the grid");
-    }
-    room.box.origin.y() = static_cast<int>(origin_y);
-    room.box.size.y() = width;
-    if (auto valid = CheckBox(room.box); !valid) {
-      return valid;
-    }
-    const int old_height = HeightOf(original, schema_);
-    if (size.y() != old_height) {
-      if (auto changed = SetProperty(room, schema_.node, "height", size.y()); !changed) {
-        return changed;
-      }
-    }
-    constexpr double kHalf = 0.5;
-    for (auto& node : route.nodes) {
-      node.position[1] += static_cast<double>(width_delta) * kHalf * station::kCellSize;
-      node.position[2] += (size.y() - old_height) * kHalf * station::kCellSize;
-    }
     route.profile_width = profile.width;
     route.profile_height = profile.height;
     route.profile = profile.profile;
     route.profile_sections.reset();
   } else {
-    if (profile.links.size() < 2) {
-      return std::unexpected("select at least two route links for profile transitions");
-    }
     const auto path = SelectRoute(route, profile.links.front().from, profile.links.size(), profile.links);
     if (!path.error.empty() || path.route.links != profile.links) {
       return std::unexpected("a profile section must follow consecutive route links");
@@ -306,12 +270,12 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
       route.profile_sections.emplace();
     }
     auto& sections = *route.profile_sections;
-    const auto existing = std::ranges::find(sections, profile.links, &RouteProfileSection::links);
-    if (existing != sections.end() && uses_base) {
-      sections.erase(existing);
-    } else if (existing != sections.end()) {
-      *existing = profile;
-    } else if (!uses_base) {
+    std::erase_if(sections, [&](const RouteProfileSection& section) {
+      return std::ranges::any_of(section.links, [&](const RouteLink& link) {
+        return std::ranges::contains(profile.links, link);
+      });
+    });
+    if (!uses_base) {
       sections.push_back(profile);
     }
     if (sections.empty()) {
@@ -321,19 +285,22 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
   if (routed) {
     room.features->gravity_route = std::move(route);
   } else {
+    auto& features = room.features ? *room.features : room.features.emplace();
     auto rectangle = room;
-    if (rectangle.features) {
-      rectangle.features->straight_profile.reset();
-    }
-    if (route.profile == StraightRoomRoute(rectangle, schema_).profile) {
-      if (room.features) {
-        room.features->straight_profile.reset();
-      }
+    rectangle.features->straight_profile.reset();
+    rectangle.features->straight_profile_size.reset();
+    const auto base = StraightRoomRoute(rectangle, schema_);
+    if (route.profile == base.profile && route.profile_width == base.profile_width &&
+        route.profile_height == base.profile_height) {
+      features.straight_profile.reset();
+      features.straight_profile_size.reset();
     } else {
-      if (!room.features) {
-        room.features.emplace();
+      features.straight_profile = std::move(route.profile);
+      if (route.profile_width == base.profile_width && route.profile_height == base.profile_height) {
+        features.straight_profile_size.reset();
+      } else {
+        features.straight_profile_size = std::array {route.profile_width, route.profile_height};
       }
-      room.features->straight_profile = std::move(route.profile);
     }
   }
   if (room == original) {

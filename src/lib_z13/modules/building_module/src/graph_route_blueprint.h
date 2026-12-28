@@ -15,11 +15,13 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <lib_core/utils/status.h>
 #include <primitives/blueprint.h>
@@ -34,11 +36,21 @@ struct RouteClip {
   Eigen::Vector2i size = Eigen::Vector2i::Zero();
 };
 
+struct ProfileWallOptions {
+  std::span<const std::size_t> window_faces;
+  std::vector<building::primitives::Triangle>* inner_faces {};
+  std::span<const int> covered_side_planes;
+  bool keep_x_extent {};
+  bool prototype {};
+};
+
 // Profile routes use local X along the route, Y across it, and Z up.
 z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
                                building::primitives::BlueprintGridPart& part,
                                std::span<const std::size_t> window_faces = {},
                                std::vector<building::primitives::Triangle>* inner_faces = nullptr);
+z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
+                               building::primitives::BlueprintGridPart& part, ProfileWallOptions options);
 
 // The ring builder supports uniformly sampled planar closed routes.
 std::optional<Eigen::Vector3d> RouteCenter(const Route& route);

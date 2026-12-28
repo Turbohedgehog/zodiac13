@@ -316,12 +316,14 @@ void RegisterSystems(flecs::world world) {
           gui::DrawLoadingScreen(std::string(kJoinLoadingLabel));
         }
         const bool touch_screen = gui::IsTouchScreen(touch);
-        panel_windows.Draw(panels, touch_screen);
+        if (in_game) {
+          panel_windows.Draw(panels, touch_screen);
+        }
         const auto* editor = world.try_get<z13::editor::EditorView>();
         const bool editor_open = editor && editor->open;
-        const bool gameplay_ui = !paused && !console.open && editor_open;
+        const bool gameplay_ui = in_game && !paused && !console.open;
         const bool touch_available = touch && touch_layout;
-        if (gameplay_ui && touch_available && gui::DrawGraphToolClose(*touch, *touch_layout)) {
+        if (gameplay_ui && editor_open && touch_available && gui::DrawGraphToolClose(*touch, *touch_layout)) {
           panel_windows.QueueAction({.command = "editor_return", .tag = std::string(z13::editor::kEditorTagName)});
         }
         gui::DrawBuildInfo();

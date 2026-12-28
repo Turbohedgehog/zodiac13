@@ -35,18 +35,22 @@ Normal TriangleNormal(const Triangle& triangle) {
   return first.cross(second);
 }
 
-std::optional<int> ThickeningAxisOf(const Triangle& triangle) {
+std::optional<int> ThickeningAxisOf(const Triangle& triangle, bool keep_x_extent) {
   const Normal normal = TriangleNormal(triangle);
-  if (normal.isZero()) {
+  const bool parallel_to_end = keep_x_extent && normal.y() == 0 && normal.z() == 0;
+  if (normal.isZero() || parallel_to_end) {
     return std::nullopt;
+  }
+  if (keep_x_extent) {
+    return std::abs(normal.y()) >= std::abs(normal.z()) ? 1 : 2;
   }
   Eigen::Index axis = 0;
   normal.cwiseAbs().maxCoeff(&axis);
   return static_cast<int>(axis);
 }
 
-std::optional<int> MinTriangleThickness(const Triangle& triangle) {
-  const auto axis = ThickeningAxisOf(triangle);
+std::optional<int> MinTriangleThickness(const Triangle& triangle, bool keep_x_extent) {
+  const auto axis = ThickeningAxisOf(triangle, keep_x_extent);
   if (!axis) {
     return std::nullopt;
   }
@@ -56,12 +60,12 @@ std::optional<int> MinTriangleThickness(const Triangle& triangle) {
 }
 
 std::expected<z13::station::Block, std::string> TrianglePanelBlock(
-    const Triangle& triangle, int thickness, const Palette& palette) {
-  const auto axis = ThickeningAxisOf(triangle);
+    const Triangle& triangle, int thickness, const Palette& palette, bool keep_x_extent) {
+  const auto axis = ThickeningAxisOf(triangle, keep_x_extent);
   if (!axis) {
     return std::unexpected(std::string {"the triangle's corners lie on one line"});
   }
-  const int least = *MinTriangleThickness(triangle);
+  const int least = *MinTriangleThickness(triangle, keep_x_extent);
   if (thickness == 0 || std::abs(thickness) < least) {
     return std::unexpected(std::format("a wall on this triangle needs a thickness of at least {}", least));
   }
