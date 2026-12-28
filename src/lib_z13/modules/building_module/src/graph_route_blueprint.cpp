@@ -143,23 +143,28 @@ std::vector<ProfileTriangle> StitchSlices(const ProfileSlice& first, const Profi
 
 std::expected<station::Block, std::string> ProfilePanelBlock(
     const ProfileTriangle& face, int axis, int direction, int thickness,
-    const building::primitives::Palette& palette, const ProfileEnvelope& envelope) {
+    const building::primitives::Palette& palette, const std::optional<ProfileEnvelope>& envelope) {
   const int plan_x_axis = axis == 0 ? 1 : 0;
   const int plan_z_axis = axis == 2 ? 1 : 2;
-  const int minimum = axis == 1 ? envelope.minimum_y : envelope.minimum_z;
-  const int maximum = axis == 1 ? envelope.maximum_y : envelope.maximum_z;
-  const auto clamp_to_envelope = [minimum, maximum](int value) { return std::clamp(value, minimum, maximum); };
-  bool clipped = false;
+  const auto clamp_to_envelope = [&](int value) {
+    if (!envelope) {
+      return value;
+    }
+    const int minimum = axis == 1 ? envelope->minimum_y : envelope->minimum_z;
+    const int maximum = axis == 1 ? envelope->maximum_y : envelope->maximum_z;
+    return std::clamp(value, minimum, maximum);
+  };
+  bool overlap_inward = !envelope;
   for (const auto& point : face) {
     const int end = point[axis] + direction * thickness;
-    clipped |= clamp_to_envelope(end) != end;
+    overlap_inward |= clamp_to_envelope(end) != end;
   }
 
   std::array<PrismCorner, building::primitives::kTriangleCorners> corners;
   for (std::size_t i = 0; i < face.size(); ++i) {
     const auto& point = face[i];
-    // The inward cell seals the clipped face against its neighboring profile panel.
-    const int near = clipped ? clamp_to_envelope(point[axis] - direction) : point[axis];
+    // Inward overlap seals seams between panels thickened along different axes.
+    const int near = overlap_inward ? clamp_to_envelope(point[axis] - direction) : point[axis];
     const int far = clamp_to_envelope(point[axis] + direction * thickness);
     corners[i] = {.plan = {point[plan_x_axis], point[plan_z_axis]}, .from = near, .to = far};
   }
@@ -527,17 +532,18 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
     }
   }
 
-  ProfileEnvelope envelope;
+  std::optional<ProfileEnvelope> envelope;
   if (options.straight_room_transitions) {
+    envelope.emplace();
     for (const auto& entry : slices) {
       for (const auto& point : entry.second.vertices) {
-        envelope.Extend(point);
+        envelope->Extend(point);
       }
     }
-    --envelope.minimum_y;
-    ++envelope.maximum_y;
-    --envelope.minimum_z;
-    ++envelope.maximum_z;
+    --envelope->minimum_y;
+    ++envelope->maximum_y;
+    --envelope->minimum_z;
+    ++envelope->maximum_z;
   }
 
   std::vector<station::Block> panels;
@@ -552,6 +558,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
     }
     const auto& a = from->second.vertices;
     const auto& b = to->second.vertices;
+    const bool edited_section = section_at_node.contains(link.from) || section_at_node.contains(link.to);
     for (std::size_t other_index = 0; !options.prototype && other_index < link_index; ++other_index) {
       const auto& other = route.links[other_index];
       if (link.from == other.from || link.from == other.to || link.to == other.from || link.to == other.to) {
@@ -621,7 +628,9 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
       if (options.straight_room_transitions && end_transition && *axis == 1) {
         thickness += kEndTransitionOverlapCells;
       }
-      auto block = options.straight_room_transitions
+      const bool sloped = normal.cwiseAbs().sum() > std::abs(normal[*axis]);
+      const bool overlap = options.prototype && edited_section && sloped;
+      auto block = (envelope || overlap)
                        ? ProfilePanelBlock(face, *axis, direction, thickness, palette, envelope)
                        : building::primitives::TrianglePanelBlock(face, direction * thickness, palette,
                                                                   options.keep_x_extent);
