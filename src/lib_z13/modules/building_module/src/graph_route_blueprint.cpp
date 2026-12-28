@@ -479,8 +479,16 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
       needs_perimeter_stitch |= profile.size() != section.profile.size() ||
                                 ProfileAreaTwice(section.profile) * area_twice < 0.0;
       if (section.links.size() == 1) {
-        section_at_node.try_emplace(section.links.front().from, &section);
-        section_at_node.try_emplace(section.links.front().to, &section);
+        const auto& only_link = section.links.front();
+        const bool starts_at_route_end = route.links.front() == only_link &&
+                                         only_link.from == route.nodes.front().id;
+        const bool ends_at_route_end = route.links.back() == only_link && only_link.to == route.nodes.back().id;
+        if (!starts_at_route_end) {
+          section_at_node.try_emplace(only_link.from, &section);
+        }
+        if (!ends_at_route_end) {
+          section_at_node.try_emplace(only_link.to, &section);
+        }
       }
       // Leave the boundary slices on the base profile, so adjacent links meet on the same vertices.
       for (std::size_t i = 1; i < section.links.size(); ++i) {

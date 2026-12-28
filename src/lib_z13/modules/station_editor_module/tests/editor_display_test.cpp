@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <string>
 
 #include <lib_core/commands/command_registry.h>
@@ -188,7 +189,14 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   test_world_.Tick();
   const auto& initial = GraphLayer(test_world_).triangles;
   ASSERT_FALSE(initial.empty());
-  const float initial_y = initial.front().vertices.front().y();
+  const auto outer_y = [](const auto& triangles) {
+    return std::ranges::max(triangles | std::views::transform([](const auto& triangle) {
+      return std::ranges::max(triangle.vertices | std::views::transform([](const auto& vertex) {
+        return vertex.y();
+      }));
+    }));
+  };
+  const float initial_y = outer_y(initial);
   const auto& initial_panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
   const auto initial_profile = std::ranges::find(initial_panels, "station_profile", &z13::gui::Panel::id);
   ASSERT_NE(initial_profile, initial_panels.end());
@@ -216,7 +224,7 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   test_world_.Tick();
   const auto& resized = GraphLayer(test_world_).triangles;
   ASSERT_FALSE(resized.empty());
-  EXPECT_NE(resized.front().vertices.front().y(), initial_y);
+  EXPECT_GT(outer_y(resized), initial_y);
 
   constexpr std::int64_t kSelectedLinks = 2;
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_links", {{"count", rfl::Generic(kSelectedLinks)}}));
@@ -283,6 +291,17 @@ TEST_F(EditorDisplayTest, PrototypeAppliesATriangleAndRecordsOneEdit) {
   EXPECT_FALSE(RunCommand(test_world_, "editor_undo"));
   ASSERT_TRUE(RunCommand(test_world_, "editor_redo"));
   EXPECT_EQ(RunCommand(test_world_, "editor_show"), changed);
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(room)}}));
+  test_world_.Tick();
+  const auto& reopened_panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
+  const auto reopened = std::ranges::find(reopened_panels, "station_profile", &z13::gui::Panel::id);
+  ASSERT_NE(reopened, reopened_panels.end());
+  ASSERT_FALSE(reopened->tabs.empty());
+  const auto& reopened_widgets = reopened->tabs.front().widgets;
+  const auto canvas = std::ranges::find(reopened_widgets, "cross_section", &z13::gui::PanelWidget::id);
+  ASSERT_NE(canvas, reopened_widgets.end());
+  EXPECT_EQ(canvas->polygon.size(), 3u);
 }
 
 TEST_F(EditorDisplayTest, AppliesAProfileToTwoLinksAndRestoresItOnUndoAndRedo) {

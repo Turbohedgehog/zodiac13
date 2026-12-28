@@ -254,32 +254,75 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
   const bool uses_base = route.profile_width == profile.width && route.profile_height == profile.height &&
                          *route.profile == profile.profile;
   if (profile.links.empty()) {
-    if (uses_base) {
-      return {};
+    const auto whole_route = route.links.empty()
+                                 ? RouteSelection {}
+                                 : SelectRoute(route, route.links.front().from, route.links.size(), route.links);
+    const bool open_chain = !route.links.empty() && whole_route.error.empty() &&
+                            whole_route.route.links == route.links && whole_route.route.nodes.size() == route.nodes.size();
+    if (routed && open_chain) {
+      if (route.links.size() == 1 && !uses_base) {
+        return std::unexpected("a one-link route cannot change its profile while preserving both end interfaces");
+      }
+      route.profile_sections.reset();
+      if (!uses_base) {
+        route.profile_sections = std::vector {RouteProfileSection {
+            .links = route.links, .width = profile.width, .height = profile.height, .profile = profile.profile}};
+      }
+    } else {
+      if (uses_base) {
+        return {};
+      }
+      route.profile_width = profile.width;
+      route.profile_height = profile.height;
+      route.profile = profile.profile;
+      route.profile_sections.reset();
     }
-    route.profile_width = profile.width;
-    route.profile_height = profile.height;
-    route.profile = profile.profile;
-    route.profile_sections.reset();
   } else {
     const auto path = SelectRoute(route, profile.links.front().from, profile.links.size(), profile.links);
     if (!path.error.empty() || path.route.links != profile.links) {
       return std::unexpected("a profile section must follow consecutive route links");
     }
-    if (!route.profile_sections) {
-      route.profile_sections.emplace();
+    if (route.profile_sections && std::ranges::any_of(*route.profile_sections, [&](const auto& existing) {
+          return existing.width == profile.width && existing.height == profile.height &&
+                 existing.profile == profile.profile &&
+                 std::ranges::all_of(profile.links, [&](const RouteLink& link) {
+                   return std::ranges::contains(existing.links, link);
+                 });
+        })) {
+      return {};
     }
-    auto& sections = *route.profile_sections;
-    std::erase_if(sections, [&](const RouteProfileSection& section) {
-      return std::ranges::any_of(section.links, [&](const RouteLink& link) {
-        return std::ranges::contains(profile.links, link);
-      });
-    });
+    if (profile.links.size() == 1 && route.links.size() == 1 && !uses_base) {
+      return std::unexpected("a one-link section cannot change its profile while preserving both end interfaces");
+    }
+    std::vector<RouteProfileSection> sections;
+    if (route.profile_sections) {
+      for (const auto& existing : *route.profile_sections) {
+        std::vector<RouteLink> remainder;
+        const auto keep_remainder = [&]() {
+          if (!remainder.empty()) {
+            auto kept = existing;
+            kept.links = remainder;
+            sections.push_back(std::move(kept));
+          }
+          remainder.clear();
+        };
+        for (const auto& link : existing.links) {
+          if (std::ranges::contains(profile.links, link)) {
+            keep_remainder();
+          } else {
+            remainder.push_back(link);
+          }
+        }
+        keep_remainder();
+      }
+    }
     if (!uses_base) {
       sections.push_back(profile);
     }
     if (sections.empty()) {
       route.profile_sections.reset();
+    } else {
+      route.profile_sections = std::move(sections);
     }
   }
   if (routed) {
