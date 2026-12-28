@@ -133,36 +133,46 @@ TEST(GraphEditorTest, ChangesRoomRouteProfileAsOneUndoableEdit) {
   EXPECT_EQ(*editor.graph().nodes.front().features->gravity_route->profile, outline);
 }
 
-TEST(GraphEditorTest, FitsRoomDimensionsAndRouteCenterInOneUndoableEdit) {
+TEST(GraphEditorTest, ResizesProfilesIndependentlyOfRoomBoundsInOneUndoableEdit) {
   const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
   const auto schema = z13::testing::ShippedPropertySchema();
   ASSERT_TRUE(source) << source.error();
   ASSERT_TRUE(schema) << schema.error();
-  GraphEditor editor(*source, *schema);
-  const auto index = FindNode(*source, "spine-helix");
-  ASSERT_TRUE(index);
-  const auto& before = source->nodes[*index];
-  ASSERT_TRUE(before.features && before.features->gravity_route);
-  const auto& route = *before.features->gravity_route;
-  ASSERT_TRUE(route.profile);
-  constexpr int kAddedCells = 2;
-  constexpr double kAddedSize = kAddedCells * station::kCellSize;
-  const RouteProfileSection profile {.width = route.profile_width + kAddedSize,
-                                      .height = route.profile_height + kAddedSize, .profile = *route.profile};
-  const auto fitted = editor.ApplyRoomRouteProfile(before.id, profile);
-  ASSERT_TRUE(fitted) << fitted.error();
-  const auto& after = editor.graph().nodes[*index];
-  EXPECT_EQ(after.box.origin.y(), before.box.origin.y() - kAddedCells / 2);
-  EXPECT_EQ(after.box.origin.z(), before.box.origin.z());
-  EXPECT_EQ(after.box.size.y(), before.box.size.y() + kAddedCells);
-  EXPECT_EQ(HeightOf(after, *schema), HeightOf(before, *schema) + kAddedCells);
-  const auto& shifted = *after.features->gravity_route;
-  EXPECT_EQ(shifted.links, route.links);
-  EXPECT_DOUBLE_EQ(shifted.nodes.front().position[1], route.nodes.front().position[1] + kAddedSize / 2);
-  EXPECT_DOUBLE_EQ(shifted.nodes.front().position[2], route.nodes.front().position[2] + kAddedSize / 2);
-  ASSERT_TRUE(editor.Undo());
-  EXPECT_EQ(editor.graph(), *source);
-  EXPECT_FALSE(editor.CanUndo());
+
+  for (const auto* id : {"bridge", "spine-helix"}) {
+    SCOPED_TRACE(id);
+    GraphEditor editor(*source, *schema);
+    const auto index = FindNode(*source, id);
+    ASSERT_TRUE(index);
+    const auto& before = source->nodes[*index];
+    const bool routed = HasProfileRoute(before);
+    const auto route = routed ? *before.features->gravity_route : StraightRoomRoute(before, *schema);
+    ASSERT_TRUE(route.profile);
+    constexpr int kAddedCells = 2;
+    constexpr double kAddedSize = kAddedCells * station::kCellSize;
+    const RouteProfileSection profile {.width = route.profile_width + kAddedSize,
+                                       .height = route.profile_height + kAddedSize, .profile = *route.profile};
+
+    const auto applied = editor.ApplyRoomRouteProfile(before.id, profile);
+    ASSERT_TRUE(applied) << applied.error();
+    const Graph edited = editor.graph();
+    const auto& after = edited.nodes[*index];
+    EXPECT_EQ(after.box, before.box);
+    EXPECT_EQ(HeightOf(after, *schema), HeightOf(before, *schema));
+    ASSERT_EQ(HasProfileRoute(after), routed);
+    const auto resized = routed ? *after.features->gravity_route : StraightRoomRoute(after, *schema);
+    EXPECT_EQ(resized.nodes, route.nodes);
+    EXPECT_EQ(resized.links, route.links);
+    EXPECT_DOUBLE_EQ(resized.profile_width, profile.width);
+    EXPECT_DOUBLE_EQ(resized.profile_height, profile.height);
+    EXPECT_EQ(resized.profile, route.profile);
+
+    ASSERT_TRUE(editor.Undo());
+    EXPECT_EQ(editor.graph(), *source);
+    EXPECT_FALSE(editor.CanUndo());
+    ASSERT_TRUE(editor.Redo());
+    EXPECT_EQ(editor.graph(), edited);
+  }
 }
 
 TEST(GraphEditorTest, RefusesInvalidOrMissingRoomRouteProfilesWithoutHistory) {
