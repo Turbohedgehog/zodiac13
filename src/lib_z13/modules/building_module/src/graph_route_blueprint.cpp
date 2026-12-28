@@ -29,6 +29,7 @@
 #include <utility>
 
 #include <Eigen/Geometry>
+#include <Eigen/LU>
 #include <primitives/panel_prism.h>
 #include <primitives/palette.h>
 #include <primitives/wall_panel.h>
@@ -63,7 +64,6 @@ struct ProfileEnvelope {
   }
 };
 
-using ProfilePoint = std::array<double, 2>;
 using ProfileTriangle = building::primitives::Triangle;
 
 constexpr double kTolerance = 1e-6;
@@ -87,30 +87,13 @@ bool HasValidRouteProfile(const Route& route, std::size_t samples) {
          route.profile_height > 0 && route.lamp_count >= 0 && static_cast<std::size_t>(route.lamp_count) <= samples;
 }
 
-std::vector<ProfilePoint> AlignedProfile(std::span<const ProfilePoint> profile,
-                                         std::span<const ProfilePoint> reference) {
-  std::vector<ProfilePoint> aligned(profile.begin(), profile.end());
-  if (ProfileAreaTwice(aligned) * ProfileAreaTwice(reference) < 0.0) {
-    std::ranges::reverse(aligned);
-  }
-  const auto& start = reference.front();
-  const auto closest = std::ranges::min_element(aligned, {}, [&](const ProfilePoint& point) {
-    const double x = point[0] - start[0];
-    const double y = point[1] - start[1];
-    return x * x + y * y;
-  });
-  std::rotate(aligned.begin(), closest, aligned.end());
-  return aligned;
-}
-
-std::optional<std::vector<double>> PerimeterParameters(std::span<const ProfilePoint> profile, const Eigen::Vector2d& size) {
+std::optional<std::vector<double>> PerimeterParameters(std::span<const ProfileCoordinates> profile, const Eigen::Vector2d& size) {
   std::vector<double> parameters(profile.size() + 1);
   for (std::size_t i = 0; i < profile.size(); ++i) {
-    const auto& first = profile[i];
-    const auto& second = profile[(i + 1) % profile.size()];
-    const double y = (second[0] - first[0]) * size.x();
-    const double z = (second[1] - first[1]) * size.y();
-    parameters[i + 1] = parameters[i] + std::hypot(y, z);
+    const Eigen::Map<const Eigen::Vector2d> first(profile[i].data());
+    const Eigen::Map<const Eigen::Vector2d> second(profile[(i + 1) % profile.size()].data());
+    const Eigen::Vector2d edge = (second - first).cwiseProduct(size);
+    parameters[i + 1] = parameters[i] + edge.stableNorm();
   }
   const double length = parameters.back();
   if (!std::isfinite(length)) {
@@ -410,12 +393,27 @@ Eigen::Vector3d Angles(const Eigen::Matrix3d& rotation) {
 
 }  // namespace
 
-double ProfileAreaTwice(std::span<const std::array<double, 2>> profile) {
+std::vector<ProfileCoordinates> AlignProfile(std::span<const ProfileCoordinates> profile,
+                                         std::span<const ProfileCoordinates> reference) {
+  std::vector<ProfileCoordinates> aligned(profile.begin(), profile.end());
+  if (ProfileAreaTwice(aligned) * ProfileAreaTwice(reference) < 0.0) {
+    std::ranges::reverse(aligned);
+  }
+  const Eigen::Map<const Eigen::Vector2d> start(reference.front().data());
+  const auto closest = std::ranges::min_element(aligned, {}, [&](const ProfileCoordinates& point) {
+    return (Eigen::Map<const Eigen::Vector2d>(point.data()) - start).squaredNorm();
+  });
+  std::rotate(aligned.begin(), closest, aligned.end());
+  return aligned;
+}
+
+double ProfileAreaTwice(std::span<const ProfileCoordinates> profile) {
   double area = 0.0;
   for (std::size_t i = 0; i < profile.size(); ++i) {
-    const auto& a = profile[i];
-    const auto& b = profile[(i + 1) % profile.size()];
-    area += a[0] * b[1] - a[1] * b[0];
+    Eigen::Matrix2d edge;
+    edge.col(0) = Eigen::Map<const Eigen::Vector2d>(profile[i].data());
+    edge.col(1) = Eigen::Map<const Eigen::Vector2d>(profile[(i + 1) % profile.size()].data());
+    area += edge.determinant();
   }
   return area;
 }
@@ -448,7 +446,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
 
   std::unordered_map<std::string_view, const RouteProfileSection*> section_at_node;
   std::size_t vertex_count = profile.size();
-  bool different_vertex_counts = false;
+  bool needs_perimeter_stitch = false;
   if (route.profile_sections) {
     std::set<std::pair<std::string_view, std::string_view>> section_links;
     for (const auto& section : *route.profile_sections) {
@@ -473,7 +471,8 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
         }
       }
       vertex_count = std::max(vertex_count, section.profile.size());
-      different_vertex_counts |= profile.size() != section.profile.size();
+      needs_perimeter_stitch |= profile.size() != section.profile.size() ||
+                                ProfileAreaTwice(section.profile) * area_twice < 0.0;
       if (section.links.size() == 1) {
         section_at_node.try_emplace(section.links.front().from, &section);
         section_at_node.try_emplace(section.links.front().to, &section);
@@ -491,21 +490,19 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
       }
     }
   }
-  const bool straight_mismatch = options.straight_room_transitions && different_vertex_counts;
-  const bool stitch_perimeters = options.prototype && options.window_faces.empty() &&
-                                 (!options.keep_x_extent || straight_mismatch);
+  const bool stitch_perimeters = needs_perimeter_stitch && options.prototype && options.window_faces.empty();
   std::unordered_map<std::string_view, ProfileSlice> slices;
   for (std::size_t i = 0; i < route.nodes.size(); ++i) {
     const auto& node = route.nodes[i];
     const RoutePose pose = PoseOf(node);
     ProfileSlice slice {.center = pose.position};
     const auto section = section_at_node.find(node.id);
-    std::span<const ProfilePoint> outline = section == section_at_node.end() ? profile : section->second->profile;
+    std::span<const ProfileCoordinates> outline = section == section_at_node.end() ? profile : section->second->profile;
     const Eigen::Vector2d size = section == section_at_node.end()
                                     ? dimensions
                                     : Eigen::Vector2d {section->second->width, section->second->height};
-    const auto aligned = stitch_perimeters ? AlignedProfile(outline, profile) : std::vector<ProfilePoint> {};
-    const auto points = stitch_perimeters ? std::span<const ProfilePoint>(aligned) : outline;
+    const auto aligned = stitch_perimeters ? AlignProfile(outline, profile) : std::vector<ProfileCoordinates> {};
+    const auto points = stitch_perimeters ? std::span<const ProfileCoordinates>(aligned) : outline;
     slice.vertices.reserve(stitch_perimeters ? points.size() : vertex_count);
     if (stitch_perimeters) {
       auto perimeter = PerimeterParameters(points, size);

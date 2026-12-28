@@ -51,7 +51,7 @@ struct ProfileDraft {
   std::vector<z13::editor::graph::RouteLink> selected_links;
   bool complete_route_selected {};
   bool restore_selected_profile {};
-  std::vector<std::array<double, 2>> manual_profile;
+  std::vector<z13::editor::graph::ProfileCoordinates> manual_profile;
   std::string preset {kProfilePresets.front()};
   std::string apply_error;
   z13::editor::graph::ProfilePreview preview;

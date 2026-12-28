@@ -50,7 +50,7 @@ class GraphEditor {
   z13::Status SetFrameGravity(std::string_view node_id, int axis, double value);
   z13::Status SetRoomBox(std::string_view id, const RoomBox& box);
   z13::Status SetRoomRouteProfile(std::string_view id, double width, double height,
-                                  std::span<const std::array<double, 2>> outline);
+                                  std::span<const ProfileCoordinates> outline);
   z13::Status ApplyRoomRouteProfile(std::string_view id, const RouteProfileSection& profile);
   z13::Status SetNodeProperty(std::string_view id, std::string_view name, PropertyValue value);
   z13::Status AddEdge(Edge edge);

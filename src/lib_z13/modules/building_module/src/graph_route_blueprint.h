@@ -45,7 +45,9 @@ struct ProfileWallOptions {
   bool straight_room_transitions {};
 };
 
-double ProfileAreaTwice(std::span<const std::array<double, 2>> profile);
+double ProfileAreaTwice(std::span<const ProfileCoordinates> profile);
+std::vector<ProfileCoordinates> AlignProfile(std::span<const ProfileCoordinates> profile,
+                                             std::span<const ProfileCoordinates> reference);
 
 // Profile routes use local X along the route, Y across it, and Z up.
 z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,

@@ -46,11 +46,14 @@ struct RouteLink {
   bool operator==(const RouteLink&) const = default;
 };
 
+// A point serialized in the graph or editor command as [x, y].
+using ProfileCoordinates = std::array<double, 2>;
+
 struct RouteProfileSection {
   std::vector<RouteLink> links;
   double width {};
   double height {};
-  std::vector<std::array<double, 2>> profile;
+  std::vector<ProfileCoordinates> profile;
 
   bool operator==(const RouteProfileSection&) const = default;
 };
@@ -62,7 +65,7 @@ struct Route {
   std::vector<RouteLink> links;
   double profile_width {};
   double profile_height {};
-  std::optional<std::vector<std::array<double, 2>>> profile;
+  std::optional<std::vector<ProfileCoordinates>> profile;
   int lamp_count {};
   std::optional<std::vector<RouteProfileSection>> profile_sections;
 

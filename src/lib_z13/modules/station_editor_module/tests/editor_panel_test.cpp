@@ -66,7 +66,7 @@ TEST_F(EditorPanelTest, TheOpenWindowIsAPanelWithARowForEachRoomAndEdge) {
   const z13::gui::Panel& panel = EditorPanel(test_world_);
 
   EXPECT_TRUE(panel.open);
-  EXPECT_EQ(panel.on_close.command, "editor_window");
+  EXPECT_EQ(panel.on_close.command, "editor_return");
   ASSERT_EQ(panel.tabs.size(), 3u);
   EXPECT_EQ(panel.tabs[0].label, "Overview");
   EXPECT_EQ(panel.tabs[1].label, "Rooms");

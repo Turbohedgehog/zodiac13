@@ -26,6 +26,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <primitives/blueprint.h>
@@ -49,22 +50,39 @@ namespace z13::building {
 namespace {
 
 using z13::building::primitives::WallGeometry;
+using z13::editor::graph::ProfileCoordinates;
 using z13::station::WallAxis;
 
 constexpr int kFloorStick = 1;
 constexpr int kBandWidth = 4;
 constexpr int kProfileEndTransitionCells = 2;
 
-std::set<std::array<int, 2>> ProfileSliceAt(const z13::editor::graph::ProfileRoomSurfaces& surfaces, int x) {
-  std::set<std::array<int, 2>> slice;
+struct ProfileCellOrder {
+  bool operator()(const Eigen::Vector2i& a, const Eigen::Vector2i& b) const {
+    return a.x() == b.x() ? a.y() < b.y() : a.x() < b.x();
+  }
+};
+
+std::set<Eigen::Vector2i, ProfileCellOrder> ProfileSliceAt(const z13::editor::graph::ProfileRoomSurfaces& surfaces, int x) {
+  std::set<Eigen::Vector2i, ProfileCellOrder> slice;
   for (const auto& face : surfaces.walls) {
     for (const auto& point : face) {
       if (point.x() == x) {
-        slice.insert({point.y(), point.z()});
+        slice.emplace(point.y(), point.z());
       }
     }
   }
   return slice;
+}
+
+auto WallsWithOpenings(const primitives::BlueprintGridPart& part) {
+  std::vector<std::pair<WallGeometry, std::vector<station::WallOpening>>> walls;
+  for (std::size_t index = 0; index < part.walls.size(); ++index) {
+    if (!part.openings[index].empty()) {
+      walls.emplace_back(part.walls[index], part.openings[index]);
+    }
+  }
+  return walls;
 }
 
 // Two horizontal bands one after another, meeting at (20, 0) at 45 degrees.
@@ -104,7 +122,7 @@ TEST(BlueprintWallsTest, ProfileWallsFollowTwoLinksAndRejectACollapsedLinkAtomic
       .profile_width = kWidth,
       .profile_height = kWidth,
   };
-  route.profile = std::vector<std::array<double, 2>> {{-kChamfer, -kHalf}, {kChamfer, -kHalf}, {kHalf, -kChamfer}, {kHalf, kChamfer},
+  route.profile = std::vector<ProfileCoordinates> {{-kChamfer, -kHalf}, {kChamfer, -kHalf}, {kHalf, -kChamfer}, {kHalf, kChamfer},
                    {kChamfer, kHalf}, {-kChamfer, kHalf}, {-kHalf, kChamfer}, {-kHalf, -kChamfer}};
   const auto palette = z13::testing::ShippedPalette();
   ASSERT_TRUE(palette) << palette.error();
@@ -129,13 +147,13 @@ TEST(BlueprintWallsTest, ProfileWallsBuildConcaveOutlinesAndRejectCrossingLinks)
       .links = {{.from = "start", .to = "end"}},
       .profile_width = 4.0,
       .profile_height = 4.0,
-      .profile = std::vector<std::array<double, 2>> {
+      .profile = std::vector<ProfileCoordinates> {
           {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {0.0, 0.0}, {-0.5, 0.5}}};
   primitives::BlueprintGridPart part;
   ASSERT_TRUE(graph::AppendProfileWalls(route, *palette, part));
   ASSERT_EQ(part.blocks.size(), 2 * route.profile->size());
 
-  route.profile = std::vector<std::array<double, 2>> {
+  route.profile = std::vector<ProfileCoordinates> {
       {-0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}, {0.5, -0.5}, {0.0, -0.25}};
   EXPECT_FALSE(graph::AppendProfileWalls(route, *palette, part));
   EXPECT_EQ(part.blocks.size(), 2 * route.profile->size());
@@ -148,7 +166,7 @@ TEST(BlueprintWallsTest, ProfileWallsBuildConcaveOutlinesAndRejectCrossingLinks)
       .links = {{.from = "west", .to = "east"}, {.from = "south", .to = "north"}},
       .profile_width = 4.0,
       .profile_height = 4.0,
-      .profile = std::vector<std::array<double, 2>> {
+      .profile = std::vector<ProfileCoordinates> {
           {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}};
   primitives::BlueprintGridPart crossing_part;
   const auto crossing = graph::AppendProfileWalls(crossing_route, *palette, crossing_part);
@@ -170,7 +188,7 @@ TEST(BlueprintWallsTest, ProfileWallsRejectCrossingSurfacesWithSeparatedCenterli
       .links = {{.from = "west", .to = "east"}, {.from = "south", .to = "north"}},
       .profile_width = 4.0,
       .profile_height = 4.0,
-      .profile = std::vector<std::array<double, 2>> {
+      .profile = std::vector<ProfileCoordinates> {
           {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}};
   primitives::BlueprintGridPart part;
   const auto crossing = graph::AppendProfileWalls(route, *palette, part);
@@ -195,7 +213,7 @@ TEST(BlueprintWallsTest, ProfileWallsRejectCoplanarOverlapButAllowSharedSeams) {
       .links = {{.from = "start", .to = "joint"}, {.from = "joint", .to = "end"}},
       .profile_width = 4.0,
       .profile_height = 4.0,
-      .profile = std::vector<std::array<double, 2>> {
+      .profile = std::vector<ProfileCoordinates> {
           {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}};
   primitives::BlueprintGridPart part;
   const auto overlap = graph::AppendProfileWalls(route, *palette, part);
@@ -223,7 +241,7 @@ TEST(BlueprintWallsTest, ProfileWallsRejectTransverseContactAlongAnUnsharedEdge)
       .links = {{.from = "west", .to = "east"}, {.from = "south", .to = "end"}},
       .profile_width = 4.0,
       .profile_height = 4.0,
-      .profile = std::vector<std::array<double, 2>> {
+      .profile = std::vector<ProfileCoordinates> {
           {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}};
   primitives::BlueprintGridPart part;
   const auto overlap = graph::AppendProfileWalls(route, *palette, part);
@@ -338,7 +356,7 @@ TEST(BlueprintWallsTest, ConcaveCommandCeilingKeepsTheSharedDoors) {
   constexpr int kNotchHalfWidthCells = 6;
   const double right = kHalf - kNotchHalfWidthCells * width_step;
   const double left = -right;
-  using Point = std::array<double, 2>;
+  using Point = ProfileCoordinates;
   if (!room.features) {
     room.features.emplace();
   }
@@ -352,8 +370,7 @@ TEST(BlueprintWallsTest, ConcaveCommandCeilingKeepsTheSharedDoors) {
   EXPECT_FALSE(preview->walls.empty());
   const auto rebuilt = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
   ASSERT_TRUE(rebuilt) << rebuilt.error();
-  EXPECT_EQ(rebuilt->walls, baseline->walls);
-  EXPECT_EQ(rebuilt->openings, baseline->openings);
+  EXPECT_EQ(WallsWithOpenings(*rebuilt), WallsWithOpenings(*baseline));
 }
 
 TEST(BlueprintWallsTest, SlopedCommandWallKeepsTheHalDoor) {
@@ -386,8 +403,7 @@ TEST(BlueprintWallsTest, SlopedCommandWallKeepsTheHalDoor) {
   const auto rebuilt = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
   ASSERT_TRUE(rebuilt) << rebuilt.error();
   EXPECT_NE(rebuilt->blocks, baseline->blocks);
-  EXPECT_EQ(rebuilt->walls, baseline->walls);
-  EXPECT_EQ(rebuilt->openings, baseline->openings);
+  EXPECT_EQ(WallsWithOpenings(*rebuilt), WallsWithOpenings(*baseline));
 
   const int end_x = room.box.origin.x() + 1;
   EXPECT_EQ(ProfileSliceAt(*preview, end_x), ProfileSliceAt(*baseline_preview, end_x));
@@ -414,7 +430,7 @@ TEST(BlueprintWallsTest, StraightProfileEndTransitionsSupportTriangleAndClockwis
   if (!room.features) {
     room.features.emplace();
   }
-  const std::vector<std::vector<std::array<double, 2>>> outlines {
+  const std::vector<std::vector<ProfileCoordinates>> outlines {
       {{-0.5, -0.5}, {0.5, -0.5}, {0.0, 0.5}},
       {{-0.5, -0.35}, {-0.5, 0.35}, {-0.35, 0.5}, {0.35, 0.5}, {0.5, 0.35},
        {0.5, -0.35}, {0.35, -0.5}, {-0.35, -0.5}}};
@@ -422,9 +438,9 @@ TEST(BlueprintWallsTest, StraightProfileEndTransitionsSupportTriangleAndClockwis
   const auto rectangular_end = ProfileSliceAt(*baseline_preview, end_x);
   ASSERT_FALSE(rectangular_end.empty());
   const auto [min_y_point, max_y_point] =
-      std::ranges::minmax(rectangular_end, {}, [](const auto& point) { return point[0]; });
+      std::ranges::minmax(rectangular_end, {}, [](const Eigen::Vector2i& point) { return point.x(); });
   const auto [min_z_point, max_z_point] =
-      std::ranges::minmax(rectangular_end, {}, [](const auto& point) { return point[1]; });
+      std::ranges::minmax(rectangular_end, {}, [](const Eigen::Vector2i& point) { return point.y(); });
   for (const auto& outline : outlines) {
     room.features->straight_profile = outline;
     const auto preview = graph::BuildProfileRoomPreview(context, *palette);
@@ -432,8 +448,9 @@ TEST(BlueprintWallsTest, StraightProfileEndTransitionsSupportTriangleAndClockwis
     const auto endpoint = ProfileSliceAt(*preview, end_x);
     EXPECT_TRUE(std::ranges::all_of(rectangular_end, [&](const auto& point) { return endpoint.contains(point); }));
     EXPECT_TRUE(std::ranges::all_of(endpoint, [&](const auto& point) {
-      return point[0] == min_y_point[0] || point[0] == max_y_point[0] || point[1] == min_z_point[1] ||
-             point[1] == max_z_point[1];
+      const bool on_side = point.x() == min_y_point.x() || point.x() == max_y_point.x();
+      const bool on_deck = point.y() == min_z_point.y() || point.y() == max_z_point.y();
+      return on_side || on_deck;
     }));
     EXPECT_NE(ProfileSliceAt(*preview, end_x + kProfileEndTransitionCells),
               ProfileSliceAt(*baseline_preview, end_x + kProfileEndTransitionCells));
@@ -532,7 +549,7 @@ TEST(BlueprintWallsTest, AProfileReplacesPlainSideWallsAndRetainsWindowWalls) {
   const BuildingTuning tuning;
   auto before = graph::BuildGraphBlueprint(*source, *schema, *palette, tuning.max_block_cells);
   ASSERT_TRUE(before) << before.error();
-  bridge.features->straight_profile = std::vector<std::array<double, 2>> {
+  bridge.features->straight_profile = std::vector<ProfileCoordinates> {
       {-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {0.0, 0.5}, {-0.5, 0.0}};
   auto after = graph::BuildGraphBlueprint(*source, *schema, *palette, tuning.max_block_cells);
   ASSERT_TRUE(after) << after.error();
@@ -562,7 +579,7 @@ TEST(BlueprintWallsTest, BridgeProfileTransitionsKeepTheRoomSealed) {
   ASSERT_TRUE(schema) << schema.error();
   ASSERT_TRUE(palette) << palette.error();
 
-  const std::vector<std::vector<std::array<double, 2>>> profiles {
+  const std::vector<std::vector<ProfileCoordinates>> profiles {
       {{-0.5, -0.5}, {0.375494, -0.318182}, {0.5, 0.5}, {-0.5, 0.5}},
       {{-0.5, -0.5}, {0.5, -0.495868}, {0.5, 0.5}, {-0.003234, 0.5}, {-0.496137, 0.014463}},
       {{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {0.025692, 0.5}, {-0.5, 0.018595}},
@@ -672,11 +689,11 @@ TEST(BlueprintWallsTest, ProfileSectionChangesInteriorSliceAndKeepsBothBoundaryS
   ASSERT_TRUE(adjusted) << adjusted.error();
   const auto slice_at = [&](const graph::ProfileRoomSurfaces& surfaces, std::size_t node) {
     const long x = room.box.origin.x() + std::lround(route.nodes[node].position[0] / station::kCellSize);
-    std::set<std::array<int, 2>> slice;
+    std::set<Eigen::Vector2i, ProfileCellOrder> slice;
     for (const auto& face : surfaces.walls) {
       for (const auto& point : face) {
         if (point.x() == x) {
-          slice.insert({point.y(), point.z()});
+          slice.emplace(point.y(), point.z());
         }
       }
     }
@@ -710,7 +727,7 @@ TEST(BlueprintWallsTest, ProfileSectionStitchesDifferentVertexCountsAndWinding) 
   const auto baseline = append_faces(route);
   ASSERT_TRUE(baseline.first) << baseline.first.error();
 
-  std::vector<std::array<double, 2>> triangle {
+  std::vector<ProfileCoordinates> triangle {
       {-0.5, -0.5}, {0.5, -0.5}, {0.0, 0.5}};
   route.profile_sections = std::vector {graph::RouteProfileSection {
       .links = {route.links[1], route.links[2]}, .width = route.profile_width, .height = route.profile_height,

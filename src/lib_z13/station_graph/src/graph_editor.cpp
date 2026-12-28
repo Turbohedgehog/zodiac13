@@ -209,7 +209,7 @@ z13::Status GraphEditor::SetRoomBox(std::string_view id, const RoomBox& box) {
 }
 
 z13::Status GraphEditor::SetRoomRouteProfile(std::string_view id, double width, double height,
-                                             std::span<const std::array<double, 2>> outline) {
+                                             std::span<const ProfileCoordinates> outline) {
   if (!std::isfinite(width) || width <= 0 || !std::isfinite(height) || height <= 0 ||
       !IsNormalizedRouteProfile(outline)) {
     return std::unexpected("route profile needs positive finite dimensions and a normalized simple outline");
@@ -223,7 +223,7 @@ z13::Status GraphEditor::SetRoomRouteProfile(std::string_view id, double width, 
     return std::unexpected(std::format("room '{}' has no profiled gravity route", id));
   }
   const Route& route = *room.features->gravity_route;
-  const std::vector<std::array<double, 2>> profile(outline.begin(), outline.end());
+  const std::vector<ProfileCoordinates> profile(outline.begin(), outline.end());
   if (route.profile_width == width && route.profile_height == height && *route.profile == profile) {
     return {};
   }

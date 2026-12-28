@@ -123,15 +123,17 @@ Route StraightRoomRoute(const Node& node, const PropertySchema& schema) {
   const double z = cell + height / 2.;
   const std::string start = node.id + "-start";
   const std::string end = node.id + "-end";
-  using Point = std::array<double, 2>;
+  using Point = ProfileCoordinates;
   const std::vector rectangle {Point {-0.5, -0.5}, Point {0.5, -0.5}, Point {0.5, 0.5}, Point {-0.5, 0.5}};
   const auto& outline = node.features && node.features->straight_profile ? *node.features->straight_profile : rectangle;
-  const auto size = node.features && node.features->straight_profile_size
-                        ? *node.features->straight_profile_size : Point {width, height};
+  Eigen::Vector2d size {width, height};
+  if (node.features && node.features->straight_profile_size) {
+    size = Eigen::Map<const Eigen::Vector2d>(node.features->straight_profile_size->data());
+  }
   return {.id = node.id, .name = node.name,
           .nodes = {{.id = start, .position = {cell, y, z}},
                     {.id = end, .position = {(node.box.size.x() - 1) * cell, y, z}}},
-          .links = {{.from = start, .to = end}}, .profile_width = size[0], .profile_height = size[1], .profile = outline};
+          .links = {{.from = start, .to = end}}, .profile_width = size.x(), .profile_height = size.y(), .profile = outline};
 }
 
 CellBox CellsOfRoom(const Node& node, const PropertySchema& schema) {

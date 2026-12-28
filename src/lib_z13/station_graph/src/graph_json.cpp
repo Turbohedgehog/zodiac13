@@ -23,6 +23,7 @@
 #include <set>
 #include <vector>
 
+#include <Eigen/Core>
 #include <rfl.hpp>
 #include <rfl/json.hpp>
 
@@ -100,13 +101,16 @@ bool IsFinite(double value) {
 
 constexpr double kProfileTolerance = 1e-12;
 
-double Cross(const std::array<double, 2>& a, const std::array<double, 2>& b,
-             const std::array<double, 2>& c) {
-  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+double Cross(const ProfileCoordinates& a, const ProfileCoordinates& b,
+             const ProfileCoordinates& c) {
+  const Eigen::Map<const Eigen::Vector2d> origin(a.data());
+  const Eigen::Vector2d ab = Eigen::Map<const Eigen::Vector2d>(b.data()) - origin;
+  const Eigen::Vector2d ac = Eigen::Map<const Eigen::Vector2d>(c.data()) - origin;
+  return ab.x() * ac.y() - ab.y() * ac.x();
 }
 
-bool OnSegment(const std::array<double, 2>& a, const std::array<double, 2>& b,
-               const std::array<double, 2>& point) {
+bool OnSegment(const ProfileCoordinates& a, const ProfileCoordinates& b,
+               const ProfileCoordinates& point) {
   return std::abs(Cross(a, b, point)) <= kProfileTolerance &&
          point[0] >= std::min(a[0], b[0]) - kProfileTolerance &&
          point[0] <= std::max(a[0], b[0]) + kProfileTolerance &&
@@ -114,8 +118,8 @@ bool OnSegment(const std::array<double, 2>& a, const std::array<double, 2>& b,
          point[1] <= std::max(a[1], b[1]) + kProfileTolerance;
 }
 
-bool SegmentsIntersect(const std::array<double, 2>& a, const std::array<double, 2>& b,
-                       const std::array<double, 2>& c, const std::array<double, 2>& d) {
+bool SegmentsIntersect(const ProfileCoordinates& a, const ProfileCoordinates& b,
+                       const ProfileCoordinates& c, const ProfileCoordinates& d) {
   const double ab_c = Cross(a, b, c);
   const double ab_d = Cross(a, b, d);
   const double cd_a = Cross(c, d, a);
@@ -132,13 +136,13 @@ bool SegmentsIntersect(const std::array<double, 2>& a, const std::array<double, 
          (std::abs(cd_b) <= kProfileTolerance && OnSegment(c, d, b));
 }
 
-bool CheckRoomProfile(std::span<const std::array<double, 2>> profile) {
+bool CheckRoomProfile(std::span<const ProfileCoordinates> profile) {
   return profile.size() >= 3 && std::ranges::all_of(profile, [](const auto& point) {
     return std::ranges::all_of(point, IsFinite);
   });
 }
 
-bool CheckProfile(std::span<const std::array<double, 2>> profile) {
+bool CheckProfile(std::span<const ProfileCoordinates> profile) {
   if (profile.size() < 3 ||
       !std::ranges::all_of(profile, [](const auto& point) {
         return std::ranges::all_of(point, IsFinite) && point[0] >= -0.5 - kProfileTolerance &&
@@ -160,24 +164,21 @@ bool CheckProfile(std::span<const std::array<double, 2>> profile) {
     max_x = std::max(max_x, point[0]);
     min_y = std::min(min_y, point[1]);
     max_y = std::max(max_y, point[1]);
-    const double dx = next[0] - point[0];
-    const double dy = next[1] - point[1];
-    if (dx * dx + dy * dy <= kProfileTolerance * kProfileTolerance) {
+    const Eigen::Map<const Eigen::Vector2d> current(point.data());
+    const Eigen::Vector2d edge = Eigen::Map<const Eigen::Vector2d>(next.data()) - current;
+    if (edge.squaredNorm() <= kProfileTolerance * kProfileTolerance) {
       return false;
     }
     const auto& previous = profile[(i + profile.size() - 1) % profile.size()];
-    const double previous_dx = previous[0] - point[0];
-    const double previous_dy = previous[1] - point[1];
+    const Eigen::Vector2d previous_edge = Eigen::Map<const Eigen::Vector2d>(previous.data()) - current;
     if (std::abs(Cross(previous, point, next)) <= kProfileTolerance &&
-        previous_dx * dx + previous_dy * dy > kProfileTolerance) {
+        previous_edge.dot(edge) > kProfileTolerance) {
       return false;
     }
     twice_area += point[0] * next[1] - point[1] * next[0];
     for (std::size_t j = i + 1; j < profile.size(); ++j) {
-      const double duplicate_dx = point[0] - profile[j][0];
-      const double duplicate_dy = point[1] - profile[j][1];
-      if (duplicate_dx * duplicate_dx + duplicate_dy * duplicate_dy <=
-          kProfileTolerance * kProfileTolerance) {
+      const Eigen::Map<const Eigen::Vector2d> candidate(profile[j].data());
+      if ((current - candidate).squaredNorm() <= kProfileTolerance * kProfileTolerance) {
         return false;
       }
     }
@@ -350,7 +351,7 @@ z13::Status Validate(const Graph& graph, const PropertySchema& schema) {
 
 }  // namespace
 
-bool IsNormalizedRouteProfile(std::span<const std::array<double, 2>> profile) { return CheckProfile(profile); }
+bool IsNormalizedRouteProfile(std::span<const ProfileCoordinates> profile) { return CheckProfile(profile); }
 
 z13::Status ValidateGraph(const Graph& graph, const PropertySchema& schema) { return Validate(graph, schema); }
 

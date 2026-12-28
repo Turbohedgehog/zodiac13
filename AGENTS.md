@@ -49,7 +49,7 @@ Follow the [Google C++ Style Guide](https://google.github.io/styleguide/cppguide
 - Before writing a utility or helper, search the repository for an existing implementation, starting with the relevant module and shared utilities such as `lib_core/utils`. Reuse an existing function if its behavior matches, including edge cases. If the repository has no suitable function, check the standard library and dependencies already in use before writing one.
 - Return `std::expected` or `z13::Status` for failures and `std::optional` for absence. Let the system, observer or launcher log a failure once.
 - Branch on typed error codes, enums, or structured error data. Never compare diagnostic message text to decide control flow.
-- Use Eigen for vectors and related scalar fields. Measure hot-loop exceptions and explain them in the code. Use named enum values, shared field types and named map keys.
+- Use Eigen for vectors and related scalar fields. Use `std::array` for fixed-size collections and serialized coordinate tuples. Convert coordinate tuples to Eigen for vector calculations. Measure hot-loop exceptions and explain them in the code. Use named enum values, shared field types and named map keys.
 - Use named constants for paths, tolerances and other meaningful values. Reuse the owner's constants and shipped-asset helpers in tests. Put behavior tuning in validated settings and synchronize it with clients.
 - Guard unsafe divisors at the operation and use a named tolerance for computed values near zero. Use `constexpr std::string_view` for string constants and follow the reference's lifetime and termination rules at C API boundaries.
 

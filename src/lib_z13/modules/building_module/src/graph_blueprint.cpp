@@ -89,26 +89,6 @@ struct ProfiledRoom {
   std::vector<int> covered_side_planes;
 };
 
-using ProfilePoint = std::array<double, 2>;
-
-std::vector<ProfilePoint> AlignedRectangle(std::span<const ProfilePoint> corners,
-                                           std::span<const ProfilePoint> reference) {
-  std::vector<ProfilePoint> result(corners.begin(), corners.end());
-  const bool clockwise = ProfileAreaTwice(reference) < 0.0;
-  if (clockwise) {
-    std::ranges::reverse(result);
-  }
-
-  const auto& reference_first = reference.front();
-  const auto closest = std::ranges::min_element(result, {}, [&](const ProfilePoint& point) {
-    const double x = point[0] - reference_first[0];
-    const double y = point[1] - reference_first[1];
-    return x * x + y * y;
-  });
-  std::rotate(result.begin(), closest, result.end());
-  return result;
-}
-
 bool Contains(Span outer, Span inner) {
   return outer.low <= inner.low && outer.high >= inner.high;
 }
@@ -306,7 +286,7 @@ Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& sch
   }
   const Route rectangular_route = StraightRoomRoute(rectangular_room, schema);
   const auto& rectangle = *rectangular_route.profile;
-  route.profile = edited_outline.size() == rectangle.size() ? AlignedRectangle(rectangle, edited_outline) : rectangle;
+  route.profile = edited_outline.size() == rectangle.size() ? AlignProfile(rectangle, edited_outline) : rectangle;
   route.profile_width = rectangular_route.profile_width;
   route.profile_height = rectangular_route.profile_height;
   route.profile_sections = std::vector {RouteProfileSection {

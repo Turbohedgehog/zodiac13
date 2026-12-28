@@ -141,7 +141,7 @@ struct ProfileDraftInfo {
   std::string start;
   int link_count {};
   std::vector<graph::RouteLink> choices;
-  std::vector<std::array<double, 2>> vertices;
+  std::vector<graph::ProfileCoordinates> vertices;
   double width_m {};
   double height_m {};
   std::string preview_error;
@@ -161,7 +161,7 @@ struct EditorProfileSetCommand {
                                "coordinates. Optional width_m and height_m override dimensions in meters. "
                                "Updates the preview without applying the draft.",
                                Tags<kDebugTag, kEditorTag>>;
-  std::vector<std::array<double, 2>> vertices;
+  std::vector<graph::ProfileCoordinates> vertices;
   std::optional<double> width_m;
   std::optional<double> height_m;
 };
@@ -655,7 +655,7 @@ z13::Status SetProfileBranch(ProfileDraft& draft, const EditorProfileBranchComma
 }
 
 z13::Status SetProfilePreset(ProfileDraft& draft, const EditorProfilePresetCommand& command) {
-  using Point = std::array<double, 2>;
+  using Point = graph::ProfileCoordinates;
   constexpr double kHalfExtent = 0.5;
   constexpr double kChamfer = 0.25;
   const auto selected = std::ranges::find(kProfilePresets, command.preset);
