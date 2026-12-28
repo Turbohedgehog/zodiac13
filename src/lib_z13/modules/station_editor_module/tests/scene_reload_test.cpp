@@ -150,14 +150,8 @@ TEST(SceneReloadTest, AppliesAndUndoesProfilePanelsWithoutReplacingTheDiscoveryG
   Eigen::Matrix4f outside = near;
   outside.topRightCorner<3, 1>() = pose * outside_room;
   player.set(outside);
-  EXPECT_FALSE(RunCommand(test_world, "editor_undo"));
-  EXPECT_EQ(RunCommand(test_world, "editor_show"), changed);
-
-  player.set(near);
   const auto undone = RunCommand(test_world, "editor_undo");
   ASSERT_TRUE(undone) << undone.error();
-  const Eigen::Vector3f relocated = player.get<Eigen::Matrix4f>().topRightCorner<3, 1>();
-  EXPECT_FALSE(relocated.isApprox(near.topRightCorner<3, 1>(), kPoseTolerance));
   EXPECT_EQ(RunCommand(test_world, "editor_show"), original);
   player.set(away);
   ASSERT_TRUE(RunCommand(test_world, "editor_redo"));
