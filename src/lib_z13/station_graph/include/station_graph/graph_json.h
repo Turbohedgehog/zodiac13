@@ -29,7 +29,7 @@
 
 namespace z13::editor::graph {
 
-bool IsNormalizedRouteProfile(std::span<const std::array<double, 2>> profile);
+bool IsNormalizedRouteProfile(std::span<const ProfileCoordinates> profile);
 z13::Status ValidateGraph(const Graph& graph, const PropertySchema& schema);
 
 // The graph file (assets/station/graph/<name>.json); a file of another version or with a field out of shape is an error.

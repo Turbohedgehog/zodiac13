@@ -29,6 +29,7 @@
 #include <utility>
 
 #include <Eigen/Geometry>
+#include <Eigen/LU>
 #include <primitives/panel_prism.h>
 #include <primitives/palette.h>
 #include <primitives/wall_panel.h>
@@ -46,11 +47,29 @@ using Polygon = std::vector<Point>;
 struct ProfileSlice {
   Eigen::Vector3d center {Eigen::Vector3d::Zero()};
   std::vector<Eigen::Vector3i> vertices;
+  std::vector<double> perimeter;
 };
+
+struct ProfileEnvelope {
+  int minimum_y {std::numeric_limits<int>::max()};
+  int maximum_y {std::numeric_limits<int>::min()};
+  int minimum_z {std::numeric_limits<int>::max()};
+  int maximum_z {std::numeric_limits<int>::min()};
+
+  void Extend(const Eigen::Vector3i& point) {
+    minimum_y = std::min(minimum_y, point.y());
+    maximum_y = std::max(maximum_y, point.y());
+    minimum_z = std::min(minimum_z, point.z());
+    maximum_z = std::max(maximum_z, point.z());
+  }
+};
+
+using ProfileTriangle = building::primitives::Triangle;
 
 constexpr double kTolerance = 1e-6;
 constexpr double kRouteLinkCrossingTolerance = 1e-6;
 constexpr double kSurfaceDistanceTolerance = 1e-6;  // Grid cells.
+constexpr int kEndTransitionOverlapCells = 1;
 constexpr int kShellCells = 2;
 constexpr int kPlateCells = 1;
 constexpr std::size_t kMinClosedRouteNodes = 3;
@@ -68,14 +87,89 @@ bool HasValidRouteProfile(const Route& route, std::size_t samples) {
          route.profile_height > 0 && route.lamp_count >= 0 && static_cast<std::size_t>(route.lamp_count) <= samples;
 }
 
-double ProfileAreaTwice(std::span<const std::array<double, 2>> profile) {
-  double area = 0.0;
+std::optional<std::vector<double>> PerimeterParameters(std::span<const ProfileCoordinates> profile, const Eigen::Vector2d& size) {
+  std::vector<double> parameters(profile.size() + 1);
   for (std::size_t i = 0; i < profile.size(); ++i) {
-    const auto& a = profile[i];
-    const auto& b = profile[(i + 1) % profile.size()];
-    area += a[0] * b[1] - a[1] * b[0];
+    const Eigen::Map<const Eigen::Vector2d> first(profile[i].data());
+    const Eigen::Map<const Eigen::Vector2d> second(profile[(i + 1) % profile.size()].data());
+    const Eigen::Vector2d edge = (second - first).cwiseProduct(size);
+    parameters[i + 1] = parameters[i] + edge.stableNorm();
   }
-  return area;
+  const double length = parameters.back();
+  if (!std::isfinite(length)) {
+    return std::nullopt;
+  }
+  if (length > 0.0) {
+    for (double& parameter : parameters) {
+      parameter /= length;
+    }
+  }
+  return parameters;
+}
+
+std::vector<ProfileTriangle> StitchSlices(const ProfileSlice& first, const ProfileSlice& second) {
+  std::vector<ProfileTriangle> triangles;
+  triangles.reserve(first.vertices.size() + second.vertices.size());
+  std::size_t first_vertex = 1;
+  std::size_t second_vertex = 1;
+  while (first_vertex < first.perimeter.size() || second_vertex < second.perimeter.size()) {
+    const double first_next = first_vertex < first.perimeter.size()
+                                  ? first.perimeter[first_vertex]
+                                  : std::numeric_limits<double>::infinity();
+    const double second_next = second_vertex < second.perimeter.size()
+                                   ? second.perimeter[second_vertex]
+                                   : std::numeric_limits<double>::infinity();
+    const Eigen::Vector3i prior_first = first.vertices[(first_vertex - 1) % first.vertices.size()];
+    const Eigen::Vector3i prior_second = second.vertices[(second_vertex - 1) % second.vertices.size()];
+    if (first_next + kTolerance < second_next) {
+      const Eigen::Vector3i next_first = first.vertices[first_vertex % first.vertices.size()];
+      triangles.push_back({prior_first, next_first, prior_second});
+      ++first_vertex;
+    } else if (second_next + kTolerance < first_next) {
+      const Eigen::Vector3i next_second = second.vertices[second_vertex % second.vertices.size()];
+      triangles.push_back({prior_first, next_second, prior_second});
+      ++second_vertex;
+    } else {
+      const Eigen::Vector3i next_first = first.vertices[first_vertex % first.vertices.size()];
+      const Eigen::Vector3i next_second = second.vertices[second_vertex % second.vertices.size()];
+      triangles.push_back({prior_first, next_first, next_second});
+      triangles.push_back({prior_first, next_second, prior_second});
+      ++first_vertex;
+      ++second_vertex;
+    }
+  }
+  return triangles;
+}
+
+std::expected<station::Block, std::string> ProfilePanelBlock(
+    const ProfileTriangle& face, int axis, int direction, int thickness,
+    const building::primitives::Palette& palette, const std::optional<ProfileEnvelope>& envelope) {
+  const int plan_x_axis = axis == 0 ? 1 : 0;
+  const int plan_z_axis = axis == 2 ? 1 : 2;
+  const auto clamp_to_envelope = [&](int value) {
+    if (!envelope) {
+      return value;
+    }
+    const int minimum = axis == 1 ? envelope->minimum_y : envelope->minimum_z;
+    const int maximum = axis == 1 ? envelope->maximum_y : envelope->maximum_z;
+    return std::clamp(value, minimum, maximum);
+  };
+  bool overlap_inward = !envelope;
+  for (const auto& point : face) {
+    const int end = point[axis] + direction * thickness;
+    overlap_inward |= clamp_to_envelope(end) != end;
+  }
+
+  std::array<PrismCorner, building::primitives::kTriangleCorners> corners;
+  for (std::size_t i = 0; i < face.size(); ++i) {
+    const auto& point = face[i];
+    // Inward overlap seals seams between panels thickened along different axes.
+    const int near = overlap_inward ? clamp_to_envelope(point[axis] - direction) : point[axis];
+    const int far = clamp_to_envelope(point[axis] + direction * thickness);
+    corners[i] = {.plan = {point[plan_x_axis], point[plan_z_axis]}, .from = near, .to = far};
+  }
+  const PrismFrame frame {.x_axis = plan_x_axis, .y_axis = axis, .z_axis = plan_z_axis};
+  return building::primitives::PrismBlock(frame, corners, palette);
 }
 
 bool CrossesAtInterior(const Eigen::Vector3d& a, const Eigen::Vector3d& b, const Eigen::Vector3d& c,
@@ -304,6 +398,31 @@ Eigen::Vector3d Angles(const Eigen::Matrix3d& rotation) {
 
 }  // namespace
 
+std::vector<ProfileCoordinates> AlignProfile(std::span<const ProfileCoordinates> profile,
+                                         std::span<const ProfileCoordinates> reference) {
+  std::vector<ProfileCoordinates> aligned(profile.begin(), profile.end());
+  if (ProfileAreaTwice(aligned) * ProfileAreaTwice(reference) < 0.0) {
+    std::ranges::reverse(aligned);
+  }
+  const Eigen::Map<const Eigen::Vector2d> start(reference.front().data());
+  const auto closest = std::ranges::min_element(aligned, {}, [&](const ProfileCoordinates& point) {
+    return (Eigen::Map<const Eigen::Vector2d>(point.data()) - start).squaredNorm();
+  });
+  std::rotate(aligned.begin(), closest, aligned.end());
+  return aligned;
+}
+
+double ProfileAreaTwice(std::span<const ProfileCoordinates> profile) {
+  double area = 0.0;
+  for (std::size_t i = 0; i < profile.size(); ++i) {
+    Eigen::Matrix2d edge;
+    edge.col(0) = Eigen::Map<const Eigen::Vector2d>(profile[i].data());
+    edge.col(1) = Eigen::Map<const Eigen::Vector2d>(profile[(i + 1) % profile.size()].data());
+    area += edge.determinant();
+  }
+  return area;
+}
+
 z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
                                building::primitives::BlueprintGridPart& part,
                                std::span<const std::size_t> window_faces, std::vector<building::primitives::Triangle>* inner_faces) {
@@ -332,6 +451,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
 
   std::unordered_map<std::string_view, const RouteProfileSection*> section_at_node;
   std::size_t vertex_count = profile.size();
+  bool needs_perimeter_stitch = false;
   if (route.profile_sections) {
     std::set<std::pair<std::string_view, std::string_view>> section_links;
     for (const auto& section : *route.profile_sections) {
@@ -356,6 +476,8 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
         }
       }
       vertex_count = std::max(vertex_count, section.profile.size());
+      needs_perimeter_stitch |= profile.size() != section.profile.size() ||
+                                ProfileAreaTwice(section.profile) * area_twice < 0.0;
       if (section.links.size() == 1) {
         section_at_node.try_emplace(section.links.front().from, &section);
         section_at_node.try_emplace(section.links.front().to, &section);
@@ -373,21 +495,30 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
       }
     }
   }
+  const bool stitch_perimeters = needs_perimeter_stitch && options.prototype && options.window_faces.empty();
   std::unordered_map<std::string_view, ProfileSlice> slices;
   for (std::size_t i = 0; i < route.nodes.size(); ++i) {
     const auto& node = route.nodes[i];
     const RoutePose pose = PoseOf(node);
     ProfileSlice slice {.center = pose.position};
-    slice.vertices.reserve(vertex_count);
     const auto section = section_at_node.find(node.id);
-    std::span<const std::array<double, 2>> outline = section == section_at_node.end() ? profile : section->second->profile;
-
+    std::span<const ProfileCoordinates> outline = section == section_at_node.end() ? profile : section->second->profile;
     const Eigen::Vector2d size = section == section_at_node.end()
                                     ? dimensions
                                     : Eigen::Vector2d {section->second->width, section->second->height};
-    // Repeat vertices on shorter outlines so the strip can fan out at a change in vertex count.
-    for (std::size_t j = 0; j < vertex_count; ++j) {
-      const auto& point = outline[j * outline.size() / vertex_count];
+    const auto aligned = stitch_perimeters ? AlignProfile(outline, profile) : std::vector<ProfileCoordinates> {};
+    const auto points = stitch_perimeters ? std::span<const ProfileCoordinates>(aligned) : outline;
+    slice.vertices.reserve(stitch_perimeters ? points.size() : vertex_count);
+    if (stitch_perimeters) {
+      auto perimeter = PerimeterParameters(points, size);
+      if (!perimeter) {
+        return std::unexpected(std::format("profile at '{}' has an invalid perimeter", node.id));
+      }
+      slice.perimeter = std::move(*perimeter);
+    }
+    const std::size_t samples = stitch_perimeters ? points.size() : vertex_count;
+    for (std::size_t j = 0; j < samples; ++j) {
+      const auto& point = stitch_perimeters ? points[j] : outline[j * outline.size() / vertex_count];
       const Eigen::Vector3d offset {0.0, point[0] * size.x(), point[1] * size.y()};
       const Eigen::Vector3d cells = (pose.position + pose.orientation * offset) / station::kCellSize;
       constexpr double kMaxPanelCoordinate = std::numeric_limits<int>::max() / 4;
@@ -399,6 +530,20 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
     if (!slices.emplace(node.id, std::move(slice)).second) {
       return std::unexpected(std::format("duplicate profile node '{}'", node.id));
     }
+  }
+
+  std::optional<ProfileEnvelope> envelope;
+  if (options.straight_room_transitions) {
+    envelope.emplace();
+    for (const auto& entry : slices) {
+      for (const auto& point : entry.second.vertices) {
+        envelope->Extend(point);
+      }
+    }
+    --envelope->minimum_y;
+    ++envelope->maximum_y;
+    --envelope->minimum_z;
+    ++envelope->maximum_z;
   }
 
   std::vector<station::Block> panels;
@@ -413,6 +558,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
     }
     const auto& a = from->second.vertices;
     const auto& b = to->second.vertices;
+    const bool edited_section = section_at_node.contains(link.from) || section_at_node.contains(link.to);
     for (std::size_t other_index = 0; !options.prototype && other_index < link_index; ++other_index) {
       const auto& other = route.links[other_index];
       if (link.from == other.from || link.from == other.to || link.to == other.from || link.to == other.to) {
@@ -424,60 +570,80 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
                                            link.from, link.to, other.from, other.to));
       }
     }
-    for (std::size_t i = 0; i < a.size(); ++i) {
-      if (std::ranges::contains(options.window_faces, i)) {
+    std::vector<Triangle> link_faces;
+    if (stitch_perimeters) {
+      link_faces = StitchSlices(from->second, to->second);
+    } else {
+      link_faces.reserve(a.size() * 2);
+      for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::ranges::contains(options.window_faces, i)) {
+          continue;
+        }
+        const auto next = (i + 1) % a.size();
+        const int y = a[i].y();
+        const bool vertical_side = a[next].y() == y && b[i].y() == y && b[next].y() == y;
+        if (vertical_side && std::ranges::contains(options.covered_side_planes, y)) {
+          continue;
+        }
+        link_faces.push_back({a[i], a[next], b[next]});
+        link_faces.push_back({a[i], b[next], b[i]});
+      }
+    }
+    for (auto& face : link_faces) {
+      if (stitch_perimeters && face[0].y() == face[1].y() && face[1].y() == face[2].y() &&
+          std::ranges::contains(options.covered_side_planes, face[0].y())) {
         continue;
       }
-      const auto next = (i + 1) % a.size();
-      const auto y = a[i].y();
-      const bool vertical_side = a[next].y() == y && b[i].y() == y && b[next].y() == y;
-      if (vertical_side && std::ranges::contains(options.covered_side_planes, y)) {
-        continue;
+      if (area_twice < 0.0) {
+        std::swap(face[1], face[2]);
       }
-      std::array faces {Triangle {a[i], a[next], b[next]}, Triangle {a[i], b[next], b[i]}};
-      for (auto& face : faces) {
-        if (area_twice < 0.0) {
-          std::swap(face[1], face[2]);
+      const auto bounds = SurfaceBounds(face);
+      for (std::size_t previous = 0; !options.prototype && previous < triangles.size(); ++previous) {
+        if (bounds.intersects(surface_bounds[previous]) && CrossesSurface(face, triangles[previous])) {
+          return std::unexpected(std::format("profile surfaces cross at link '{}' to '{}'", link.from, link.to));
         }
-        const auto bounds = SurfaceBounds(face);
-        for (std::size_t previous = 0; !options.prototype && previous < triangles.size(); ++previous) {
-          if (bounds.intersects(surface_bounds[previous]) && CrossesSurface(face, triangles[previous])) {
-            return std::unexpected(std::format("profile surfaces cross at link '{}' to '{}'", link.from, link.to));
-          }
-        }
-        const auto axis = building::primitives::ThickeningAxisOf(face, options.keep_x_extent);
-        if (!axis) {
-          if (options.prototype) {
-            continue;
-          }
-          return std::unexpected(std::format("profile link '{}' to '{}' collapses on the grid", link.from, link.to));
-        }
-        const auto normal = building::primitives::TriangleNormal(face);
-        int direction = normal[*axis] > 0 ? 1 : -1;
-        const int thickness = *building::primitives::MinTriangleThickness(face, options.keep_x_extent);
-        if (*axis == 1) {
-          const auto [low, high] = std::ranges::minmax_element(face, {}, [](const auto& point) { return point.y(); });
-          const int outer = direction > 0 ? high->y() : low->y();
-          if (std::ranges::any_of(options.covered_side_planes, [&](int plane) {
-                const int distance = direction * (plane - outer);
-                return distance >= 0 && distance < thickness;
-              })) {
-            // Keep the joining panel's thickness inside the room at a retained wall.
-            direction = -direction;
-          }
-        }
-        auto block = building::primitives::TrianglePanelBlock(face, direction * thickness, palette, options.keep_x_extent);
-        if (!block) {
-          if (options.prototype) {
-            continue;
-          }
-          return std::unexpected(std::format("profile link '{}' to '{}': {}", link.from, link.to, block.error()));
-        }
-        block->grid = part.grid.id;
-        panels.push_back(*block);
-        triangles.push_back(face);
-        surface_bounds.push_back(bounds);
       }
+      const auto axis = building::primitives::ThickeningAxisOf(face, options.keep_x_extent);
+      if (!axis) {
+        if (options.prototype) {
+          continue;
+        }
+        return std::unexpected(std::format("profile link '{}' to '{}' collapses on the grid", link.from, link.to));
+      }
+      const auto normal = building::primitives::TriangleNormal(face);
+      int direction = normal[*axis] > 0 ? 1 : -1;
+      int thickness = *building::primitives::MinTriangleThickness(face, options.keep_x_extent);
+      if (*axis == 1) {
+        const auto [low, high] = std::ranges::minmax_element(face, {}, [](const auto& point) { return point.y(); });
+        const int outer = direction > 0 ? high->y() : low->y();
+        if (std::ranges::any_of(options.covered_side_planes, [&](int plane) {
+              const int distance = direction * (plane - outer);
+              return distance >= 0 && distance < thickness;
+            })) {
+          // Keep the joining panel's thickness inside the room at a retained wall.
+          direction = -direction;
+        }
+      }
+      const bool end_transition = link_index == 0 || link_index + 1 == route.links.size();
+      if (options.straight_room_transitions && end_transition && *axis == 1) {
+        thickness += kEndTransitionOverlapCells;
+      }
+      const bool sloped = normal.cwiseAbs().sum() > std::abs(normal[*axis]);
+      const bool overlap = options.prototype && edited_section && sloped;
+      auto block = (envelope || overlap)
+                       ? ProfilePanelBlock(face, *axis, direction, thickness, palette, envelope)
+                       : building::primitives::TrianglePanelBlock(face, direction * thickness, palette,
+                                                                  options.keep_x_extent);
+      if (!block) {
+        if (options.prototype) {
+          continue;
+        }
+        return std::unexpected(std::format("profile link '{}' to '{}': {}", link.from, link.to, block.error()));
+      }
+      block->grid = part.grid.id;
+      panels.push_back(*block);
+      triangles.push_back(face);
+      surface_bounds.push_back(bounds);
     }
   }
   part.blocks.insert(part.blocks.end(), std::make_move_iterator(panels.begin()), std::make_move_iterator(panels.end()));

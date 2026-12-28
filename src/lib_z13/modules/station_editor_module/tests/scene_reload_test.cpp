@@ -41,6 +41,8 @@
 #include "../../building_module/src/graph_blueprint.h"
 #include <station_graph/graph_json.h>
 #include <station_graph/property_schema.h>
+#include <rooms/room_cache.h>
+#include <z13/components/station/rooms.h>
 #include <z13_settings/building_tuning.h>
 
 #include "../../z13_module/tests/support/z13_test_world.h"
@@ -193,6 +195,58 @@ TEST(SceneReloadTest, AppliesAndUndoesTheBridgeShellInTheOpenScene) {
   EXPECT_EQ(world.count<station::Grid>(), grids);
   ASSERT_TRUE(RunCommand(test_world, "editor_undo"));
   EXPECT_TRUE(std::ranges::is_permutation(collect_shell(), original));
+}
+
+TEST(SceneReloadTest, BridgeProfileEditStaysSealedThroughUndoAndRedo) {
+  const Eigen::Vector3i kBridgeInterior {-79, -1, 10};
+  constexpr std::int64_t kLowerRightY = 375494;
+  constexpr std::int64_t kLowerRightZ = -318182;
+  const std::string scene(z13::testing::kDiscoveryScene);
+  Z13TestWorld test_world({std::string(z13::testing::kStationSceneArg), scene});
+  test_world.Tick();
+  auto world = test_world.World();
+  auto grid = station::MainGridEntity(world);
+  ASSERT_TRUE(grid.is_valid());
+  ASSERT_TRUE(grid.has<station::rooms::RoomCache>());
+  const auto initial_graph = grid.get<station::rooms::RoomCache>().Current();
+  ASSERT_TRUE(initial_graph);
+  const auto initial_room = initial_graph->get().RoomAt(kBridgeInterior);
+  ASSERT_TRUE(initial_room);
+  ASSERT_NE(*initial_room, station::rooms::kVacuumRoom);
+
+  ASSERT_TRUE(RunCommand(test_world, "editor_load", {{"name", rfl::Generic(scene)}}));
+  ASSERT_TRUE(RunCommand(test_world, "editor_window"));
+  ASSERT_TRUE(RunCommand(test_world, "editor_profile", {{"id", rfl::Generic(std::string("bridge"))}}));
+  ASSERT_TRUE(RunCommand(test_world, "editor_profile_vertex",
+                         {{"index", rfl::Generic(std::int64_t {1})}, {"x", rfl::Generic(kLowerRightY)},
+                          {"y", rfl::Generic(kLowerRightZ)}}));
+  const auto applied = RunCommand(test_world, "editor_profile_apply");
+  ASSERT_TRUE(applied) << applied.error();
+
+  test_world.Tick();
+  grid = station::MainGridEntity(world);
+  ASSERT_TRUE(grid.has<station::rooms::RoomCache>());
+  const auto updated_graph = grid.get<station::rooms::RoomCache>().Current();
+  ASSERT_TRUE(updated_graph);
+  const auto updated_room = updated_graph->get().RoomAt(kBridgeInterior);
+  ASSERT_TRUE(updated_room);
+  EXPECT_NE(*updated_room, station::rooms::kVacuumRoom);
+
+  ASSERT_TRUE(RunCommand(test_world, "editor_undo"));
+  test_world.Tick();
+  const auto undone_graph = grid.get<station::rooms::RoomCache>().Current();
+  ASSERT_TRUE(undone_graph);
+  const auto undone_room = undone_graph->get().RoomAt(kBridgeInterior);
+  ASSERT_TRUE(undone_room);
+  EXPECT_NE(*undone_room, station::rooms::kVacuumRoom);
+
+  ASSERT_TRUE(RunCommand(test_world, "editor_redo"));
+  test_world.Tick();
+  const auto redone_graph = grid.get<station::rooms::RoomCache>().Current();
+  ASSERT_TRUE(redone_graph);
+  const auto redone_room = redone_graph->get().RoomAt(kBridgeInterior);
+  ASSERT_TRUE(redone_room);
+  EXPECT_NE(*redone_room, station::rooms::kVacuumRoom);
 }
 
 TEST(SceneReloadTest, NothingIsReloadedWithoutAStationGame) {

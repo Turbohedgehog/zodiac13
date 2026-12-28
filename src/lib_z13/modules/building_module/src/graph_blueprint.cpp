@@ -58,6 +58,8 @@ struct Side {
   WallGeometry wall;
   int along;
   std::optional<SideLocation> owner;
+  bool shared {};
+  bool replaced_by_profile {};
   std::vector<WallOpening> openings;
 };
 
@@ -240,6 +242,57 @@ ProfiledRoom MakePrototypeRoom(const Node& room, Route route) {
   }
   const Span width = Inner(room.box, 1);
   return {.route = std::move(route), .covered_side_planes = {width.low, width.high}};
+}
+
+Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& schema, ProfiledRoom& profile) {
+  constexpr int kMaxEndTransitionCells = 2;
+  const auto& original = profile.route;
+  if (original.nodes.size() != 2 || original.links.size() != 1 || !original.profile) {
+    return std::unexpected("a straight room profile needs one end-to-end link");
+  }
+  if (original.profile->size() < 3) {
+    return std::unexpected("a straight room profile needs at least three vertices");
+  }
+  const double cell = station::kCellSize;
+  const auto& start = original.nodes.front();
+  const auto& end = original.nodes.back();
+  const int transition_cells = std::min(kMaxEndTransitionCells, (Inner(room.box, 0).Length() - 1) / 2);
+  if (transition_cells < 1) {
+    return std::unexpected("the room is too short for an end profile transition");
+  }
+
+  const auto& edited_outline = *original.profile;
+  const double edited_width = original.profile_width;
+  const double edited_height = original.profile_height;
+  const std::string near_id = room.id + "-near-profile";
+  const std::string far_id = room.id + "-far-profile";
+  Route route = original;
+  RouteNode near = start;
+  near.id = near_id;
+  near.position[0] += transition_cells * cell;
+  RouteNode far = end;
+  far.id = far_id;
+  far.position[0] -= transition_cells * cell;
+  route.nodes = {start, near, far, end};
+  route.links.clear();
+  for (std::size_t i = 1; i < route.nodes.size(); ++i) {
+    route.links.push_back({.from = route.nodes[i - 1].id, .to = route.nodes[i].id});
+  }
+
+  Node rectangular_room = room;
+  if (rectangular_room.features) {
+    rectangular_room.features->straight_profile.reset();
+    rectangular_room.features->straight_profile_size.reset();
+  }
+  const Route rectangular_route = StraightRoomRoute(rectangular_room, schema);
+  const auto& rectangle = *rectangular_route.profile;
+  route.profile = edited_outline.size() == rectangle.size() ? AlignProfile(rectangle, edited_outline) : rectangle;
+  route.profile_width = rectangular_route.profile_width;
+  route.profile_height = rectangular_route.profile_height;
+  route.profile_sections = std::vector {RouteProfileSection {
+      .links = route.links, .width = edited_width, .height = edited_height, .profile = edited_outline}};
+  profile.route = std::move(route);
+  return {};
 }
 
 void AddBlock(BlueprintGridPart& result, uint32_t type, Eigen::Vector3i cell, Eigen::Vector3i size) {
@@ -439,7 +492,11 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
         profiles.emplace_back(MakePrototypeRoom(node, route));
       }
     } else if (straight) {
-      profiles.emplace_back(MakePrototypeRoom(node, StraightRoomRoute(node, schema)));
+      auto profile = MakePrototypeRoom(node, StraightRoomRoute(node, schema));
+      if (auto added = AddStraightRoomEndTransitions(node, schema, profile); !added) {
+        return std::unexpected(std::format("profile in room '{}': {}", node.id, added.error()));
+      }
+      profiles.emplace_back(std::move(profile));
     } else {
       profiles.emplace_back();
     }
@@ -489,6 +546,7 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
       }
       first->wall.stick_a.length = std::max(first->wall.stick_a.length, second->wall.stick_a.length);
       first->wall.stick_b.length = first->wall.stick_a.length;
+      first->shared = second->shared = true;
       second->owner = owner;
       shared_sides.emplace(std::pair{i, j}, first);
     }
@@ -533,6 +591,19 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
     side.openings.push_back(opening);
   }
 
+  for (std::size_t i = 0; i < graph.nodes.size(); ++i) {
+    auto& profile = profiles[i];
+    if (!profile || HasProfileRoute(graph.nodes[i])) {
+      continue;
+    }
+    for (auto& side : walls[i]) {
+      if (side.along == 0 && !side.shared && side.openings.empty()) {
+        side.replaced_by_profile = true;
+        std::erase(profile->covered_side_planes, side.wall.node_a.y());
+      }
+    }
+  }
+
   return layout;
 }
 
@@ -566,7 +637,8 @@ std::expected<ProfileRoomSurfaces, std::string> BuildProfileRoomPreview(
   const auto covered = profile ? std::span<const int>(profile->covered_side_planes) : std::span<const int> {};
   if (auto added = AppendProfileWalls(route, palette, panels, ProfileWallOptions {
           .window_faces = sides, .inner_faces = &result.walls, .covered_side_planes = covered,
-          .keep_x_extent = !HasProfileRoute(room), .prototype = profile.has_value()}); !added) {
+          .keep_x_extent = !HasProfileRoute(room), .prototype = profile.has_value(),
+          .straight_room_transitions = profile.has_value() && !HasProfileRoute(room)}); !added) {
     return std::unexpected(added.error());
   }
   std::optional<Span> run;
@@ -585,6 +657,9 @@ std::expected<ProfileRoomSurfaces, std::string> BuildProfileRoomPreview(
   }
   BlueprintGridPart wall_segments;
   for (auto& side : layout->walls[*index]) {
+    if (side.replaced_by_profile) {
+      continue;
+    }
     Side& actual = side.owner ? layout->walls[side.owner->room][side.owner->side] : side;
     if (auto added = AddWall(wall_segments, actual); !added) {
       return std::unexpected(added.error());
@@ -684,7 +759,7 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
 
   for (auto& room : walls) {
     for (Side& side : room) {
-      if (side.owner) {
+      if (side.owner || side.replaced_by_profile) {
         continue;
       }
       if (const auto added = AddWall(result, side); !added) {
@@ -710,7 +785,8 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
     }
     if (auto added = AppendProfileWalls(profile->route, palette, result, ProfileWallOptions {
             .window_faces = profile->side_faces, .covered_side_planes = profile->covered_side_planes,
-            .keep_x_extent = !HasProfileRoute(graph.nodes[i]), .prototype = true}); !added) {
+            .keep_x_extent = !HasProfileRoute(graph.nodes[i]), .prototype = true,
+            .straight_room_transitions = !HasProfileRoute(graph.nodes[i])}); !added) {
       return std::unexpected(added.error());
     }
   }

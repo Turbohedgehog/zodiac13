@@ -35,6 +35,9 @@
 #include <primitives/placement.h>
 #include <primitives/station_assets.h>
 #include <primitives/wall_bend.h>
+#include <rooms/room_builder.h>
+#include <rooms/room_cache.h>
+#include <rooms/room_update.h>
 #include <station_graph/graph_geometry.h>
 #include <station_graph/graph_json.h>
 #include <station_graph/graph_preview.h>
@@ -58,6 +61,7 @@
 #include "graph_route_docks.h"
 #include "graph_room_inserts.h"
 #include "graph_scene_placement.h"
+#include "wall_entities.h"
 
 namespace z13::building {
 namespace {
@@ -351,6 +355,94 @@ Eigen::AlignedBox3f WorldBounds(const station::Block& block, const Eigen::Isomet
   return {center - extent, center + extent};
 }
 
+Status CheckProfileSealing(flecs::world world, const LiveProfileChange& change, const primitives::Palette& palette) {
+  namespace rooms = station::rooms;
+  rooms::RoomSourceEdits edits;
+  for (const auto entity : change.removed) {
+    if (entity.is_valid()) {
+      rooms::AddBlockSources(entity.get<station::Block>(), palette, edits.removed);
+    }
+  }
+  for (const auto& block : change.added) {
+    rooms::AddBlockSources(block, palette, edits.added);
+  }
+  if (edits.removed.sealed.empty() && edits.added.sealed.empty()) {
+    return {};
+  }
+
+  const auto cache = station::MainGridData<rooms::RoomCache>(world);
+  const auto current = cache ? cache->get().Current() : rooms::OptionalRoomGraph {};
+  if (!current) {
+    return std::unexpected("cannot check the profile while the station rooms are unavailable");
+  }
+  const auto& cached = current->get();
+  auto after = rooms::UpdateRooms(cached, edits, cached.next_id, cached.settings);
+  std::optional<rooms::RoomGraph> live;
+  if (!after) {
+    // The room cache can lag behind live geometry when Apply or Undo runs.
+    rooms::RoomSources retained;
+    const auto grid = station::MainGridEntity(world).get<station::Grid>().id;
+    world.query<const station::Block>().each([&](flecs::entity entity, const station::Block& block) {
+      if (block.grid == grid && !std::ranges::any_of(change.removed, [&](auto removed) {
+            return removed.id() == entity.id();
+          })) {
+        rooms::AddBlockSources(block, palette, retained);
+      }
+    });
+    const auto with_retained = [&retained](rooms::RoomSources sources) {
+      sources.sealed.insert(sources.sealed.end(), retained.sealed.begin(), retained.sealed.end());
+      sources.portals.insert(sources.portals.end(), retained.portals.begin(), retained.portals.end());
+      return sources;
+    };
+    auto rebuilt = rooms::BuildRooms(with_retained(std::move(edits.removed)), cached.next_id, cached.settings);
+    if (!rebuilt) {
+      return std::unexpected(std::format("cannot check the current room shell: {}", rebuilt.error()));
+    }
+    live.emplace(std::move(*rebuilt));
+    after = rooms::UpdateRooms(*live, with_retained(std::move(edits.added)), live->next_id, live->settings);
+    if (!after) {
+      return std::unexpected(std::format("cannot check whether the profile seals: {}", after.error()));
+    }
+  }
+  const auto& before = live ? *live : cached;
+
+  for (const auto id : before.ByAnchor()) {
+    const auto& room = before.rooms.at(id);
+    const auto at_anchor = after->RoomAt(room.anchor);
+    if (at_anchor && *at_anchor != rooms::kVacuumRoom) {
+      continue;
+    }
+    // A moved floor may cover the old anchor. Look for a common interior volume.
+    const auto leaves = after->space.LeavesIn(room.bounds);
+    const bool retained = std::ranges::any_of(leaves, [&](const auto& leaf) {
+      if (after->RoomOf(leaf) == rooms::kVacuumRoom) {
+        return false;
+      }
+      const auto previous = before.space.LeavesIn(after->space.Leaf(leaf).Intersection(room.bounds));
+      return std::ranges::any_of(previous, [&](const auto& old_leaf) { return before.RoomOf(old_leaf) == id; });
+    });
+    if (!retained) {
+      return std::unexpected(std::format("the profile would open the room at ({}, {}, {}) to vacuum",
+                                         room.anchor.x(), room.anchor.y(), room.anchor.z()));
+    }
+  }
+
+  const auto opens_to_vacuum = [](const rooms::Portal& portal) {
+    return portal.a == rooms::kVacuumRoom || portal.b == rooms::kVacuumRoom;
+  };
+  for (const auto& portal : after->portals | std::views::filter(opens_to_vacuum)) {
+    const bool was_internal = std::ranges::any_of(before.portals, [&](const auto& old) {
+      return !opens_to_vacuum(old) && old.axis == portal.axis && old.opening.Overlaps(portal.opening);
+    });
+    if (was_internal) {
+      const auto& cell = portal.opening.min;
+      return std::unexpected(std::format("the profile would open the passage at ({}, {}, {}) to vacuum",
+                                         cell.x(), cell.y(), cell.z()));
+    }
+  }
+  return {};
+}
+
 Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, const primitives::BlockPalette& palette,
                         const BuildingTuning& building, const PhysicsTuning& physics) {
   const auto* scene = world.try_get<station::StationGraphIdentity>();
@@ -375,15 +467,39 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
   if (grid->get() != after->main.grid || before->main.grid != after->main.grid) {
     return std::unexpected("the open scene has a different main grid");
   }
-  const auto panels = BlueprintPanels(before->main.walls, palette.palette, building, before->main.openings);
-  if (!panels) {
-    return std::unexpected(panels.error());
+  const auto old_panels = BlueprintPanels(before->main.walls, palette.palette, building, before->main.openings);
+  const auto new_panels = BlueprintPanels(after->main.walls, palette.palette, building, after->main.openings);
+  if (!old_panels || !new_panels) {
+    return std::unexpected(old_panels ? new_panels.error() : old_panels.error());
   }
-  // Existing wall segments and their opening entities remain in place during a prototype edit.
-  ClipGraphSlabs(before->main, old_slabs, *panels, palette.palette);
-  ClipGraphSlabs(after->main, new_slabs, *panels, palette.palette);
-  const auto removed = ChangedPanels(before->main.blocks, after->main.blocks);
-  const auto added = ChangedPanels(after->main.blocks, before->main.blocks);
+  ClipGraphSlabs(before->main, old_slabs, *old_panels, palette.palette);
+  ClipGraphSlabs(after->main, new_slabs, *new_panels, palette.palette);
+  auto removed = ChangedPanels(before->main.blocks, after->main.blocks);
+  auto added = ChangedPanels(after->main.blocks, before->main.blocks);
+  const auto removed_blocks = removed.size();
+  const auto added_blocks = added.size();
+  const auto removed_panels = ChangedPanels(*old_panels, *new_panels);
+  const auto added_panels = ChangedPanels(*new_panels, *old_panels);
+  removed.insert(removed.end(), removed_panels.begin(), removed_panels.end());
+  added.insert(added.end(), added_panels.begin(), added_panels.end());
+
+  std::vector<station::WallId> removed_walls;
+  std::optional<std::vector<JointWall>> live_walls;
+  for (const auto& geometry : before->main.walls) {
+    if (std::ranges::contains(after->main.walls, geometry)) {
+      continue;
+    }
+    if (!live_walls) {
+      live_walls = JointWallsOf(world);
+    }
+    const auto wall = std::ranges::find_if(*live_walls, [&](const JointWall& candidate) {
+      return candidate.geometry == geometry && WallSegmentGrid(world, candidate.id) == station::kMainGrid;
+    });
+    if (wall == live_walls->end() || !wall->openings.empty()) {
+      return std::unexpected("the side wall in the scene no longer matches the room profile");
+    }
+    removed_walls.push_back(wall->id);
+  }
   const auto wiring = PlanProfileWiring(world, *before, *after);
   const auto pose = station::GridToWorld(grid->get());
   std::vector<Eigen::AlignedBox3f> affected;
@@ -394,22 +510,53 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
   }
   std::vector<flecs::entity> matching(removed.size());
   world.query<const station::Block>().each([&](flecs::entity entity, const station::Block& block) {
+    const bool wall_panel = entity.has<station::WallPanelOf>();
     for (std::size_t i = 0; i < removed.size(); ++i) {
-      if (!matching[i].is_valid() && removed[i] == block) {
+      if (wall_panel == (i >= removed_blocks) && !matching[i].is_valid() && removed[i] == block) {
         matching[i] = entity;
         break;
       }
     }
   });
   const LiveProfileChange change {.removed = matching, .added = added, .affected = affected, .gravity = after->gravity};
+  if (auto sealing = CheckProfileSealing(world, change, palette.palette); !sealing) {
+    return sealing;
+  }
   const auto placements = PlanLiveProfilePlacements(world, edit, change, palette.palette, physics);
-  for (std::size_t i = 0; i < matching.size(); ++i) {
+  for (std::size_t i = 0; i < removed_blocks; ++i) {
     if (matching[i].is_valid()) {
       station::DestroyBlock(matching[i], removed[i]);
     }
   }
-  gameplay::SpawnNamer namer(StampNow(world, gameplay::kSceneSpawner));
-  for (const auto& block : added) {
+  const auto stamp = StampNow(world, gameplay::kSceneSpawner);
+  gameplay::SpawnNamer namer(stamp);
+  if (std::ranges::any_of(after->main.walls, [&](const auto& wall) {
+        return !std::ranges::contains(before->main.walls, wall);
+      })) {
+    // Undo and Redo can both spawn walls in the same simulation tick.
+    station::WallId last_id {};
+    world.query<const station::WallNode>().each([&](const station::WallNode& node) {
+      last_id = std::max(last_id, node.id);
+    });
+    world.query<const station::WallSegment>().each([&](const station::WallSegment& wall) {
+      last_id = std::max(last_id, wall.id);
+    });
+    const auto first_id = gameplay::SpawnId(stamp, 0);
+    if (last_id >= first_id && last_id - first_id <= gameplay::kSpawnIndexMask) {
+      for (auto index = last_id - first_id + 1; index > 0; --index) {
+        namer.NextId();
+      }
+    }
+  }
+  for (const auto id : removed_walls) {
+    DestroyWallSegment(world, id);
+  }
+  for (const auto& wall : after->main.walls) {
+    if (!std::ranges::contains(before->main.walls, wall)) {
+      SpawnWall(world, namer, wall);
+    }
+  }
+  for (const auto& block : std::span(added).first(added_blocks)) {
     auto name = namer.NextName("ProfilePanel");
     while (world.lookup(name.c_str()).is_valid()) {
       name = namer.NextName("ProfilePanel");
