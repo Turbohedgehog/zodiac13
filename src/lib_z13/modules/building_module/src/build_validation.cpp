@@ -17,7 +17,10 @@
 #include "build_validation.h"
 
 #include <algorithm>
+#include <expected>
 #include <format>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include <primitives_generated.h>
@@ -48,45 +51,63 @@ bool Intersects(const PlayerSphere& player, const CellBox& cells) {
   return (closest - player.center).squaredNorm() < player.radius * player.radius;
 }
 
+enum class BuildFailureKind { kOther, kOccupied };
+
+struct BuildFailure {
+  std::string message;
+  BuildFailureKind kind {BuildFailureKind::kOther};
+};
+
+std::expected<void, BuildFailure> CheckBuild(
+    const Block& block, const BuildView& view,
+    z13::station::BrushPreview::Kind kind = z13::station::BrushPreview::Kind::kBuild,
+    std::span<const grid::BlockId> ignored = {}) {
+  const grid::BlockIndex& index = view.index;
+  const BlockSpec& spec = block.spec;
+  const auto primitive = view.palette.get().Find(spec.type_id);
+  if (!primitive) {
+    return std::unexpected(BuildFailure {std::format("unknown primitive {}", spec.type_id)});
+  }
+  const auto& limits = primitive->get();
+  if ((spec.size.array() < limits.min_size.array()).any() || (spec.size.array() > limits.max_size.array()).any()) {
+    return std::unexpected(BuildFailure {std::format(
+        "size {}x{}x{} outside the limits of '{}'", spec.size.x(), spec.size.y(), spec.size.z(), limits.name)});
+  }
+
+  if (!spec.HasCorners() && !limits.shape.AllowsSize(spec.size, spec.slant)) {
+    return std::unexpected(BuildFailure {std::format(
+        "size {}x{}x{} with slant {} doesn't fit the shape of '{}'", spec.size.x(), spec.size.y(), spec.size.z(),
+        spec.slant, limits.name)});
+  }
+
+  const CellBox cells = z13::building::primitives::OccupiedCells(block);
+  if (cells.extent.maxCoeff() > view.tuning.get().max_block_cells) {
+    return std::unexpected(BuildFailure {std::format("longer than {} cells", view.tuning.get().max_block_cells)});
+  }
+  if (kind != z13::station::BrushPreview::Kind::kCutIn &&
+      index.Overlaps(z13::building::primitives::ShapeOfBlock(block, view.palette), ignored)) {
+    return std::unexpected(BuildFailure {"cells are taken", BuildFailureKind::kOccupied});
+  }
+  if (std::ranges::any_of(view.players, [&cells](const PlayerSphere& player) { return Intersects(player, cells); })) {
+    return std::unexpected(BuildFailure {"a player is in the way"});
+  }
+  if (std::ranges::any_of(view.spawn_clearances, [&cells](const CellBox& clearance) { return clearance.Overlaps(cells); })) {
+    return std::unexpected(BuildFailure {"players spawn there"});
+  }
+  if (limits.Has(z13::building::primitives::PrimitiveFlags::Spawn) && index.Overlaps(SpawnClearance(block, view.tuning))) {
+    return std::unexpected(BuildFailure {"no room above the spawn point"});
+  }
+  return {};
+}
+
 }  // namespace
 
 Status ValidateBuild(
     const Block& block, const BuildView& view, z13::station::BrushPreview::Kind kind,
     std::span<const grid::BlockId> ignored) {
-  const grid::BlockIndex& index = view.index;
-  const BlockSpec& spec = block.spec;
-  const auto primitive = view.palette.get().Find(spec.type_id);
-  if (!primitive) {
-    return std::unexpected(std::format("unknown primitive {}", spec.type_id));
-  }
-  const auto& limits = primitive->get();
-  if ((spec.size.array() < limits.min_size.array()).any() || (spec.size.array() > limits.max_size.array()).any()) {
-    return std::unexpected(std::format(
-        "size {}x{}x{} outside the limits of '{}'", spec.size.x(), spec.size.y(), spec.size.z(), limits.name));
-  }
-
-  if (!spec.HasCorners() && !limits.shape.AllowsSize(spec.size, spec.slant)) {
-    return std::unexpected(std::format(
-        "size {}x{}x{} with slant {} doesn't fit the shape of '{}'", spec.size.x(), spec.size.y(), spec.size.z(),
-        spec.slant, limits.name));
-  }
-
-  const CellBox cells = z13::building::primitives::OccupiedCells(block);
-  if (cells.extent.maxCoeff() > view.tuning.get().max_block_cells) {
-    return std::unexpected(std::format("longer than {} cells", view.tuning.get().max_block_cells));
-  }
-  if (kind != z13::station::BrushPreview::Kind::kCutIn &&
-      index.Overlaps(z13::building::primitives::ShapeOfBlock(block, view.palette), ignored)) {
-    return std::unexpected(std::string {"cells are taken"});
-  }
-  if (std::ranges::any_of(view.players, [&cells](const PlayerSphere& player) { return Intersects(player, cells); })) {
-    return std::unexpected(std::string {"a player is in the way"});
-  }
-  if (std::ranges::any_of(view.spawn_clearances, [&cells](const CellBox& clearance) { return clearance.Overlaps(cells); })) {
-    return std::unexpected(std::string {"players spawn there"});
-  }
-  if (limits.Has(z13::building::primitives::PrimitiveFlags::Spawn) && index.Overlaps(SpawnClearance(block, view.tuning))) {
-    return std::unexpected(std::string {"no room above the spawn point"});
+  auto result = CheckBuild(block, view, kind, ignored);
+  if (!result) {
+    return std::unexpected(std::move(result.error().message));
   }
   return {};
 }
@@ -118,8 +139,8 @@ Status ValidateBlueprint(
   const BuildView view {
       .palette = palette, .index = index, .tuning = tuning, .players = {}, .spawn_clearances = spawn_clearances};
   for (size_t i = 0; i < wall_panels.size(); ++i) {
-    if (const Status valid = ValidateBuild(wall_panels[i], view); !valid) {
-      if (valid.error() == "cells are taken") {
+    if (const auto valid = CheckBuild(wall_panels[i], view); !valid) {
+      if (valid.error().kind == BuildFailureKind::kOccupied) {
         const auto wall = z13::building::primitives::ShapeOfBlock(wall_panels[i], palette);
         for (std::size_t j = 0; j < blocks.size(); ++j) {
           if (wall.Overlaps(z13::building::primitives::ShapeOfBlock(blocks[j], palette))) {
@@ -129,7 +150,7 @@ Status ValidateBlueprint(
           }
         }
       }
-      return std::unexpected(std::format("wall panel {}: {}", i, valid.error()));
+      return std::unexpected(std::format("wall panel {}: {}", i, valid.error().message));
     }
   }
   return {};
