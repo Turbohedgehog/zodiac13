@@ -33,6 +33,9 @@ struct PolygonDrag {
   std::int64_t vertex {};
   Eigen::Vector2f input_offset {Eigen::Vector2f::Zero()};
   Eigen::Vector2f input_extent {Eigen::Vector2f::Ones()};
+  Eigen::Vector2f grab_offset {Eigen::Vector2f::Zero()};
+  Eigen::Vector2f last_pointer {Eigen::Vector2f::Zero()};
+  bool moved {};
 };
 
 // Draws every open panel the modules describe (z13/components/gui/gui_panels.h) and collects the actions its widgets
@@ -41,17 +44,22 @@ class PanelWindows {
  public:
   using Singleton = void;
 
-  void Draw(const z13::gui::GuiPanels& panels);
+  void Draw(const z13::gui::GuiPanels& panels, bool touch_screen);
+
+  void QueueAction(z13::gui::PanelAction action);
 
   std::vector<z13::gui::PanelAction> TakeActions();
 
  private:
-  void DrawPanel(const z13::gui::Panel& panel);
-  void DrawWidget(const z13::gui::PanelWidget& widget);
+  void DrawPanel(const z13::gui::Panel& panel, bool touch_screen);
+  void UpdateTouchScroll();
+  void DrawWidget(const z13::gui::PanelWidget& widget, bool touch_screen);
   void Ask(const z13::gui::PanelAction& action, const z13::gui::PanelArgument& value);
 
   std::vector<z13::gui::PanelAction> actions_;
   std::optional<PolygonDrag> polygon_drag_;
+  std::uint32_t touch_scroll_window_ {};
+  bool touch_scrolling_ {};
 };
 
 }  // namespace z13::raylib::gui

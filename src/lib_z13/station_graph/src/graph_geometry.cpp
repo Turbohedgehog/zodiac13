@@ -106,6 +106,32 @@ int HeightOf(const Node& node, const PropertySchema& schema) {
   return height != values.end() ? std::get<int>(height->second) : 0;
 }
 
+bool HasProfileRoute(const Node& node) {
+  return node.features && node.features->gravity_route && node.features->gravity_route->profile;
+}
+
+bool CanEditRoomProfile(const Node& node) {
+  return HasProfileRoute(node) || !node.features || (!node.features->panels && !node.features->gravity_route);
+}
+
+Route StraightRoomRoute(const Node& node, const PropertySchema& schema) {
+  constexpr double cell = station::kCellSize;
+  constexpr int kWallCells = 2;
+  const double width = (node.box.size.y() - kWallCells) * cell;
+  const double height = HeightOf(node, schema) * cell;
+  const double y = node.box.size.y() * cell / 2.;
+  const double z = cell + height / 2.;
+  const std::string start = node.id + "-start";
+  const std::string end = node.id + "-end";
+  using Point = std::array<double, 2>;
+  const std::vector rectangle {Point {-0.5, -0.5}, Point {0.5, -0.5}, Point {0.5, 0.5}, Point {-0.5, 0.5}};
+  const auto& outline = node.features && node.features->straight_profile ? *node.features->straight_profile : rectangle;
+  return {.id = node.id, .name = node.name,
+          .nodes = {{.id = start, .position = {cell, y, z}},
+                    {.id = end, .position = {(node.box.size.x() - 1) * cell, y, z}}},
+          .links = {{.from = start, .to = end}}, .profile_width = width, .profile_height = height, .profile = outline};
+}
+
 CellBox CellsOfRoom(const Node& node, const PropertySchema& schema) {
   return {.min = node.box.origin,
           .extent = {node.box.size.x(), node.box.size.y(), HeightOf(node, schema) + kSlabsCells}};

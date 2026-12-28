@@ -24,6 +24,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/station/block_spec.h>
@@ -100,8 +101,7 @@ std::string_view TargetName(EditorTarget target) {
 }
 
 void AddList(z13::gui::Panel& panel, const z13::editor::EditorView& view, const std::vector<EditorItemView>& items,
-             EditorTarget target, std::string_view heading) {
-  panel.widgets.push_back({.kind = PanelWidgetKind::kHeading, .id = std::string(heading), .label = std::string(heading)});
+             EditorTarget target) {
   for (const EditorItemView& item : items) {
     const std::string target_name(TargetName(target));
     panel.widgets.push_back({.kind = PanelWidgetKind::kChoice,
@@ -184,7 +184,7 @@ void AddSelected(z13::gui::Panel& panel, const z13::editor::EditorView& view) {
   if (item->box) {
     AddBox(panel, *item);
   }
-  if (item->has_route_profile) {
+  if (item->can_edit_profile) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "profile",
                              .label = "Cross-section", .action = ActionOf("editor_profile", {{"id", item->id}})});
   } else if (!item->section.empty()) {
@@ -204,10 +204,10 @@ void AddSelected(z13::gui::Panel& panel, const z13::editor::EditorView& view) {
     for (int axis = 0; axis < 3; ++axis) {
       PanelAction action = ActionOf("editor_set_gravity", {{"id", item->id}, {"axis", std::int64_t{axis}}});
       action.value_argument = "value";
-      panel.widgets.push_back({.kind = PanelWidgetKind::kNumber,
+      panel.widgets.push_back({.kind = PanelWidgetKind::kDecimal,
                                .id = std::format("gravity_{}", axis),
-                               .label = std::format("{} (0.01 m/s²)", "XYZ"[axis]),
-                               .value = (*item->gravity)[axis], .min = -10000, .max = 10000,
+                               .label = std::format("{} (m/s²)", "XYZ"[axis]),
+                               .decimal_value = (*item->gravity)[axis],
                                .action = std::move(action)});
     }
   }
@@ -242,20 +242,67 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph
   for (const std::string& problem : view.problems) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = problem, .label = problem});
   }
-  AddList(panel, view, view.rooms, EditorTarget::kRoom, "Rooms");
-  AddList(panel, view, view.edges, EditorTarget::kEdge, "Edges");
-  AddSelected(panel, view);
+  if (view.selected && view.selected->target == EditorTarget::kRoom) {
+    const auto selected = std::ranges::find(view.rooms, view.selected->id, &EditorItemView::id);
+    if (selected != view.rooms.end() && !selected->can_edit_profile) {
+      panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "selected_room_no_profile",
+                               .label = std::format("Selected: {}. This room uses custom geometry.", selected->label)});
+    }
+  }
+  if (std::ranges::any_of(view.rooms, &EditorItemView::can_edit_profile)) {
+    PanelWidget corridor {.kind = PanelWidgetKind::kPicker, .id = "open_profile",
+                          .label = "Room profile", .current = "Choose room",
+                          .action = ActionOf("editor_profile")};
+    corridor.action.value_argument = "id";
+    for (const auto& room : view.rooms) {
+      if (room.can_edit_profile) {
+        corridor.options.push_back(room.label);
+        corridor.option_values.push_back(room.id);
+      }
+    }
+    panel.widgets.push_back(std::move(corridor));
+  } else {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "no_route_profiles",
+                             .label = "This scene has no editable room profiles."});
+  }
+  panel.tabs.push_back({.label = "Overview", .widgets = std::exchange(panel.widgets, {})});
+  if (view.selected && view.selected->target == EditorTarget::kRoom) {
+    AddSelected(panel, view);
+  }
+  AddList(panel, view, view.rooms, EditorTarget::kRoom);
+  panel.tabs.push_back({.label = "Rooms", .widgets = std::exchange(panel.widgets, {})});
+  if (view.selected && view.selected->target == EditorTarget::kEdge) {
+    AddSelected(panel, view);
+  }
+  AddList(panel, view, view.edges, EditorTarget::kEdge);
+  panel.tabs.push_back({.label = "Edges", .widgets = std::exchange(panel.widgets, {})});
   return panel;
 }
 
-z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
+z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
   const auto& route = draft.preview.route;
   auto close = ActionOf("editor_profile", {{"id", std::string {}}});
   z13::gui::Panel panel {.id = std::string(kProfilePanelId), .title = "Corridor cross-section", .open = true,
-                         .on_close = close};
+                         .on_close = close, .center_on_open = true};
   const auto& room = draft.original_room;
   panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "room",
                            .label = room.name.empty() ? room.id : room.name});
+  panel.widgets.push_back(Button(camera_on ? "Player view" : "External view", "editor_camera", false));
+  auto header = std::exchange(panel.widgets, {});
+  panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "nearest_node",
+                           .label = std::format("Nearest node: {}", draft.nearest_node)});
+
+  PanelWidget preset {.kind = PanelWidgetKind::kPicker,
+                      .id = "profile_preset",
+                      .label = "Shape",
+                      .current = draft.preset.empty() ? "Choose shape" : draft.preset};
+  preset.action = ActionOf("editor_profile_preset");
+  preset.action.value_argument = "preset";
+  for (const std::string_view name : kProfilePresets) {
+    preset.options.emplace_back(name);
+  }
+  panel.widgets.push_back(std::move(preset));
+
   z13::gui::PanelWidget canvas {.kind = PanelWidgetKind::kPolygon, .id = "cross_section"};
   canvas.polygon_editable = true;
   canvas.polygon_scale = Eigen::Vector2f(static_cast<float>(route.profile_width),
@@ -283,6 +330,33 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
                                 static_cast<float>(point[1] * route.profile_height));
   }
   panel.widgets.push_back(std::move(canvas));
+  if (!draft.preview.faces) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "problem",
+                             .label = draft.preview.faces.error(), .copyable_problem = true});
+  } else if (!draft.preview.fit_error.empty()) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "fit_problem",
+                             .label = draft.preview.fit_error, .copyable_problem = true});
+  } else if (!draft.apply_error.empty()) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "apply_problem", .label = draft.apply_error, .copyable_problem = true});
+  }
+  if (draft.preview.faces && draft.preview.fit_error.empty()) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "apply_profile", .label = "Apply to graph",
+                             .action = ActionOf("editor_profile_apply")});
+    if (!draft.original_room.features || !draft.original_room.features->gravity_route) {
+      panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "straight_profile_scope",
+                               .label = "Build the saved graph to update the room in the world."});
+    }
+  }
+  const std::array sizes {route.profile_width, route.profile_height};
+  for (std::size_t axis = 0; axis < sizes.size(); ++axis) {
+    const double meters = sizes[axis];
+    const auto cells = static_cast<int>(std::lround(meters / z13::station::kCellSize));
+    const auto axis_value = static_cast<std::int64_t>(axis);
+    const std::string name = axis == 0 ? "Width" : "Height";
+    auto input = ActionOf("editor_profile_size", {{"axis", axis_value}});
+    input.value_argument = "cells";
+    AddSteppedNumber(panel, name, std::format("{} (cells)", name), cells, std::move(input));
+  }
   panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "profile_edit_hint",
                            .label = "Click to add a vertex; drag a numbered vertex to move it."});
   panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "profile_clear",
@@ -295,6 +369,9 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
                                                 {{"index", static_cast<std::int64_t>(i)}})});
   }
 
+  panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "close", .label = "Close preview",
+                           .action = std::move(close)});
+  panel.tabs.push_back({.label = "Profile", .widgets = std::exchange(panel.widgets, {})});
   PanelWidget start {.kind = PanelWidgetKind::kPicker,
                      .id = "profile_start",
                      .label = "Start node",
@@ -305,17 +382,6 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
     start.options.push_back(node.id);
   }
   panel.widgets.push_back(std::move(start));
-
-  PanelWidget preset {.kind = PanelWidgetKind::kPicker,
-                      .id = "profile_preset",
-                      .label = "Shape",
-                      .current = draft.preset.empty() ? "Choose shape" : draft.preset};
-  preset.action = ActionOf("editor_profile_preset");
-  preset.action.value_argument = "preset";
-  for (const std::string_view name : kProfilePresets) {
-    preset.options.emplace_back(name);
-  }
-  panel.widgets.push_back(std::move(preset));
 
   for (const auto& branch : draft.branches) {
     const auto selected = std::ranges::find(draft.choices, branch.from, &z13::editor::graph::RouteLink::from);
@@ -334,31 +400,8 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft) {
   link_count.value_argument = "count";
   AddSteppedNumber(panel, "profile_link_count", "Links", draft.link_count, std::move(link_count));
 
-  const std::array sizes {route.profile_width, route.profile_height};
-  for (std::size_t axis = 0; axis < sizes.size(); ++axis) {
-    const double meters = sizes[axis];
-    const auto cells = static_cast<int>(std::lround(meters / z13::station::kCellSize));
-    const auto axis_value = static_cast<std::int64_t>(axis);
-    const std::string name = axis == 0 ? "Width" : "Height";
-    auto input = ActionOf("editor_profile_size", {{"axis", axis_value}});
-    input.value_argument = "cells";
-    AddSteppedNumber(panel, name, std::format("{} (cells)", name), cells, std::move(input));
-  }
-  if (!draft.preview.faces) {
-    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "problem",
-                             .label = draft.preview.faces.error()});
-  } else if (!draft.preview.fit_error.empty()) {
-    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "fit_problem",
-                             .label = draft.preview.fit_error});
-  } else if (!draft.apply_error.empty()) {
-    panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = "apply_problem", .label = draft.apply_error});
-  }
-  if (draft.preview.faces && draft.preview.fit_error.empty()) {
-    panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "apply_profile", .label = "Apply to graph",
-                             .action = ActionOf("editor_profile_apply")});
-  }
-  panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "close", .label = "Close preview",
-                           .action = std::move(close)});
+  panel.tabs.push_back({.label = "Route", .widgets = std::exchange(panel.widgets, {})});
+  panel.widgets = std::move(header);
   return panel;
 }
 

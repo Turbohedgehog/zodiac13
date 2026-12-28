@@ -52,8 +52,9 @@ constexpr std::array kButtonSpots = {
 constexpr std::array kPanels = {
     std::span<const TouchControl> {}, std::span<const TouchControl> {kBlockPanel},
     std::span<const TouchControl> {kWallPanel}, std::span<const TouchControl> {kMergePanel},
-    std::span<const TouchControl> {kBridgePanel}, std::span<const TouchControl> {kOpeningPanel}};
-static_assert(kPanels.size() == static_cast<size_t>(TouchLayer::kOpening) + 1);
+    std::span<const TouchControl> {kBridgePanel}, std::span<const TouchControl> {kOpeningPanel},
+    std::span<const TouchControl> {}};
+static_assert(kPanels.size() == static_cast<size_t>(TouchLayer::kGraph) + 1);
 
 Eigen::Vector2f LayoutPosition(const Layout& layout, TouchControl control) {
   const auto spot = std::ranges::find(kButtonSpots, control, &ButtonSpot::control);
@@ -88,6 +89,9 @@ std::span<const TouchControl> PanelOf(TouchLayer layer) {
 
 bool InLayer(TouchLayer layer, TouchControl control) {
   if (std::ranges::contains(kToolButtons, control)) {
+    if (layer == TouchLayer::kGraph) {
+      return control == TouchControl::kPrimary;
+    }
     return layer != TouchLayer::kWalk;
   }
   if (std::ranges::contains(PanelOf(layer), control)) {

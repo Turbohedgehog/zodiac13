@@ -17,7 +17,6 @@
 #include "editor_view_system.h"
 
 #include <algorithm>
-#include <cmath>
 #include <format>
 #include <memory>
 #include <string>
@@ -30,6 +29,7 @@
 #include <lib_core/world/lifecycle.h>
 #include <station_graph/graph_diagnosis.h>
 #include <station_graph/graph_editor.h>
+#include <station_graph/graph_geometry.h>
 #include <z13/components/editor/editor_camera.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/gui/gui_panels.h>
@@ -92,12 +92,10 @@ EditorView ViewOf(const graph::GraphEditor& editor, bool open) {
   const graph::PropertySchema& schema = editor.schema();
   EditorView view {.open = open, .loaded = true, .problems = graph::Diagnose(graph, schema)};
   for (const graph::Node& node : graph.nodes) {
-    std::array<int, 3> gravity {0, 0, -981};
+    auto gravity = graph::GraphFrame {}.gravity;
     if (const auto frame = std::ranges::find(graph.frames, node.frame, &graph::GraphFrame::id);
         frame != graph.frames.end()) {
-      for (int axis = 0; axis < 3; ++axis) {
-        gravity[axis] = static_cast<int>(std::lround(frame->gravity[axis] * 100.));
-      }
+      gravity = frame->gravity;
     }
     view.rooms.push_back({.id = node.id,
                           .label = node.name.empty() ? node.id : node.name,
@@ -106,8 +104,7 @@ EditorView ViewOf(const graph::GraphEditor& editor, bool open) {
                           .box = z13::editor::EditorBox {.origin = node.box.origin, .size = node.box.size},
                           .properties = PropertiesOf(schema.node, node.properties),
                           .gravity = gravity, .frame = node.frame, .section = node.section,
-                          .has_route_profile = node.features && node.features->gravity_route &&
-                                               node.features->gravity_route->profile.has_value()});
+                          .can_edit_profile = graph::CanEditRoomProfile(node)});
   }
   for (const graph::Edge& edge : graph.edges) {
     view.edges.push_back({.id = edge.id,
@@ -174,13 +171,13 @@ void RegisterSystems(flecs::world world) {
           cache->valid = false;
           return;
         }
-        const auto shown = std::ranges::find(panels->panels, kEditorPanelId, &z13::gui::Panel::id);
-        if (changed || shown == panels->panels.end() || !shown->open) {
-          PublishPanel(*panels, BuildEditorPanel(view, graph_shown));
+        if (changed) {
           if (graph.profile_draft) {
-            PublishPanel(*panels, BuildProfilePanel(*graph.profile_draft));
+            ClosePanel(*panels, kEditorPanelId);
+            PublishPanel(*panels, BuildProfilePanel(*graph.profile_draft, camera_on));
           } else {
             ClosePanel(*panels, kProfilePanelId);
+            PublishPanel(*panels, BuildEditorPanel(view, graph_shown));
           }
         }
         cache->valid = true;

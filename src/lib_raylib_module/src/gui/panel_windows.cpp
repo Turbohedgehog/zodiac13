@@ -25,6 +25,7 @@
 
 #include <Eigen/Core>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <lib_core/commands/command_registry.h>
 #include <lib_core/utils/flecs_utils.h>
@@ -46,23 +47,32 @@ constexpr float kWindowHeightEm = 30.f;
 constexpr float kRowHeightEm = 2.2f;
 constexpr float kFieldWidthEm = 10.f;
 constexpr float kPolygonCanvasHeightEm = 14.f;
+constexpr float kPolygonViewportHeightFraction = 0.4f;
 constexpr float kPolygonPadding = 24.f;
 constexpr int kStep = 1;
 constexpr int kFastStep = 5;
 constexpr std::string_view kTrue = "true";
 constexpr std::string_view kFalse = "false";
 constexpr float kVertexHitRadius = 14.f;
+constexpr float kTouchVertexHitRadiusEm = 2.f;
+constexpr float kTouchVertexMarkerRadiusEm = 0.45f;
 
 std::string Labeled(std::string_view caption, std::string_view id) {
   return std::format("{}##{}", caption, id);
 }
 
 void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
-                 std::optional<PolygonDrag>& drag) {
+                 std::optional<PolygonDrag>& drag, bool touch_screen) {
   const ImVec2 canvas_min = ImGui::GetCursorScreenPos();
   const ImVec2 available = ImGui::GetContentRegionAvail();
-  const ImVec2 canvas_size(std::max(1.f, available.x), Em(kPolygonCanvasHeightEm));
-  ImGui::Dummy(canvas_size);
+  const float viewport_height = ImGui::GetMainViewport()->WorkSize.y;
+  const float canvas_height = std::min(Em(kPolygonCanvasHeightEm), viewport_height * kPolygonViewportHeightFraction);
+  const ImVec2 canvas_size(std::max(1.f, available.x), std::max(1.f, canvas_height));
+  if (widget.polygon_editable) {
+    ImGui::InvisibleButton(widget.id.c_str(), canvas_size);
+  } else {
+    ImGui::Dummy(canvas_size);
+  }
   const ImVec2 canvas_max(canvas_min.x + canvas_size.x, canvas_min.y + canvas_size.y);
   ImDrawList* draw = ImGui::GetWindowDrawList();
   draw->AddRectFilled(canvas_min, canvas_max, IM_COL32(18, 22, 28, 255), 3.f);
@@ -132,57 +142,74 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
                       widget.polygon.size() >= 3 ? ImDrawFlags_Closed : ImDrawFlags_None, 2.f);
   }
   if (widget.polygon_editable) {
+    const float marker_radius = touch_screen ? std::max(5.f, Em(kTouchVertexMarkerRadiusEm)) : 5.f;
     for (std::size_t i = 0; i < points.size(); ++i) {
-      draw->AddCircleFilled(points[i], 5.f, IM_COL32(235, 190, 90, 255));
+      draw->AddCircleFilled(points[i], marker_radius, IM_COL32(235, 190, 90, 255));
       draw->AddText({points[i].x + 6.f, points[i].y + 3.f}, IM_COL32(235, 235, 235, 255),
                     std::format("{}", i).c_str());
     }
-    const bool canvas_hovered = ImGui::IsItemHovered();
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    const auto& io = ImGui::GetIO();
+    const Eigen::Vector2f pointer {io.MousePos.x, io.MousePos.y};
+    if (ImGui::IsItemActivated()) {
       drag.reset();
-    }
-    const bool clicked_canvas = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && canvas_hovered;
-    const bool dragging_vertex = drag && ImGui::IsMouseDragging(ImGuiMouseButton_Left);
-    if ((clicked_canvas || dragging_vertex) && std::isfinite(scale) && scale > 0.f) {
-      const ImVec2 mouse = ImGui::GetIO().MousePos;
+      const bool touch = touch_screen || io.MouseSource == ImGuiMouseSource_TouchScreen;
+      const float hit_radius = touch ? std::max(kVertexHitRadius, Em(kTouchVertexHitRadiusEm)) : kVertexHitRadius;
       std::size_t nearest = points.size();
-      float distance_squared = kVertexHitRadius * kVertexHitRadius;
+      float distance_squared = hit_radius * hit_radius;
       for (std::size_t i = 0; i < points.size(); ++i) {
-        const float dx = points[i].x - mouse.x;
-        const float dy = points[i].y - mouse.y;
-        const float candidate = dx * dx + dy * dy;
+        const Eigen::Vector2f vertex {points[i].x, points[i].y};
+        const float candidate = (vertex - pointer).squaredNorm();
         if (candidate < distance_squared) {
           nearest = i;
           distance_squared = candidate;
         }
       }
-      if (clicked_canvas) {
-        drag.reset();
-        if (nearest != points.size()) {
-          // Renormalizing the contour changes the canvas transform during the gesture.
-          drag = PolygonDrag {static_cast<std::int64_t>(nearest), widget.polygon_input_offset,
-                              widget.polygon_input_extent};
-        }
+      if (nearest != points.size()) {
+        const Eigen::Vector2f vertex {points[nearest].x, points[nearest].y};
+        // Keep the gesture in the same coordinate frame as the original vertex.
+        drag = PolygonDrag {.vertex = static_cast<std::int64_t>(nearest),
+                            .input_offset = widget.polygon_input_offset,
+                            .input_extent = widget.polygon_input_extent,
+                            .grab_offset = vertex - pointer,
+                            .last_pointer = pointer};
       }
-      if (nearest == points.size() || dragging_vertex) {
-        Eigen::Vector2f meter_point((mouse.x - canvas_center.x) / scale + center.x(),
-                                    (canvas_center.y - mouse.y) / scale + center.y());
-        meter_point.x() = std::clamp(meter_point.x(), -safe_width * 0.5f, safe_width * 0.5f);
-        meter_point.y() = std::clamp(meter_point.y(), -safe_height * 0.5f, safe_height * 0.5f);
-        const Eigen::Vector2f normalized_point(meter_point.x() / safe_width, meter_point.y() / safe_height);
-        const Eigen::Vector2f input_point =
-            (normalized_point.array() + 0.5f).matrix().cwiseProduct(drag ? drag->input_extent
-                                                                        : widget.polygon_input_extent) +
-            (drag ? drag->input_offset : widget.polygon_input_offset);
-        const std::int64_t vertex_index = drag ? drag->vertex : -1;
-        PanelAction action = widget.action;
-        action.arguments["index"] = vertex_index;
-        action.arguments["x"] = static_cast<std::int64_t>(std::lround(input_point.x() *
-                                                                      z13::gui::kProfileCanvasCoordinateScale));
-        action.arguments["y"] = static_cast<std::int64_t>(std::lround(input_point.y() *
-                                                                      z13::gui::kProfileCanvasCoordinateScale));
-        actions.push_back(std::move(action));
+    }
+
+    const bool released = ImGui::IsItemDeactivated();
+    const ImVec2 tap_travel = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+    const bool add_vertex = released && !drag && ImGui::IsItemHovered() &&
+                            tap_travel.x == 0.f && tap_travel.y == 0.f;
+    bool move_vertex = false;
+    if (drag && (ImGui::IsItemActive() || released)) {
+      const float travel = (pointer - drag->last_pointer).squaredNorm();
+      move_vertex = travel > 0.f && (drag->moved || travel >= io.MouseDragThreshold * io.MouseDragThreshold);
+      if (move_vertex) {
+        drag->last_pointer = pointer;
+        drag->moved = true;
       }
+    }
+    const bool valid_canvas_input = pointer.allFinite() && std::isfinite(scale) && scale > 0.f;
+    if ((add_vertex || move_vertex) && valid_canvas_input) {
+      Eigen::Vector2f target = pointer;
+      if (drag) {
+        target += drag->grab_offset;
+      }
+      const Eigen::Vector2f meter_point {(target.x() - canvas_center.x) / scale + center.x(),
+                                        (canvas_center.y - target.y()) / scale + center.y()};
+      const Eigen::Vector2f normalized = (meter_point.cwiseQuotient(Eigen::Vector2f(safe_width, safe_height))).cwiseMax(-0.5f).cwiseMin(0.5f);
+      const Eigen::Vector2f input_point =
+          (normalized.array() + 0.5f).matrix().cwiseProduct(drag ? drag->input_extent : widget.polygon_input_extent) +
+          (drag ? drag->input_offset : widget.polygon_input_offset);
+      PanelAction action = widget.action;
+      action.arguments["index"] = drag ? drag->vertex : std::int64_t {-1};
+      action.arguments["x"] = static_cast<std::int64_t>(std::lround(input_point.x() *
+                                                                    z13::gui::kProfileCanvasCoordinateScale));
+      action.arguments["y"] = static_cast<std::int64_t>(std::lround(input_point.y() *
+                                                                    z13::gui::kProfileCanvasCoordinateScale));
+      actions.push_back(std::move(action));
+    }
+    if (released || !ImGui::IsItemActive()) {
+      drag.reset();
     }
   }
 
@@ -219,30 +246,74 @@ void RunPanelAction(flecs::world world, const PanelAction& action) {
   }
 }
 
-void PanelWindows::Draw(const z13::gui::GuiPanels& panels) {
+void PanelWindows::Draw(const z13::gui::GuiPanels& panels, bool touch_screen) {
   for (const z13::gui::Panel& panel : panels.panels) {
     if (panel.open) {
-      DrawPanel(panel);
+      DrawPanel(panel, touch_screen);
     }
   }
+}
+
+void PanelWindows::QueueAction(PanelAction action) {
+  actions_.push_back(std::move(action));
 }
 
 std::vector<PanelAction> PanelWindows::TakeActions() {
   return std::exchange(actions_, {});
 }
 
-void PanelWindows::DrawPanel(const z13::gui::Panel& panel) {
+void PanelWindows::DrawPanel(const z13::gui::Panel& panel, bool touch_screen) {
   const auto viewport = ImGui::GetMainViewport()->WorkSize;
   ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, viewport);
   ImGui::SetNextWindowSize({std::min(Em(kWindowWidthEm), viewport.x), std::min(Em(kWindowHeightEm), viewport.y)},
                            ImGuiCond_FirstUseEver);
+  if (panel.center_on_open) {
+    const auto* viewport = ImGui::GetMainViewport();
+    const auto center = viewport->GetWorkCenter();
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
+    ImGui::SetNextWindowCollapsed(false, ImGuiCond_Appearing);
+  }
+  const bool has_tabs = !panel.tabs.empty();
+  const ImGuiWindowFlags window_flags = has_tabs ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+                                                : ImGuiWindowFlags_None;
   bool kept = true;
-  if (ImGui::Begin(Labeled(panel.title, panel.id).c_str(), &kept)) {
-    for (const PanelWidget& widget : panel.widgets) {
-      if (widget.same_line) {
-        ImGui::SameLine();
+  if (ImGui::Begin(Labeled(panel.title, panel.id).c_str(), &kept, window_flags)) {
+    const bool reset_on_open = panel.center_on_open && ImGui::IsWindowAppearing();
+    if (reset_on_open) {
+      ImGui::SetWindowFocus();
+      ImGui::SetScrollY(0.f);
+    }
+    if (!has_tabs) {
+      UpdateTouchScroll();
+    }
+    const auto draw_widgets = [this, touch_screen](const std::vector<PanelWidget>& widgets) {
+      for (const PanelWidget& widget : widgets) {
+        if (widget.same_line) {
+          ImGui::SameLine();
+        }
+        DrawWidget(widget, touch_screen);
       }
-      DrawWidget(widget);
+    };
+    draw_widgets(panel.widgets);
+    if (has_tabs && ImGui::BeginTabBar("##panel_tabs")) {
+      for (const auto& tab : panel.tabs) {
+        const bool select_on_open = reset_on_open && &tab == &panel.tabs.front();
+        const auto flags = select_on_open ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        if (ImGui::BeginTabItem(tab.label.c_str(), nullptr, flags)) {
+          ImGui::PushID(tab.label.c_str());
+          if (ImGui::BeginChild("##content")) {
+            if (reset_on_open) {
+              ImGui::SetScrollY(0.f);
+            }
+            UpdateTouchScroll();
+            draw_widgets(tab.widgets);
+          }
+          ImGui::EndChild();
+          ImGui::PopID();
+          ImGui::EndTabItem();
+        }
+      }
+      ImGui::EndTabBar();
     }
   }
   ImGui::End();
@@ -251,7 +322,34 @@ void PanelWindows::DrawPanel(const z13::gui::Panel& panel) {
   }
 }
 
-void PanelWindows::DrawWidget(const PanelWidget& widget) {
+void PanelWindows::UpdateTouchScroll() {
+  const auto& io = ImGui::GetIO();
+  constexpr auto button = ImGuiMouseButton_Left;
+  if (io.MouseSource != ImGuiMouseSource_TouchScreen || !ImGui::IsMouseDown(button)) {
+    touch_scroll_window_ = 0;
+    touch_scrolling_ = false;
+    return;
+  }
+  const auto* window = ImGui::GetCurrentWindowRead();
+  if (ImGui::IsMouseClicked(button) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+      window->InnerRect.Contains(io.MousePos) && ImGui::GetScrollMaxY() > 0.f) {
+    touch_scroll_window_ = window->ID;
+    touch_scrolling_ = false;
+  }
+  if (touch_scroll_window_ != window->ID) {
+    return;
+  }
+  const ImVec2 travel = ImGui::GetMouseDragDelta(button);
+  if (!touch_scrolling_ && std::abs(travel.y) > std::abs(travel.x)) {
+    touch_scrolling_ = true;
+    ImGui::ClearActiveID();
+  }
+  if (touch_scrolling_) {
+    ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseDelta.y);
+  }
+}
+
+void PanelWindows::DrawWidget(const PanelWidget& widget, bool touch_screen) {
   const std::string label = Labeled(widget.label, widget.id);
   switch (widget.kind) {
     case PanelWidgetKind::kHeading:
@@ -261,7 +359,12 @@ void PanelWindows::DrawWidget(const PanelWidget& widget) {
       ImGui::TextUnformatted(widget.label.c_str());
       break;
     case PanelWidgetKind::kProblem:
-      ImGui::TextColored(kErrorColor, "%s", widget.label.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+      ImGui::TextWrapped("%s", widget.label.c_str());
+      ImGui::PopStyleColor();
+      if (widget.copyable_problem && ImGui::Button(Labeled("Copy error", widget.id).c_str())) {
+        ImGui::SetClipboardText(widget.label.c_str());
+      }
       break;
     case PanelWidgetKind::kButton:
       if (ImGui::Button(label.c_str(), {0.f, Em(kRowHeightEm)})) {
@@ -281,6 +384,14 @@ void PanelWindows::DrawWidget(const PanelWidget& widget) {
       }
       break;
     }
+    case PanelWidgetKind::kDecimal: {
+      double number = widget.decimal_value;
+      ImGui::SetNextItemWidth(Em(kFieldWidthEm));
+      if (ImGui::InputDouble(label.c_str(), &number, 0., 0., "%.9g", ImGuiInputTextFlags_EnterReturnsTrue)) {
+        Ask(widget.action, number);
+      }
+      break;
+    }
     case PanelWidgetKind::kToggle: {
       bool on = widget.chosen;
       if (ImGui::Checkbox(label.c_str(), &on)) {
@@ -290,17 +401,24 @@ void PanelWindows::DrawWidget(const PanelWidget& widget) {
     }
     case PanelWidgetKind::kPicker:
       ImGui::SetNextItemWidth(Em(kFieldWidthEm));
-      if (ImGui::BeginCombo(label.c_str(), widget.current.c_str())) {
-        for (const std::string& option : widget.options) {
+      if (ImGui::BeginCombo(label.c_str(), widget.current.c_str(), ImGuiComboFlags_HeightRegular)) {
+        UpdateTouchScroll();
+        for (std::size_t i = 0; i < widget.options.size(); ++i) {
+          const auto& option = widget.options[i];
+          ImGui::PushID(static_cast<int>(i));
           if (ImGui::Selectable(option.c_str(), option == widget.current)) {
-            Ask(widget.action, option);
+            Ask(widget.action, i < widget.option_values.size() ? widget.option_values[i] : option);
           }
+          ImGui::PopID();
         }
         ImGui::EndCombo();
       }
       break;
     case PanelWidgetKind::kPolygon:
-      DrawPolygon(widget, actions_, polygon_drag_);
+      DrawPolygon(widget, actions_, polygon_drag_, touch_screen);
+      if (ImGui::IsItemActivated()) {
+        touch_scroll_window_ = 0;
+      }
       break;
   }
 }

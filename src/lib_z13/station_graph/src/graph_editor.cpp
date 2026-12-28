@@ -242,11 +242,15 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
     return std::unexpected(std::format("no room '{}'", id));
   }
   const auto& original = graph_.nodes[*index];
-  if (!original.features || !original.features->gravity_route || !original.features->gravity_route->profile) {
-    return std::unexpected(std::format("room '{}' has no profiled gravity route", id));
+  const bool routed = HasProfileRoute(original);
+  if (!CanEditRoomProfile(original)) {
+    return std::unexpected("the room already has custom geometry");
+  }
+  if (!routed && !profile.links.empty()) {
+    return std::unexpected("a straight room profile applies to the entire room");
   }
   auto room = original;
-  auto& route = *room.features->gravity_route;
+  auto route = routed ? *room.features->gravity_route : StraightRoomRoute(room, schema_);
   const bool uses_base = route.profile_width == profile.width && route.profile_height == profile.height &&
                          *route.profile == profile.profile;
   if (profile.links.empty()) {
@@ -312,6 +316,24 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
     }
     if (sections.empty()) {
       route.profile_sections.reset();
+    }
+  }
+  if (routed) {
+    room.features->gravity_route = std::move(route);
+  } else {
+    auto rectangle = room;
+    if (rectangle.features) {
+      rectangle.features->straight_profile.reset();
+    }
+    if (route.profile == StraightRoomRoute(rectangle, schema_).profile) {
+      if (room.features) {
+        room.features->straight_profile.reset();
+      }
+    } else {
+      if (!room.features) {
+        room.features.emplace();
+      }
+      room.features->straight_profile = std::move(route.profile);
     }
   }
   if (room == original) {

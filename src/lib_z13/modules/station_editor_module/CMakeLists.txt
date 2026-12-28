@@ -27,5 +27,6 @@ z13_add_plugin(
   zodiac13::settings
   zodiac13::player
   zodiac13::station_graph
+  zodiac13::touch
   Boost::dll
 )

@@ -39,6 +39,7 @@
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/input/input_events.h>
 #include <z13/components/input/input_phases.h>
+#include <z13/components/input/touch_controls.h>
 #include <z13/components/gameplay/player.h>
 #include <z13/components/gameplay/role.h>
 #include <z13/components/station/spawn_stamp.h>
@@ -229,10 +230,18 @@ void RegisterSystems(flecs::world world) {
   world.system<const Item>("InventorySystem::GraphToolCaption")
       .with<CarriedBy>()
       .kind<z13::input::ClearActionFramePhase>()
+      .read<z13::input::ItemTouchLayer>()
       .write<ItemCaption>()
+      .write<z13::input::ItemTouchLayer>()
       .each([](flecs::entity item, const Item& kind) {
-        if (kind.kind == ItemKind::kStationGraphTool && !item.has<ItemCaption>()) {
+        if (kind.kind != ItemKind::kStationGraphTool) {
+          return;
+        }
+        if (!item.has<ItemCaption>()) {
           item.set(ItemCaption {.text = "Station graph"});
+        }
+        if (!item.has<z13::input::ItemTouchLayer>()) {
+          item.set(z13::input::ItemTouchLayer {.layer = z13::input::TouchLayer::kGraph});
         }
       });
 

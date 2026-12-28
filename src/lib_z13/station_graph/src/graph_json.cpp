@@ -286,6 +286,12 @@ z13::Status Validate(const Graph& graph, const PropertySchema& schema) {
         return std::unexpected(std::format("invalid route profile sections for room '{}'", node.id));
       }
     }
+    if (node.features && node.features->straight_profile) {
+      const auto& features = *node.features;
+      if (features.gravity_route || features.panels || !CheckProfile(*features.straight_profile)) {
+        return std::unexpected(std::format("invalid straight profile for room '{}'", node.id));
+      }
+    }
     if (auto valid = ValidateRoomFeatures(node, HeightOf(node, schema)); !valid) {
       return std::unexpected(valid.error());
     }

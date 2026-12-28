@@ -30,6 +30,6 @@ inline constexpr std::string_view kEditorPanelId = "station_editor";
 // its properties by the schema. Every widget asks one editor command.
 z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph_shown);
 
-z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft);
+z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on);
 
 }  // namespace z13::station_editor

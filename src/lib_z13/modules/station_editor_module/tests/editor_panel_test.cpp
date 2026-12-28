@@ -43,9 +43,9 @@ const z13::gui::Panel& EditorPanel(Z13TestWorld& test_world) {
   return *std::ranges::find(panels, kPanelId, &z13::gui::Panel::id);
 }
 
-const PanelWidget* Widget(const z13::gui::Panel& panel, std::string_view id) {
-  const auto found = std::ranges::find(panel.widgets, id, &PanelWidget::id);
-  return found != panel.widgets.end() ? &*found : nullptr;
+const PanelWidget* Widget(const z13::gui::PanelTab& tab, std::string_view id) {
+  const auto found = std::ranges::find(tab.widgets, id, &PanelWidget::id);
+  return found != tab.widgets.end() ? &*found : nullptr;
 }
 
 class EditorPanelTest : public ::testing::Test {
@@ -65,26 +65,33 @@ TEST_F(EditorPanelTest, TheOpenWindowIsAPanelWithARowForEachRoomAndEdge) {
 
   EXPECT_TRUE(panel.open);
   EXPECT_EQ(panel.on_close.command, "editor_window");
+  ASSERT_EQ(panel.tabs.size(), 3u);
+  EXPECT_EQ(panel.tabs[0].label, "Overview");
+  EXPECT_EQ(panel.tabs[1].label, "Rooms");
+  EXPECT_EQ(panel.tabs[2].label, "Edges");
   for (const std::string_view id : {"node_hall", "node_corridor", "node_lab", "edge_hall-corridor", "edge_corridor-lab"}) {
-    const PanelWidget* row = Widget(panel, id);
+    const std::size_t tab_index = id.starts_with("node_") ? 1 : 2;
+    const PanelWidget* row = Widget(panel.tabs[tab_index], id);
+    EXPECT_EQ(Widget(panel.tabs[0], id), nullptr);
+    EXPECT_EQ(Widget(panel.tabs[3 - tab_index], id), nullptr);
     ASSERT_NE(row, nullptr) << id;
     EXPECT_EQ(row->kind, PanelWidgetKind::kChoice);
     EXPECT_EQ(row->action.command, "editor_select");
     EXPECT_EQ(row->action.tag, z13::editor::kEditorTagName);
   }
-  EXPECT_NE(Widget(panel, "editor_undo"), nullptr);
-  EXPECT_NE(Widget(panel, "editor_pick"), nullptr);
+  EXPECT_NE(Widget(panel.tabs[0], "editor_undo"), nullptr);
+  EXPECT_NE(Widget(panel.tabs[0], "editor_pick"), nullptr);
 }
 
 TEST_F(EditorPanelTest, TheCameraButtonSaysWhetherTheOrbitCameraIsOn) {
-  const PanelWidget* button = Widget(EditorPanel(test_world_), "editor_camera");
+  const PanelWidget* button = Widget(EditorPanel(test_world_).tabs[0], "editor_camera");
   ASSERT_NE(button, nullptr);
   EXPECT_EQ(button->label, "Camera: off");
 
   ASSERT_TRUE(RunCommand(test_world_, "editor_camera"));
   test_world_.Tick();
 
-  EXPECT_EQ(Widget(EditorPanel(test_world_), "editor_camera")->label, "Camera: on");
+  EXPECT_EQ(Widget(EditorPanel(test_world_).tabs[0], "editor_camera")->label, "Camera: on");
 }
 
 TEST_F(EditorPanelTest, ThePickedRoomLightsItsRowAndShowsItsBoxAndPropertiesByTheirKind) {
@@ -92,30 +99,44 @@ TEST_F(EditorPanelTest, ThePickedRoomLightsItsRowAndShowsItsBoxAndPropertiesByTh
   test_world_.Tick();
   const z13::gui::Panel& panel = EditorPanel(test_world_);
 
-  EXPECT_TRUE(Widget(panel, "node_hall")->chosen);
-  EXPECT_FALSE(Widget(panel, "node_lab")->chosen);
-  const PanelWidget* width = Widget(panel, "hall_box_w");
+  EXPECT_TRUE(Widget(panel.tabs[1], "node_hall")->chosen);
+  EXPECT_FALSE(Widget(panel.tabs[1], "node_lab")->chosen);
+  const PanelWidget* width = Widget(panel.tabs[1], "hall_box_w");
   ASSERT_NE(width, nullptr);
   EXPECT_EQ(width->kind, PanelWidgetKind::kNumber);
   EXPECT_EQ(width->action.command, "editor_set_room");
   EXPECT_EQ(width->action.value_argument, "w");
   EXPECT_EQ(std::get<std::int64_t>(width->action.arguments.at("w")), width->value);
-  const PanelWidget* height = Widget(panel, "node_hall_height");
+  const PanelWidget* height = Widget(panel.tabs[1], "node_hall_height");
   ASSERT_NE(height, nullptr);
   EXPECT_EQ(height->kind, PanelWidgetKind::kNumber);
   EXPECT_LT(height->min, height->max);
   EXPECT_EQ(height->action.command, "editor_set_property");
   EXPECT_TRUE(height->action.value_as_text);
-  const PanelWidget* spawn = Widget(panel, "node_hall_spawn");
+  const PanelWidget* spawn = Widget(panel.tabs[1], "node_hall_spawn");
   ASSERT_NE(spawn, nullptr);
   EXPECT_EQ(spawn->kind, PanelWidgetKind::kToggle);
+}
+
+TEST_F(EditorPanelTest, FrameGravityUsesMetersPerSecondSquared) {
+  ASSERT_TRUE(RunCommand(test_world_, "editor_select", {{"target", Str("node")}, {"id", Str("hall")}}));
+  constexpr double kGravity = -8.125;
+  ASSERT_TRUE(RunCommand(test_world_, "editor_set_gravity",
+                         {{"id", Str("hall")}, {"axis", rfl::Generic(2)}, {"value", rfl::Generic(kGravity)}}));
+  test_world_.Tick();
+
+  const auto* gravity = Widget(EditorPanel(test_world_).tabs[1], "gravity_2");
+  ASSERT_NE(gravity, nullptr);
+  EXPECT_EQ(gravity->kind, PanelWidgetKind::kDecimal);
+  EXPECT_EQ(gravity->label, "Z (m/s²)");
+  EXPECT_DOUBLE_EQ(gravity->decimal_value, kGravity);
 }
 
 TEST_F(EditorPanelTest, ThePickedEdgeShowsItsKindAsAPicker) {
   ASSERT_TRUE(RunCommand(test_world_, "editor_select", {{"target", Str("edge")}, {"id", Str("hall-corridor")}}));
   test_world_.Tick();
 
-  const PanelWidget* kind = Widget(EditorPanel(test_world_), "edge_hall-corridor_kind");
+  const PanelWidget* kind = Widget(EditorPanel(test_world_).tabs[2], "edge_hall-corridor_kind");
 
   ASSERT_NE(kind, nullptr);
   EXPECT_EQ(kind->kind, PanelWidgetKind::kPicker);

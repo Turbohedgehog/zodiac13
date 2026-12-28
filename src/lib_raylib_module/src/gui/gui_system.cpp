@@ -45,6 +45,7 @@
 #include <lib_core/world/lifecycle.h>
 
 #include <z13/components/editor/editor_camera.h>
+#include <z13/components/editor/editor_view.h>
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/input/input_events.h>
 #include <z13/components/gameplay/net.h>
@@ -314,9 +315,17 @@ void RegisterSystems(flecs::world world) {
           // A joined client stays kConnecting while it restores the snapshot.
           gui::DrawLoadingScreen(std::string(kJoinLoadingLabel));
         }
-        panel_windows.Draw(panels);
+        const bool touch_screen = gui::IsTouchScreen(touch);
+        panel_windows.Draw(panels, touch_screen);
+        const auto* editor = world.try_get<z13::editor::EditorView>();
+        const bool editor_open = editor && editor->open;
+        const bool gameplay_ui = !paused && !console.open && editor_open;
+        const bool touch_available = touch && touch_layout;
+        if (gameplay_ui && touch_available && gui::DrawGraphToolClose(*touch, *touch_layout)) {
+          panel_windows.QueueAction({.command = "editor_return", .tag = std::string(z13::editor::kEditorTagName)});
+        }
         gui::DrawBuildInfo();
-        gui::DrawConsole(world, console, platform_data.platform->Window(), gui::IsTouchScreen(touch));
+        gui::DrawConsole(world, console, platform_data.platform->Window(), touch_screen);
         EndImGuiFrame();
       });
 

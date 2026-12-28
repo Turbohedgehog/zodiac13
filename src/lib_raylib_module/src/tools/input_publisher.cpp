@@ -174,8 +174,9 @@ zkey::Keycode MouseButtonToKeycode(Uint8 sdl_button) {
 
 // Relative-mouse look during gameplay; a free cursor while paused, while the GUI wants it or while the console is down.
 bool CursorShown(flecs::world world, const gui::ConsoleState* console) {
+  const auto* editor = world.try_get<z13::editor::EditorView>();
   return world.has<z13::gameplay::Pause>() || world.has<z13::gameplay::FreeCursor>() ||
-         (console != nullptr && console->open);
+         (console != nullptr && console->open) || (editor != nullptr && editor->open);
 }
 
 // The console's key by position, so it is the same one on any layout (the ё key of a Russian one).
@@ -303,6 +304,11 @@ void ReadInput(flecs::world world, SdlPlatform& platform, gui::ConsoleState* con
             world, source,
             z13::input::MousePos{static_cast<int>(event.motion.x),
                                  static_cast<int>(event.motion.y)});
+        const auto* editor = world.try_get<z13::editor::EditorView>();
+        const auto* camera = world.try_get<z13::editor::EditorCamera>();
+        if (editor && editor->open && !(camera && camera->active)) {
+          break;
+        }
         z13::input::MouseMoveEvent move{};
         move.delta = {static_cast<int>(event.motion.xrel), static_cast<int>(event.motion.yrel)};
         z13::input::EmitInputEvent(world, source, move);
