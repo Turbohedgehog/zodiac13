@@ -26,6 +26,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,6 +48,7 @@
 #include <station_graph/graph_assets.h>
 #include <station_graph/graph_diagnosis.h>
 #include <station_graph/graph_editor.h>
+#include <station_graph/graph_geometry.h>
 #include <station_graph/graph_json.h>
 #include <station_graph/graph_scene_edit.h>
 #include <station_graph/property_schema.h>
@@ -188,11 +190,11 @@ struct EditorProfileApplyCommand {
 };
 
 struct EditorSetGravityCommand {
-  using Command = z13::Command<std::string, "Sets a shared frame gravity component in hundredths of m/s² for room id.",
+  using Command = z13::Command<std::string, "Sets a shared frame gravity component in m/s² for room id.",
                                Tags<kDebugTag, kEditorTag>>;
   std::string id;
   int axis {};
-  int value {};
+  double value {};
 };
 
 struct EditorSetPropertyCommand {
@@ -352,7 +354,7 @@ graph::RouteProfileSection ProfileEdit(const ProfileDraft& draft) {
 
 void RestoreSelectedProfile(ProfileDraft& draft) {
   auto& route = draft.preview.route;
-  const auto& saved = *draft.original_room.features->gravity_route;
+  const auto& saved = draft.original_route;
   if (saved.profile_sections) {
     const auto& sections = *saved.profile_sections;
     const auto selected = std::ranges::find(sections, draft.selected_links, &graph::RouteProfileSection::links);
@@ -372,6 +374,19 @@ void RestoreSelectedProfile(ProfileDraft& draft) {
 
 void UpdateProfile(flecs::world world, EditorGraph& state) {
   auto& draft = *state.profile_draft;
+  if (!graph::HasProfileRoute(draft.original_room) && draft.preset != kOriginalProfile) {
+    auto& route = draft.preview.route;
+    const std::array cells {route.profile_width / z13::station::kCellSize,
+                            route.profile_height / z13::station::kCellSize};
+    for (auto& point : *route.profile) {
+      for (std::size_t axis = 0; axis < cells.size(); ++axis) {
+        const double cell_count = cells[axis];
+        if (std::isfinite(cell_count) && cell_count > 0.) {
+          point[axis] = std::round((point[axis] + 0.5) * cell_count) / cell_count - 0.5;
+        }
+      }
+    }
+  }
   draft.apply_error.clear();
   draft.preview.fit_error.clear();
   draft.preview.windows.clear();
@@ -445,11 +460,13 @@ void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyO
     return;
   }
   const auto& room = graph.nodes[*index];
-  if (!room.features || !room.features->gravity_route || !room.features->gravity_route->profile) {
-    reply.Fail("the room has no route profile");
+  const bool routed = graph::HasProfileRoute(room);
+  if (!graph::CanEditRoomProfile(room)) {
+    reply.Fail("the room already has custom geometry");
     return;
   }
-  auto route = *room.features->gravity_route;
+  const auto source = routed ? *room.features->gravity_route : graph::StraightRoomRoute(room, state.editor->schema());
+  auto route = source;
   if (route.nodes.empty() || route.links.empty() || route.links.size() > std::numeric_limits<int>::max()) {
     reply.Fail("the room needs a nonempty route");
     return;
@@ -458,10 +475,37 @@ void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyO
   for (auto& node : route.nodes) {
     Eigen::Map<Eigen::Vector3d>(node.position.data()) += origin;
   }
-  state.profile_draft = ProfileDraft {.original_room = room, .start = route.nodes.front().id,
-                                      .link_count = static_cast<int>(route.links.size()),
-                                      .manual_profile = *route.profile,
-                                      .preview = {.route = std::move(route)}};
+  const graph::RouteNode* nearest = &route.nodes.front();
+  if (const auto player = LocalPlayerPose(world)) {
+    const Eigen::Vector3f player_world_cells = player->block<3, 1>(0, 3) / z13::station::kCellSize;
+    const Eigen::Vector3d player_position =
+        (GraphToWorldCells(graph).inverse() * player_world_cells).cast<double>() * z13::station::kCellSize;
+    nearest = &*std::ranges::min_element(route.nodes, {}, [&](const graph::RouteNode& node) {
+      return (graph::PoseOf(node).position - player_position).squaredNorm();
+    });
+  }
+
+  ProfileDraft draft {.original_room = room, .original_route = source,
+                      .start = route.nodes.front().id, .nearest_node = nearest->id,
+                      .nearest_node_cells = (graph::PoseOf(*nearest).position / z13::station::kCellSize).cast<float>(),
+                      .link_count = static_cast<int>(route.links.size()), .manual_profile = *route.profile,
+                      .preview = {.route = std::move(route)}};
+  if (const auto& sections = draft.preview.route.profile_sections) {
+    const auto section = std::ranges::find_if(*sections, [&](const graph::RouteProfileSection& candidate) {
+      // Boundary nodes use the base outline where the section joins the rest of the corridor.
+      return candidate.links.size() > 1 &&
+             std::ranges::any_of(std::span(candidate.links).subspan(1), [&](const graph::RouteLink& link) {
+               return link.from == draft.nearest_node;
+             });
+    });
+    if (section != sections->end()) {
+      draft.start = section->links.front().from;
+      draft.link_count = static_cast<int>(section->links.size());
+      draft.choices = section->links;
+      draft.restore_selected_profile = true;
+    }
+  }
+  state.profile_draft = std::move(draft);
   UpdateProfile(world, state);
   reply.Succeed(room.id);
 }
@@ -655,7 +699,8 @@ z13::Status CommitProfile(flecs::world world, EditorGraph& state, const ProfileD
     return {};
   }
   const auto* scene = world.try_get<z13::station::StationGraphIdentity>();
-  const bool matching_scene = scene && scene->name == z13::building::primitives::kGraphBuiltScene &&
+  const bool matching_scene = graph::HasProfileRoute(draft.original_room) && scene &&
+                              scene->name == z13::building::primitives::kGraphBuiltScene &&
                               scene->name == state.source_name;
   if (matching_scene && grid.is_valid() && world.has<z13::gameplay::Gameplay>()) {
     if (grid.id() != state.applied_grid || !state.live_profile_edits) {
@@ -899,7 +944,7 @@ void RegisterEditorCommandSystems(flecs::world world) {
       world, "EditorCommands::SetGravity", applies,
       [](flecs::iter& it, size_t, const EditorSetGravityCommand& request, ReplyOf<EditorSetGravityCommand>& reply) {
         Edited(it.world(), reply, [&](graph::GraphEditor& editor) {
-          return editor.SetFrameGravity(request.id, request.axis, request.value / 100.);
+          return editor.SetFrameGravity(request.id, request.axis, request.value);
         });
       });
   CommandSystem<EditorSetPropertyCommand>(

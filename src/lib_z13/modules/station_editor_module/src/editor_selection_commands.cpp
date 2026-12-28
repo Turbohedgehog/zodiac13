@@ -31,6 +31,8 @@
 #include <z13/components/input/input_events.h>
 #include <z13_settings/settings.h>
 #include <station_graph/graph_pick.h>
+#include <station_graph/graph_geometry.h>
+#include <touch/touch_mapping.h>
 #include <z13/components/editor/editor_camera.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/station/block_spec.h>
@@ -56,7 +58,8 @@ constexpr std::string_view kNothingAimedAt = "nothing is aimed at";
 constexpr std::string_view kNoPlayer = "the local player is not in the world";
 constexpr std::string_view kCameraOff = "the orbit camera is off (editor_camera) or has not drawn yet";
 constexpr std::string_view kPickAtName = "editor_pick_at";
-constexpr std::string_view kCameraCommand = "editor_camera";
+constexpr std::string_view kProfileCommand = "editor_profile";
+constexpr std::string_view kReturnCommand = "editor_return";
 // The player's forward axis in its pose (the building module aims along the same column).
 constexpr int kForwardColumn = 0;
 
@@ -179,34 +182,68 @@ bool HoldsGraphTool(flecs::world world) {
   return kind != nullptr && kind->kind == z13::inventory::ItemKind::kStationGraphTool;
 }
 
-void PickToolRoom(flecs::world world) {
-  const auto editor = LoadedEditor(world);
-  const auto player = LocalPlayerPose(world);
-  if (!editor || !player) {
-    return;
-  }
-  const auto pose = GraphToWorldCells(editor->get().graph());
-  const Eigen::Vector3f origin = player->block<3, 1>(0, 3) / z13::station::kCellSize;
-  const Eigen::Vector3f direction = player->block<3, 3>(0, 0).col(kForwardColumn);
-  const auto ray = GraphLocalRay(pose, {.origin = origin, .direction = direction});
-  const auto pick = graph::PickRoomAlong(editor->get().graph(), editor->get().schema(), ray.origin, ray.direction);
-  if (!pick) {
-    return;
-  }
-  const auto submitted = SubmitCommand(world, {.tags = {std::string(z13::editor::kEditorTagName)}}, kCameraCommand,
-                                       rfl::Generic(rfl::Generic::Object {}), [](CommandResult result) {
+void SubmitToolCommand(flecs::world world, std::string_view command, rfl::Generic::Object arguments = {}) {
+  const CommandFilter filter {.tags = {std::string(z13::editor::kEditorTagName)}};
+  const auto submitted = SubmitCommand(world, filter, command, rfl::Generic(std::move(arguments)),
+                                       [](CommandResult result) {
                                          if (!result) {
                                            log_error("{}", result.error());
                                          }
                                        });
   if (!submitted) {
     log_error("{}", submitted.error());
+  }
+}
+
+void PickToolRoom(flecs::world world) {
+  const auto editor = LoadedEditor(world);
+  const auto player = LocalPlayerPose(world);
+  if (!editor || !player) {
     return;
+  }
+  const auto& graph = editor->get().graph();
+  const auto pose = GraphToWorldCells(graph);
+  const Eigen::Vector3f origin = player->block<3, 1>(0, 3) / z13::station::kCellSize;
+  const Eigen::Vector3f direction = player->block<3, 3>(0, 0).col(kForwardColumn);
+  const auto ray = GraphLocalRay(pose, {.origin = origin, .direction = direction});
+  const auto pick = graph::PickRoomAlong(graph, editor->get().schema(), ray.origin, ray.direction);
+  const graph::Node* room = nullptr;
+  if (pick) {
+    const auto index = graph::FindNode(graph, pick->id);
+    if (index) {
+      room = &graph.nodes[*index];
+    }
   }
   world.get_mut<z13::editor::EditorCamera>().tool_opened = true;
   auto& view = world.get_mut<z13::editor::EditorView>();
-  view.selected = EditorSelection {.target = EditorTarget::kRoom, .id = pick->id};
   view.open = true;
+  if (!room) {
+    view.selected.reset();
+    return;
+  }
+  view.selected = EditorSelection {.target = EditorTarget::kRoom, .id = room->id};
+  if (graph::CanEditRoomProfile(*room)) {
+    rfl::Generic::Object arguments;
+    arguments["id"] = rfl::Generic(room->id);
+    SubmitToolCommand(world, kProfileCommand, std::move(arguments));
+  }
+}
+
+void OnToolTouch(flecs::iter& it, size_t, const z13::input::TouchDownEvent& event,
+                 const z13::TouchLayout& layout, const z13::input::TouchControls& controls) {
+  auto world = it.world();
+  if (controls.layer != z13::input::TouchLayer::kGraph || world.has<z13::gameplay::Pause>() || !HoldsGraphTool(world)) {
+    return;
+  }
+  if (z13::input::touch::ControlAt(layout, controls.layer, event.position, event.screen_size) !=
+      z13::input::TouchControl::kPrimary) {
+    return;
+  }
+  if (world.get<z13::editor::EditorView>().open) {
+    SubmitToolCommand(world, kReturnCommand);
+  } else {
+    PickToolRoom(world);
+  }
 }
 
 // A miss leaves the selection as it was.
@@ -216,7 +253,7 @@ void OnClick(flecs::iter& it, size_t, const z13::input::MouseButtonDownEvent& ev
   }
   if (view.active) {
     SubmitPixelPick(it.world(), {event.pos.x, event.pos.y});
-  } else if (HoldsGraphTool(it.world())) {
+  } else if (!it.world().get<z13::editor::EditorView>().open && HoldsGraphTool(it.world())) {
     PickToolRoom(it.world());
   }
 }
@@ -258,6 +295,10 @@ void RegisterEditorSelectionSystems(flecs::world world) {
   world.observer<const z13::input::MouseButtonDownEvent, const z13::editor::EditorCamera>("EditorSelection::OnClick")
       .event<z13::input::SystemInputEventType>()
       .each(OnClick);
+  world.observer<const z13::input::TouchDownEvent, const z13::TouchLayout,
+                 const z13::input::TouchControls>("EditorSelection::OnToolTouch")
+      .event<z13::input::SystemInputEventType>()
+      .each(OnToolTouch);
 }
 
 }  // namespace z13::station_editor

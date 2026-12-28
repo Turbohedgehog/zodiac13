@@ -26,7 +26,7 @@
 
 namespace z13::gui {
 
-using PanelArgument = std::variant<std::string, std::int64_t>;
+using PanelArgument = std::variant<std::string, std::int64_t, double>;
 inline constexpr std::int64_t kProfileCanvasCoordinateScale = 1000000;
 
 // A command the panel asks when its widget is used. `value_argument` names the argument that takes the widget's new
@@ -47,6 +47,7 @@ enum class PanelWidgetKind : std::uint8_t {
   kButton,
   kChoice,
   kNumber,
+  kDecimal,
   kToggle,
   kPicker,
   kPolygon,
@@ -60,12 +61,15 @@ struct PanelWidget {
   std::string label;
   // Next to the widget before it, not below.
   bool same_line {};
+  bool copyable_problem {};
   // A choice (a list row) is lit while chosen; a toggle is on.
   bool chosen {};
   int value {};
   int min {};
   int max {};
+  double decimal_value {};
   std::vector<std::string> options;
+  std::vector<std::string> option_values;
   // What a picker shows now.
   std::string current;
   PanelAction action;
@@ -73,8 +77,13 @@ struct PanelWidget {
   std::vector<Eigen::Vector2f> polygon;
   bool polygon_editable {};
   Eigen::Vector2f polygon_scale {Eigen::Vector2f::Ones()};
-  Eigen::Vector2f polygon_input_offset {Eigen::Vector2f::Zero()};
+  Eigen::Vector2f polygon_input_offset {Eigen::Vector2f::Constant(-0.5f)};
   Eigen::Vector2f polygon_input_extent {Eigen::Vector2f::Ones()};
+};
+
+struct PanelTab {
+  std::string label;
+  std::vector<PanelWidget> widgets;
 };
 
 // A window the modules describe and the renderer draws, knowing nothing of what it is for: the panel's owner rebuilds
@@ -85,6 +94,8 @@ struct Panel {
   bool open {};
   std::vector<PanelWidget> widgets;
   PanelAction on_close;
+  std::vector<PanelTab> tabs;
+  bool center_on_open {};
 };
 
 // Every panel, by id. Client only, never state.

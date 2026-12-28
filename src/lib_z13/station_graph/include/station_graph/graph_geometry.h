@@ -56,6 +56,10 @@ struct CellBox {
 // The room's free height, the schema's default where the node leaves it out.
 int HeightOf(const Node& node, const PropertySchema& schema);
 
+Route StraightRoomRoute(const Node& node, const PropertySchema& schema);
+bool HasProfileRoute(const Node& node);
+bool CanEditRoomProfile(const Node& node);
+
 // Everything the room takes: the floor slab, the free height and the ceiling slab, the wall ring included.
 CellBox CellsOfRoom(const Node& node, const PropertySchema& schema);
 

@@ -40,7 +40,10 @@ inline constexpr std::array kProfilePresets {kOriginalProfile, kRectangleProfile
 
 struct ProfileDraft {
   z13::editor::graph::Node original_room;
+  z13::editor::graph::Route original_route;
   std::string start;
+  std::string nearest_node;
+  Eigen::Vector3f nearest_node_cells {Eigen::Vector3f::Zero()};
   int link_count {};
   std::vector<z13::editor::graph::RouteLink> choices;
   std::vector<z13::editor::graph::RouteBranch> branches;

@@ -67,11 +67,11 @@ struct EditorItemView {
   // Rooms only.
   std::optional<EditorBox> box;
   std::vector<EditorPropertyView> properties;
-  // Gravity is shared by all rooms on the same frame, in hundredths of m/s².
-  std::optional<std::array<int, 3>> gravity;
+  // Gravity is shared by all rooms on the same frame, in m/s².
+  std::optional<std::array<double, 3>> gravity;
   std::string frame;
   std::string section;
-  bool has_route_profile {};
+  bool can_edit_profile {};
 };
 
 // What the editor's window shows of the graph being edited, filled by the plugin while `open`. Client only, never state.

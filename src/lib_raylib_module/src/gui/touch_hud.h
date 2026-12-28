@@ -30,4 +30,6 @@ namespace z13::raylib::gui {
 void DrawTouchHud(const z13::input::TouchControls& controls, const z13::TouchLayout& layout,
                   std::optional<std::string_view> tool_action);
 
+bool DrawGraphToolClose(const z13::input::TouchControls& controls, const z13::TouchLayout& layout);
+
 }  // namespace z13::raylib::gui

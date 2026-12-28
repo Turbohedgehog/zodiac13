@@ -21,6 +21,7 @@
 
 #include <Eigen/Core>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <touch/touch_mapping.h>
 
@@ -94,6 +95,30 @@ void DrawTouchHud(const z13::input::TouchControls& controls, const z13::TouchLay
   if (stick != controls.fingers.end()) {
     DrawStick(draw, *stick, controls, layout);
   }
+}
+
+bool DrawGraphToolClose(const z13::input::TouchControls& controls, const z13::TouchLayout& layout) {
+  if (!controls.used || controls.layer != z13::input::TouchLayer::kGraph || controls.screen_size.y() <= 0.f) {
+    return false;
+  }
+  const auto center = ToImGui(z13::input::touch::ButtonCenter(layout, controls.layer, TouchControl::kPrimary,
+                                                            controls.screen_size), controls.screen_size);
+  const float radius = ToImGui(z13::input::touch::ButtonRadius(layout, controls.screen_size), controls.screen_size);
+  const ImVec2 size {2.f * radius, 2.f * radius};
+  ImGui::SetNextWindowPos({center.x - radius, center.y - radius});
+  ImGui::SetNextWindowSize(size);
+  ImGui::SetNextWindowBgAlpha(0.f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+  constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+  bool clicked = false;
+  if (ImGui::Begin("##graph_tool_close", nullptr, flags)) {
+    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    clicked = ImGui::Button("Tool", size);
+  }
+  ImGui::End();
+  ImGui::PopStyleVar();
+  return clicked;
 }
 
 }  // namespace z13::raylib::gui

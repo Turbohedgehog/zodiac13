@@ -519,7 +519,7 @@ void KeepSoftKeyboard(const ConsoleState& console, SDL_Window* window) {
   if (window == nullptr) {
     return;
   }
-  const bool wanted = console.open && console.keyboard;
+  const bool wanted = console.open ? console.keyboard : ImGui::GetIO().WantTextInput;
   if (wanted != SDL_TextInputActive(window)) {
     if (wanted) {
       SDL_StartTextInput(window);

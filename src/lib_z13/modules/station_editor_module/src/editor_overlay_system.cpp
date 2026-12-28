@@ -73,6 +73,7 @@ constexpr std::string_view kKindProperty = "kind";
 constexpr z13::Rgba kProfileTint {90, 195, 255, 92};
 constexpr z13::Rgba kProfileWindowTint {175, 245, 255, 42};
 constexpr z13::Rgba kProfileRouteColor {90, 195, 255, 255};
+constexpr z13::Rgba kNearestProfileNodeColor {255, 110, 235, 255};
 constexpr z13::Rgba kRoomColor {120, 170, 255, 255};
 constexpr z13::Rgba kGravityRouteColor {128, 240, 175, 255};
 constexpr z13::Rgba kDoorColor {90, 220, 110, 255};
@@ -372,6 +373,7 @@ void RegisterSystems(flecs::world world) {
           for (std::size_t i = 1; i < route.size(); ++i) {
             layer->segments.push_back({.a = pose * route[i - 1], .b = pose * route[i], .color = kProfileRouteColor});
           }
+          AddNodeMarker(*layer, draft.nearest_node_cells, pose, kNearestProfileNodeColor);
           if (draft.preview.faces) {
             for (const auto& face : *draft.preview.faces) {
               layer->triangles.push_back({.vertices = {pose * face[0].cast<float>(), pose * face[1].cast<float>(),

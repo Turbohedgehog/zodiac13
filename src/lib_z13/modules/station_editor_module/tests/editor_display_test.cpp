@@ -153,6 +153,28 @@ TEST_F(EditorDisplayTest, AnEditChangesTheValueTheViewShowsAndTheWindowCommandCl
   EXPECT_FALSE(test_world_.World().get<z13::editor::EditorView>().open);
 }
 
+TEST_F(EditorDisplayTest, OpensTheBridgeAsARectangularProfileWithoutChangingTheGraph) {
+  ASSERT_TRUE(RunCommand(test_world_, "editor_load",
+                         {{"name", rfl::Generic(std::string(z13::testing::kDiscoveryScene))}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  Show();
+  const auto before = RunCommand(test_world_, "editor_show");
+  ASSERT_TRUE(before);
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(std::string("bridge"))}}));
+  test_world_.Tick();
+  const auto& panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
+  const auto profile = std::ranges::find(panels, "station_profile", &z13::gui::Panel::id);
+  ASSERT_NE(profile, panels.end());
+  ASSERT_FALSE(profile->tabs.empty());
+  const auto& widgets = profile->tabs.front().widgets;
+  const auto canvas = std::ranges::find(widgets, "cross_section", &z13::gui::PanelWidget::id);
+  ASSERT_NE(canvas, widgets.end());
+  EXPECT_EQ(canvas->polygon.size(), 4u);
+  EXPECT_FALSE(GraphLayer(test_world_).triangles.empty());
+  EXPECT_EQ(std::ranges::find(widgets, "fit_problem", &z13::gui::PanelWidget::id), widgets.end());
+  EXPECT_EQ(RunCommand(test_world_, "editor_show"), before);
+}
+
 TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEditingTheGraph) {
   const std::string discovery(z13::testing::kDiscoveryScene);
   ASSERT_TRUE(RunCommand(test_world_, "editor_load", {{"name", rfl::Generic(discovery)}}));
@@ -167,6 +189,26 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   const auto& initial = GraphLayer(test_world_).triangles;
   ASSERT_FALSE(initial.empty());
   const float initial_y = initial.front().vertices.front().y();
+  const auto& initial_panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
+  const auto initial_profile = std::ranges::find(initial_panels, "station_profile", &z13::gui::Panel::id);
+  ASSERT_NE(initial_profile, initial_panels.end());
+  ASSERT_EQ(initial_profile->tabs.size(), 2u);
+  EXPECT_EQ(initial_profile->tabs.front().label, "Profile");
+  EXPECT_EQ(initial_profile->tabs.back().label, "Route");
+  const auto camera_button = std::ranges::find(initial_profile->widgets, "editor_camera", &z13::gui::PanelWidget::id);
+  ASSERT_NE(camera_button, initial_profile->widgets.end());
+  EXPECT_EQ(camera_button->label, "External view");
+  const auto& initial_widgets = initial_profile->tabs.front().widgets;
+  const auto shape = std::ranges::find(initial_widgets, "profile_preset", &z13::gui::PanelWidget::id);
+  const auto canvas = std::ranges::find(initial_widgets, "cross_section", &z13::gui::PanelWidget::id);
+  const auto nearest_node = std::ranges::find(initial_widgets, "nearest_node", &z13::gui::PanelWidget::id);
+  ASSERT_NE(shape, initial_widgets.end());
+  ASSERT_NE(canvas, initial_widgets.end());
+  ASSERT_NE(nearest_node, initial_widgets.end());
+  EXPECT_EQ(shape->current, "Original");
+  EXPECT_GE(canvas->polygon.size(), 3u);
+  EXPECT_GT(canvas->polygon_scale.x(), 0.f);
+  EXPECT_GT(canvas->polygon_scale.y(), 0.f);
 
   constexpr std::int64_t kResizedWidth = 21;
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_size",
@@ -183,11 +225,12 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_preset", {{"preset", rfl::Generic(std::string("Triangle"))}}));
   test_world_.Tick();
   EXPECT_EQ(GraphLayer(test_world_).triangles.size(), kSelectedLinks * kTriangleProfileEdges * kFacesPerEdge);
-  EXPECT_EQ(GraphLayer(test_world_).segments.size(), base_segments + kSelectedLinks);
+  EXPECT_EQ(GraphLayer(test_world_).segments.size(), base_segments + kMarkerSegments + kSelectedLinks);
   const auto& panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
   const auto profile_panel = std::ranges::find(panels, "station_profile", &z13::gui::Panel::id);
   ASSERT_NE(profile_panel, panels.end());
-  const auto& widgets = profile_panel->widgets;
+  ASSERT_FALSE(profile_panel->tabs.empty());
+  const auto& widgets = profile_panel->tabs.front().widgets;
   EXPECT_EQ(std::ranges::find(widgets, "apply_profile", &z13::gui::PanelWidget::id), widgets.end());
   EXPECT_NE(std::ranges::find(widgets, "fit_problem", &z13::gui::PanelWidget::id), widgets.end());
   EXPECT_FALSE(RunCommand(test_world_, "editor_profile_apply"));
@@ -196,13 +239,13 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_clear"));
   test_world_.Tick();
   EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
-  EXPECT_EQ(GraphLayer(test_world_).segments.size(), base_segments + kSelectedLinks);
+  EXPECT_EQ(GraphLayer(test_world_).segments.size(), base_segments + kMarkerSegments + kSelectedLinks);
 
   constexpr std::int64_t kBeyondRoute = 100;
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile_links", {{"count", rfl::Generic(kBeyondRoute)}}));
   test_world_.Tick();
   EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
-  EXPECT_EQ(GraphLayer(test_world_).segments.size(), base_segments);
+  EXPECT_EQ(GraphLayer(test_world_).segments.size(), base_segments + kMarkerSegments);
 
   ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
   test_world_.Tick();
@@ -227,7 +270,8 @@ TEST_F(EditorDisplayTest, ProfileApplyRefusesAnIncompatibleShapeAndRecordsOneVal
   const auto& panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
   const auto profile_panel = std::ranges::find(panels, "station_profile", &z13::gui::Panel::id);
   ASSERT_NE(profile_panel, panels.end());
-  const auto& widgets = profile_panel->widgets;
+  ASSERT_FALSE(profile_panel->tabs.empty());
+  const auto& widgets = profile_panel->tabs.front().widgets;
   EXPECT_NE(std::ranges::find(widgets, "fit_problem", &z13::gui::PanelWidget::id), widgets.end());
   EXPECT_EQ(std::ranges::find(widgets, "apply_profile", &z13::gui::PanelWidget::id), widgets.end());
   const auto refused = RunCommand(test_world_, "editor_profile_apply");

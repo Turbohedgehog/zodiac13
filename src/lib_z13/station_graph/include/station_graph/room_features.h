@@ -39,6 +39,7 @@ struct RoomFeatures {
   std::vector<WallInsert> wall_inserts;
   std::optional<std::vector<RoomPanelCorners>> panels;
   std::optional<Route> gravity_route;
+  std::optional<std::vector<std::array<double, 2>>> straight_profile;
   bool operator==(const RoomFeatures&) const = default;
 };
 
