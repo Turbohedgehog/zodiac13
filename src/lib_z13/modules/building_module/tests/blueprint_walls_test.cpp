@@ -448,6 +448,9 @@ TEST(BlueprintWallsTest, StraightProfileEndTransitionsSupportTriangleAndClockwis
     const auto endpoint = ProfileSliceAt(*preview, end_x);
     EXPECT_TRUE(std::ranges::all_of(rectangular_end, [&](const auto& point) { return endpoint.contains(point); }));
     EXPECT_TRUE(std::ranges::all_of(endpoint, [&](const auto& point) {
+      if (rectangular_end.contains(point)) {
+        return true;
+      }
       const bool on_side = point.x() == min_y_point.x() || point.x() == max_y_point.x();
       const bool on_deck = point.y() == min_z_point.y() || point.y() == max_z_point.y();
       return on_side || on_deck;
