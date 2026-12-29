@@ -433,14 +433,51 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
 z13::Status AppendProfileWalls(const Route& route, const building::primitives::Palette& palette,
                                building::primitives::BlueprintGridPart& part, ProfileWallOptions options) {
   using building::primitives::Triangle;
-  if (!route.profile || route.profile->size() < 3 || route.links.empty()) {
+  std::optional<Route> expanded_route;
+  const Route* build_route = &route;
+  if (route.nodes.size() == 2 && route.links.size() == 1 && route.profile_sections &&
+      std::ranges::any_of(*route.profile_sections, [&](const RouteProfileSection& section) {
+        return section.links == route.links;
+      })) {
+    expanded_route = route;
+    Route& expanded = *expanded_route;
+    const auto start = std::ranges::find(route.nodes, route.links.front().from, &RouteNode::id);
+    const auto end = std::ranges::find(route.nodes, route.links.front().to, &RouteNode::id);
+    if (start == route.nodes.end() || end == route.nodes.end()) {
+      return std::unexpected("a profile section needs a continuous path through the route");
+    }
+    RouteNode middle;
+    middle.id = std::format("{}-profile-midpoint", route.id);
+    while (std::ranges::any_of(expanded.nodes, [&](const RouteNode& node) { return node.id == middle.id; })) {
+      middle.id.push_back('_');
+    }
+    const Eigen::Vector3d middle_position =
+        (Eigen::Map<const Eigen::Vector3d>(start->position.data()) +
+         Eigen::Map<const Eigen::Vector3d>(end->position.data())) * 0.5;
+    middle.position = {middle_position.x(), middle_position.y(), middle_position.z()};
+    const Eigen::Quaterniond start_rotation(start->rotation[0], start->rotation[1], start->rotation[2], start->rotation[3]);
+    const Eigen::Quaterniond end_rotation(end->rotation[0], end->rotation[1], end->rotation[2], end->rotation[3]);
+    const Eigen::Quaterniond middle_rotation = start_rotation.normalized().slerp(0.5, end_rotation.normalized());
+    middle.rotation = {middle_rotation.w(), middle_rotation.x(), middle_rotation.y(), middle_rotation.z()};
+    expanded.nodes.push_back(std::move(middle));
+    expanded.links = {{.from = start->id, .to = expanded.nodes.back().id},
+                      {.from = expanded.nodes.back().id, .to = end->id}};
+    for (auto& section : *expanded.profile_sections) {
+      if (section.links == route.links) {
+        section.links = expanded.links;
+      }
+    }
+    build_route = &expanded;
+  }
+  const Route& build = *build_route;
+  if (!build.profile || build.profile->size() < 3 || build.links.empty()) {
     return std::unexpected("a profile wall needs a polygon and at least one route link");
   }
-  const auto& profile = *route.profile;
+  const auto& profile = *build.profile;
   if (!options.prototype && !IsNormalizedRouteProfile(profile)) {
     return std::unexpected("invalid route profile outline");
   }
-  const Eigen::Vector2d dimensions {route.profile_width, route.profile_height};
+  const Eigen::Vector2d dimensions {build.profile_width, build.profile_height};
   if (!dimensions.allFinite() || (dimensions.array() <= 0.0).any()) {
     return std::unexpected("invalid profile dimensions");
   }
@@ -452,9 +489,9 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
   std::unordered_map<std::string_view, const RouteProfileSection*> section_at_node;
   std::size_t vertex_count = profile.size();
   bool needs_perimeter_stitch = false;
-  if (route.profile_sections) {
+  if (build.profile_sections) {
     std::set<std::pair<std::string_view, std::string_view>> section_links;
-    for (const auto& section : *route.profile_sections) {
+    for (const auto& section : *build.profile_sections) {
       if (section.links.empty() || (!options.prototype && section.links.size() < 2)) {
         return std::unexpected("a profile section needs at least two links for transitions");
       }
@@ -466,7 +503,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
       if (!valid_dimensions || (!options.prototype && !corresponding_outline) || section.profile.size() < 3) {
         return std::unexpected("a profile section needs valid dimensions and matching vertices and winding");
       }
-      const auto selection = SelectRoute(route, section.links.front().from, section.links.size(), section.links);
+      const auto selection = SelectRoute(build, section.links.front().from, section.links.size(), section.links);
       if (!selection.error.empty() || selection.route.links != section.links) {
         return std::unexpected("a profile section needs a continuous path through the route");
       }
@@ -480,8 +517,8 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
                                 ProfileAreaTwice(section.profile) * area_twice < 0.0;
       if (section.links.size() == 1) {
         const auto& only_link = section.links.front();
-        const bool starts_at_route_end = !std::ranges::contains(route.links, only_link.from, &RouteLink::to);
-        const bool ends_at_route_end = !std::ranges::contains(route.links, only_link.to, &RouteLink::from);
+        const bool starts_at_route_end = !std::ranges::contains(build.links, only_link.from, &RouteLink::to);
+        const bool ends_at_route_end = !std::ranges::contains(build.links, only_link.to, &RouteLink::from);
         if (!starts_at_route_end) {
           section_at_node.try_emplace(only_link.from, &section);
         }
@@ -492,7 +529,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
       // Leave the boundary slices on the base profile, so adjacent links meet on the same vertices.
       for (std::size_t i = 1; i < section.links.size(); ++i) {
         const auto& id = section.links[i].from;
-        const auto count = std::ranges::count_if(route.links, [&](const auto& link) {
+        const auto count = std::ranges::count_if(build.links, [&](const auto& link) {
           return link.from == id || link.to == id;
         });
         if (!options.prototype && (count != 2 || section_at_node.contains(id))) {
@@ -504,8 +541,8 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
   }
   const bool stitch_perimeters = needs_perimeter_stitch && options.prototype && options.window_faces.empty();
   std::unordered_map<std::string_view, ProfileSlice> slices;
-  for (std::size_t i = 0; i < route.nodes.size(); ++i) {
-    const auto& node = route.nodes[i];
+  for (std::size_t i = 0; i < build.nodes.size(); ++i) {
+    const auto& node = build.nodes[i];
     const RoutePose pose = PoseOf(node);
     ProfileSlice slice {.center = pose.position};
     const auto section = section_at_node.find(node.id);
@@ -538,6 +575,25 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
       return std::unexpected(std::format("duplicate profile node '{}'", node.id));
     }
   }
+  if (expanded_route) {
+    const auto start = slices.find(build.links.front().from);
+    const auto middle = slices.find(build.links.front().to);
+    const auto end = slices.find(build.links.back().to);
+    if (start == slices.end() || middle == slices.end() || end == slices.end()) {
+      return std::unexpected("a single-link profile needs two distinct route transitions");
+    }
+    const Eigen::Array3d start_cells = (start->second.center / station::kCellSize).array().round();
+    const Eigen::Array3d middle_cells = (middle->second.center / station::kCellSize).array().round();
+    const Eigen::Array3d end_cells = (end->second.center / station::kCellSize).array().round();
+    if ((start_cells == middle_cells).all() || (middle_cells == end_cells).all()) {
+      return std::unexpected("the route link is too short for two distinct profile transitions on the grid");
+    }
+    const Eigen::Vector3d x_axis = Eigen::Vector3d::UnitX();
+    const bool aligned_with_x = std::ranges::all_of(build.nodes, [&](const RouteNode& node) {
+      return std::abs(std::abs(PoseOf(node).orientation.col(0).dot(x_axis)) - 1.0) <= kPoseTolerance;
+    });
+    options.keep_x_extent |= aligned_with_x;
+  }
 
   std::optional<ProfileEnvelope> envelope;
   if (options.straight_room_transitions) {
@@ -556,8 +612,8 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
   std::vector<station::Block> panels;
   std::vector<Triangle> triangles;
   std::vector<Eigen::AlignedBox<int, 3>> surface_bounds;
-  for (std::size_t link_index = 0; link_index < route.links.size(); ++link_index) {
-    const auto& link = route.links[link_index];
+  for (std::size_t link_index = 0; link_index < build.links.size(); ++link_index) {
+    const auto& link = build.links[link_index];
     const auto from = slices.find(link.from);
     const auto to = slices.find(link.to);
     if (from == slices.end() || to == slices.end() || from == to) {
@@ -567,7 +623,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
     const auto& b = to->second.vertices;
     const bool edited_section = section_at_node.contains(link.from) || section_at_node.contains(link.to);
     for (std::size_t other_index = 0; !options.prototype && other_index < link_index; ++other_index) {
-      const auto& other = route.links[other_index];
+      const auto& other = build.links[other_index];
       if (link.from == other.from || link.from == other.to || link.to == other.from || link.to == other.to) {
         continue;
       }
@@ -631,7 +687,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
           direction = -direction;
         }
       }
-      const bool end_transition = link_index == 0 || link_index + 1 == route.links.size();
+      const bool end_transition = link_index == 0 || link_index + 1 == build.links.size();
       if (options.straight_room_transitions && end_transition && *axis == 1) {
         thickness += kEndTransitionOverlapCells;
       }

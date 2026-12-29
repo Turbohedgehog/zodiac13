@@ -297,6 +297,47 @@ TEST(GraphEditorTest, AOneLinkTerminalSectionLeavesTheRoomEndOnItsBaseProfile) {
   EXPECT_EQ(editor.graph(), edited);
 }
 
+TEST(GraphEditorTest, AWholeSingleLinkProfileKeepsItsAuthoredRouteAndSupportsUndo) {
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  const auto room_index = FindNode(*source, "spine-helix");
+  ASSERT_TRUE(room_index);
+  Graph single_link_graph = *source;
+  Route& route = *single_link_graph.nodes[*room_index].features->gravity_route;
+  const auto start = std::ranges::find(route.nodes, route.links.front().from, &RouteNode::id);
+  const auto end = std::ranges::find(route.nodes, route.links.back().to, &RouteNode::id);
+  ASSERT_NE(start, route.nodes.end());
+  ASSERT_NE(end, route.nodes.end());
+  const RouteNode authored_start = *start;
+  const RouteNode authored_end = *end;
+  route.nodes = {authored_start, authored_end};
+  route.links = {{.from = authored_start.id, .to = authored_end.id}};
+  route.profile_sections.reset();
+  const Route original = route;
+  auto outline = *route.profile;
+  outline[4][0] = 0.15;
+  outline[5][0] = -0.15;
+  const RouteProfileSection edit {.width = route.profile_width, .height = route.profile_height, .profile = outline};
+  GraphEditor editor(std::move(single_link_graph), *schema);
+
+  ASSERT_TRUE(editor.ApplyRoomRouteProfile("spine-helix", edit));
+  const Route& changed = *editor.graph().nodes[*room_index].features->gravity_route;
+  ASSERT_TRUE(changed.profile_sections);
+  ASSERT_EQ(changed.profile_sections->size(), 1u);
+  EXPECT_EQ(changed.profile_sections->front().links, original.links);
+  EXPECT_EQ(changed.nodes, original.nodes);
+  EXPECT_EQ(changed.links, original.links);
+  EXPECT_EQ(changed.profile, original.profile);
+  const Graph applied = editor.graph();
+
+  ASSERT_TRUE(editor.Undo());
+  EXPECT_EQ(*editor.graph().nodes[*room_index].features->gravity_route, original);
+  ASSERT_TRUE(editor.Redo());
+  EXPECT_EQ(editor.graph(), applied);
+}
+
 TEST(GraphEditorTest, RefusesInvalidOrMissingRoomRouteProfilesWithoutHistory) {
   Graph graph;
   Node room = RoomAt("a", 0);

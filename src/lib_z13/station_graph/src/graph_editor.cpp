@@ -23,8 +23,10 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 
 #include <z13/components/station/block_spec.h>
+#include <z13/components/station/grid.h>
 #include <format>
 #include <utility>
 
@@ -260,9 +262,6 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
     const bool open_chain = !route.links.empty() && whole_route.error.empty() &&
                             whole_route.route.links == route.links && whole_route.route.nodes.size() == route.nodes.size();
     if (routed && open_chain) {
-      if (route.links.size() == 1 && !uses_base) {
-        return std::unexpected("a one-link route cannot change its profile while preserving both end interfaces");
-      }
       route.profile_sections.reset();
       if (!uses_base) {
         route.profile_sections = std::vector {RouteProfileSection {
@@ -290,9 +289,6 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
                  });
         })) {
       return {};
-    }
-    if (profile.links.size() == 1 && route.links.size() == 1 && !uses_base) {
-      return std::unexpected("a one-link section cannot change its profile while preserving both end interfaces");
     }
     std::vector<RouteProfileSection> sections;
     if (route.profile_sections) {

@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -37,8 +38,10 @@
 #include <z13/components/station/block.h>
 #include <z13/components/station/door.h>
 #include <z13/components/station/grid_pose.h>
+#include <z13/components/station/wall.h>
 #include <z13_tests/shipped_station.h>
 #include "../../building_module/src/graph_blueprint.h"
+#include <station_graph/graph_geometry.h>
 #include <station_graph/graph_json.h>
 #include <station_graph/property_schema.h>
 #include <rooms/room_cache.h>
@@ -247,6 +250,100 @@ TEST(SceneReloadTest, BridgeProfileEditStaysSealedThroughUndoAndRedo) {
   const auto redone_room = redone_graph->get().RoomAt(kBridgeInterior);
   ASSERT_TRUE(redone_room);
   EXPECT_NE(*redone_room, station::rooms::kVacuumRoom);
+}
+
+TEST(SceneReloadTest, TrimmingTheBridgeWindowWallKeepsItsOpeningThroughUndoAndRedo) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  const auto index = graph::FindNode(*source, "bridge");
+  ASSERT_TRUE(index);
+  const auto& room = source->nodes[*index];
+  const int height = graph::HeightOf(room, *schema);
+  ASSERT_GT(height, 0);
+
+  const std::string scene(z13::testing::kDiscoveryScene);
+  Z13TestWorld test_world({std::string(z13::testing::kStationSceneArg), scene});
+  test_world.Tick();
+  const auto world = test_world.World();
+  const Eigen::Vector3i corner = room.box.origin + Eigen::Vector3i::Ones();
+  const Eigen::Vector3i far_corner = room.box.origin + Eigen::Vector3i {room.box.size.x() - 1, 1, 1};
+  std::optional<station::WallId> start_node;
+  std::optional<station::WallId> end_node;
+  world.query<const station::WallNode>().each([&](const station::WallNode& node) {
+    if (node.grid == station::kMainGrid && node.cell == corner) {
+      start_node = node.id;
+    }
+    if (node.grid == station::kMainGrid && node.cell == far_corner) {
+      end_node = node.id;
+    }
+  });
+  ASSERT_TRUE(start_node);
+  ASSERT_TRUE(end_node);
+  flecs::entity side;
+  world.query<const station::WallSegment>().each([&](flecs::entity entity, const station::WallSegment& segment) {
+    if (segment.node_a == *start_node && segment.node_b == *end_node) {
+      side = entity;
+    }
+  });
+  ASSERT_TRUE(side.is_valid());
+  const auto original_side = side.get<station::WallSegment>();
+  flecs::entity window;
+  world.query<const station::WallOpening>().each([&](flecs::entity entity, const station::WallOpening& opening) {
+    if (opening.segment_id == original_side.id && opening.kind == station::OpeningKind::kWindow) {
+      window = entity;
+    }
+  });
+  ASSERT_TRUE(window.is_valid());
+  const auto original_window = window.get<station::WallOpening>();
+  const auto pane = [&] {
+    std::optional<station::Block> glass;
+    world.query<const station::WallPanelOf, const station::Block>().each(
+        [&](const station::WallPanelOf& owner, const station::Block& block) {
+          if (owner.segment_id == original_side.id && block.spec.type_id == station::kGlassPanelPrimitiveId) {
+            glass = block;
+          }
+        });
+    return glass;
+  };
+  const auto original_pane = pane();
+  ASSERT_TRUE(original_pane);
+  ASSERT_TRUE(RunCommand(test_world, "editor_load", {{"name", rfl::Generic(scene)}}));
+  ASSERT_TRUE(RunCommand(test_world, "editor_window"));
+  ASSERT_TRUE(RunCommand(test_world, "editor_profile", {{"id", rfl::Generic(room.id)}}));
+
+  constexpr double kHalf = 0.5;
+  const double top_of_side = kHalf - 1.0 / height;
+  const std::vector<graph::ProfileCoordinates> outline {
+      {-kHalf, -kHalf}, {kHalf, -kHalf}, {kHalf, top_of_side}, {-kHalf, top_of_side}};
+  rfl::Generic::Array vertices;
+  for (const auto& point : outline) {
+    vertices.emplace_back(rfl::Generic::Array {rfl::Generic(point[0]), rfl::Generic(point[1])});
+  }
+  ASSERT_TRUE(RunCommand(test_world, "editor_profile_set", {{"vertices", rfl::Generic(std::move(vertices))}}));
+  const auto applied = RunCommand(test_world, "editor_profile_apply");
+  ASSERT_TRUE(applied) << applied.error();
+  test_world.Tick();
+  ASSERT_TRUE(side.is_valid());
+  ASSERT_TRUE(window.is_valid());
+  EXPECT_EQ(window.get<station::WallOpening>().id, original_window.id);
+  EXPECT_EQ(window.get<station::WallOpening>().segment_id, original_side.id);
+  EXPECT_LT(side.get<station::WallSegment>().stick_a.length, original_side.stick_a.length);
+  EXPECT_EQ(pane(), original_pane);
+
+  ASSERT_TRUE(RunCommand(test_world, "editor_undo"));
+  test_world.Tick();
+  ASSERT_TRUE(window.is_valid());
+  EXPECT_EQ(window.get<station::WallOpening>(), original_window);
+  EXPECT_EQ(pane(), original_pane);
+
+  ASSERT_TRUE(RunCommand(test_world, "editor_redo"));
+  test_world.Tick();
+  ASSERT_TRUE(window.is_valid());
+  EXPECT_EQ(window.get<station::WallOpening>().segment_id, original_side.id);
+  EXPECT_EQ(pane(), original_pane);
 }
 
 TEST(SceneReloadTest, NothingIsReloadedWithoutAStationGame) {
