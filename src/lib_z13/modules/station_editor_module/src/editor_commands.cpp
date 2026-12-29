@@ -536,23 +536,25 @@ void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyO
       return candidate.links == source.links;
     });
     if (section == sections->end()) {
+      const auto degree = [&](std::string_view node) {
+        return std::ranges::count_if(source.links, [node](const graph::RouteLink& link) {
+          return link.from == node || link.to == node;
+        });
+      };
+      const auto incident_count = degree(draft.nearest_node);
       section = std::ranges::find_if(*sections, [&](const graph::RouteProfileSection& candidate) {
-        const bool interior_node = candidate.links.size() > 1 &&
-                                   std::ranges::any_of(std::span(candidate.links).subspan(1),
-                                                       [&](const graph::RouteLink& link) {
-                                                         return link.from == draft.nearest_node;
-                                                       });
-        const bool route_endpoint = (draft.nearest_node == source.nodes.front().id &&
-                                     candidate.links.front().from == draft.nearest_node) ||
-                                    (draft.nearest_node == source.nodes.back().id &&
-                                     candidate.links.back().to == draft.nearest_node);
-        const bool first_terminal_link = candidate.links.size() == 1 && candidate.links.front() == source.links.front();
-        const bool last_terminal_link = candidate.links.size() == 1 && candidate.links.back() == source.links.back();
-        const bool terminal_neighbor = source.nodes.size() > 1 &&
-                                       ((first_terminal_link && draft.nearest_node == source.nodes[1].id) ||
-                                        (last_terminal_link &&
-                                         draft.nearest_node == source.nodes[source.nodes.size() - 2].id));
-        return interior_node || route_endpoint || terminal_neighbor;
+        const auto adjacent = std::ranges::count_if(candidate.links, [&](const graph::RouteLink& link) {
+          return link.from == draft.nearest_node || link.to == draft.nearest_node;
+        });
+        if (adjacent == incident_count && adjacent > 0) {
+          return true;
+        }
+        return candidate.links.size() == 1 && std::ranges::any_of(candidate.links, [&](const graph::RouteLink& link) {
+          if (link.from == draft.nearest_node) {
+            return degree(link.to) == 1;
+          }
+          return link.to == draft.nearest_node && degree(link.from) == 1;
+        });
       });
     }
     if (section != sections->end()) {

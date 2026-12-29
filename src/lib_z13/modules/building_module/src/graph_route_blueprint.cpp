@@ -480,9 +480,8 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
                                 ProfileAreaTwice(section.profile) * area_twice < 0.0;
       if (section.links.size() == 1) {
         const auto& only_link = section.links.front();
-        const bool starts_at_route_end = route.links.front() == only_link &&
-                                         only_link.from == route.nodes.front().id;
-        const bool ends_at_route_end = route.links.back() == only_link && only_link.to == route.nodes.back().id;
+        const bool starts_at_route_end = !std::ranges::contains(route.links, only_link.from, &RouteLink::to);
+        const bool ends_at_route_end = !std::ranges::contains(route.links, only_link.to, &RouteLink::from);
         if (!starts_at_route_end) {
           section_at_node.try_emplace(only_link.from, &section);
         }
