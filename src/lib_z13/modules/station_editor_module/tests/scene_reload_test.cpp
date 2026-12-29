@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -268,23 +269,24 @@ TEST(SceneReloadTest, TrimmingTheBridgeWindowWallKeepsItsOpeningThroughUndoAndRe
   Z13TestWorld test_world({std::string(z13::testing::kStationSceneArg), scene});
   test_world.Tick();
   const auto world = test_world.World();
-  const Eigen::Vector3i corner = room.box.origin + Eigen::Vector3i::Ones();
-  const Eigen::Vector3i far_corner = room.box.origin + Eigen::Vector3i {room.box.size.x() - 1, 1, 1};
-  std::optional<station::WallId> start_node;
-  std::optional<station::WallId> end_node;
+  const int side_y = room.box.origin.y() + 1;
+  const int run_end = room.box.origin.x() + room.box.size.x();
+  std::unordered_map<station::WallId, Eigen::Vector3i> nodes;
   world.query<const station::WallNode>().each([&](const station::WallNode& node) {
-    if (node.grid == station::kMainGrid && node.cell == corner) {
-      start_node = node.id;
-    }
-    if (node.grid == station::kMainGrid && node.cell == far_corner) {
-      end_node = node.id;
+    if (node.grid == station::kMainGrid) {
+      nodes.emplace(node.id, node.cell);
     }
   });
-  ASSERT_TRUE(start_node);
-  ASSERT_TRUE(end_node);
   flecs::entity side;
   world.query<const station::WallSegment>().each([&](flecs::entity entity, const station::WallSegment& segment) {
-    if (segment.node_a == *start_node && segment.node_b == *end_node) {
+    const auto a = nodes.find(segment.node_a);
+    const auto b = nodes.find(segment.node_b);
+    if (a == nodes.end() || b == nodes.end()) {
+      return;
+    }
+    const bool along_side = a->second.y() == side_y && b->second.y() == side_y;
+    const bool in_room = a->second.x() >= room.box.origin.x() && b->second.x() <= run_end;
+    if (along_side && in_room && a->second.x() < b->second.x()) {
       side = entity;
     }
   });

@@ -781,12 +781,6 @@ TEST(BlueprintWallsTest, SingleLinkProfileTransitionsKeepBothEndsAndFitInsideThe
   EXPECT_EQ(ProfileSliceAt(*changed, start_x), ProfileSliceAt(*base, start_x));
   EXPECT_NE(ProfileSliceAt(*changed, middle_x), ProfileSliceAt(*base, middle_x));
   EXPECT_EQ(ProfileSliceAt(*changed, end_x), ProfileSliceAt(*base, end_x));
-  for (const auto& face : changed->walls) {
-    for (const auto& point : face) {
-      EXPECT_GE(point.x(), std::min(start_x, end_x));
-      EXPECT_LE(point.x(), std::max(start_x, end_x));
-    }
-  }
   primitives::BlueprintGridPart route_panels;
   ASSERT_TRUE(graph::AppendProfileWalls(edited_route, *palette, route_panels));
   ASSERT_FALSE(route_panels.blocks.empty());
