@@ -467,7 +467,7 @@ void TrimStraightWindowSides(const Node& room, ProfiledRoom& profile, std::array
     }
     profile.additional_sides.push_back(segment(run_start, near_x, original_height, target_height, {}));
     profile.additional_sides.push_back(segment(far_x, run_end, target_height, original_height, {}));
-    side = segment(near_x, far_x, *target_height, *target_height, std::move(center_openings));
+    side = segment(near_x, far_x, target_height, target_height, std::move(center_openings));
   }
 }
 
