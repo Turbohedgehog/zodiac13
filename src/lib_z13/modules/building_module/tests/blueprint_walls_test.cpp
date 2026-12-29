@@ -534,6 +534,83 @@ TEST(BlueprintWallsTest, BridgeProfileCanCrossEndAndSideOpenings) {
   EXPECT_EQ(rebuilt->openings, original->openings);
 }
 
+TEST(BlueprintWallsTest, BridgeProfileTrimsTheWallAroundAnUnchangedWindowAperture) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  const auto room_index = graph::FindNode(*source, "bridge");
+  ASSERT_TRUE(room_index);
+  auto edited = *source;
+  auto& room = edited.nodes[*room_index];
+  const graph::Route base_route = graph::StraightRoomRoute(room, *schema);
+  room.features->straight_profile = *base_route.profile;
+  const double roof_drop = station::kCellSize / base_route.profile_height;
+  (*room.features->straight_profile)[2][1] -= roof_drop;
+  (*room.features->straight_profile)[3][1] -= roof_drop;
+
+  const graph::ProfileRoomContext base_context {.graph = *source, .schema = *schema, .room_id = room.id};
+  const graph::ProfileRoomContext edited_context {.graph = edited, .schema = *schema, .room_id = room.id};
+  const auto base_preview = graph::BuildProfileRoomPreview(base_context, *palette);
+  const auto edited_preview = graph::BuildProfileRoomPreview(edited_context, *palette);
+  ASSERT_TRUE(base_preview) << base_preview.error();
+  ASSERT_TRUE(edited_preview) << edited_preview.error();
+  ASSERT_FALSE(base_preview->windows.empty());
+  EXPECT_EQ(edited_preview->windows, base_preview->windows);
+
+  const auto base_blueprint = graph::BuildGraphBlueprint(*source, *schema, *palette, palette->max_size_cells);
+  const auto edited_blueprint = graph::BuildGraphBlueprint(edited, *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(base_blueprint) << base_blueprint.error();
+  ASSERT_TRUE(edited_blueprint) << edited_blueprint.error();
+  EXPECT_NE(edited_blueprint->walls, base_blueprint->walls);
+  auto base_panels = BlueprintPanels(base_blueprint->walls, *palette, BuildingTuning {}, base_blueprint->openings);
+  auto edited_panels = BlueprintPanels(edited_blueprint->walls, *palette, BuildingTuning {}, edited_blueprint->openings);
+  ASSERT_TRUE(base_panels) << base_panels.error();
+  ASSERT_TRUE(edited_panels) << edited_panels.error();
+  const auto glass_panels = [](const auto& panels) {
+    std::vector<station::Block> glass;
+    for (const auto& block : panels) {
+      if (block.spec.type_id == station::kGlassPanelPrimitiveId) {
+        glass.push_back(block);
+      }
+    }
+    return glass;
+  };
+  EXPECT_TRUE(std::ranges::is_permutation(glass_panels(*edited_panels), glass_panels(*base_panels)));
+
+  std::size_t trimmed_window_walls = 0;
+  const int bridge_low_y = room.box.origin.y() + 1;
+  const int bridge_high_y = room.box.origin.y() + room.box.size.y() - 1;
+  for (std::size_t i = 0; i < edited_blueprint->walls.size(); ++i) {
+    if (edited_blueprint->openings[i].empty()) {
+      continue;
+    }
+    const auto& wall = edited_blueprint->walls[i];
+    const bool on_bridge_side = wall.node_a.y() == bridge_low_y || wall.node_a.y() == bridge_high_y;
+    const bool within_bridge_run = wall.node_a.x() >= room.box.origin.x() &&
+                                   wall.node_b.x() <= room.box.origin.x() + room.box.size.x();
+    if (wall.node_a.x() == wall.node_b.x() || !on_bridge_side || !within_bridge_run) {
+      continue;
+    }
+    const auto& openings = edited_blueprint->openings[i];
+    ASSERT_EQ(openings.size(), 1u);
+    if (openings.front().kind != station::OpeningKind::kWindow) {
+      continue;
+    }
+    ++trimmed_window_walls;
+    EXPECT_EQ(wall.node_a.x(), room.box.origin.x() + 2);
+    EXPECT_EQ(wall.node_b.x(), room.box.origin.x() + room.box.size.x() - 2);
+    EXPECT_EQ(wall.stick_a.length, graph::HeightOf(room, *schema) - 1);
+    EXPECT_EQ(wall.stick_b.length, graph::HeightOf(room, *schema) - 1);
+    EXPECT_EQ(openings.front().offset, 1);
+    EXPECT_EQ(openings.front().sill, 2);
+  }
+  EXPECT_EQ(trimmed_window_walls, 2u);
+}
+
 TEST(BlueprintWallsTest, AProfileReplacesPlainSideWallsAndRetainsWindowWalls) {
   namespace graph = z13::editor::graph;
   auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
@@ -652,6 +729,87 @@ TEST(BlueprintWallsTest, WholeHelixProfileKeepsTerminalPassagesAndWindowWalls) {
     ASSERT_TRUE(containing_room) << point.transpose();
     EXPECT_NE(*containing_room, rooms::kVacuumRoom) << point.transpose();
   }
+}
+
+TEST(BlueprintWallsTest, SingleLinkProfileTransitionsKeepBothEndsAndFitInsideTheRoute) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  const auto room_index = graph::FindNode(*source, "spine-helix");
+  ASSERT_TRUE(room_index);
+  auto single_graph = *source;
+  auto& room = single_graph.nodes[*room_index];
+  graph::Route& route = *room.features->gravity_route;
+  const graph::Route authored = route;
+  const auto start = std::ranges::find(authored.nodes, authored.links.front().from, &graph::RouteNode::id);
+  const auto end = std::ranges::find(authored.nodes, authored.links.back().to, &graph::RouteNode::id);
+  ASSERT_NE(start, authored.nodes.end());
+  ASSERT_NE(end, authored.nodes.end());
+  route.nodes = {*start, *end};
+  route.links = {{.from = start->id, .to = end->id}};
+  route.profile_sections.reset();
+  const graph::Route original = route;
+  auto edited_outline = *route.profile;
+  edited_outline[4][0] = 0.15;
+  edited_outline[5][0] = -0.15;
+  graph::GraphEditor editor(single_graph, *schema);
+  const graph::RouteProfileSection edit {.width = route.profile_width,
+                                         .height = route.profile_height,
+                                         .profile = edited_outline};
+  ASSERT_TRUE(editor.ApplyRoomRouteProfile(room.id, edit));
+  const auto& edited_route = *editor.graph().nodes[*room_index].features->gravity_route;
+  ASSERT_TRUE(edited_route.profile_sections);
+  ASSERT_EQ(edited_route.profile_sections->front().links, original.links);
+  EXPECT_EQ(edited_route.nodes, original.nodes);
+  EXPECT_EQ(edited_route.links, original.links);
+
+  const graph::ProfileRoomContext base_context {.graph = single_graph, .schema = *schema, .room_id = room.id};
+  const graph::ProfileRoomContext edited_context {.graph = editor.graph(), .schema = *schema, .room_id = room.id};
+  const auto base = graph::BuildProfileRoomPreview(base_context, *palette);
+  const auto changed = graph::BuildProfileRoomPreview(edited_context, *palette);
+  ASSERT_TRUE(base) << base.error();
+  ASSERT_TRUE(changed) << changed.error();
+  const int start_x = room.box.origin.x() + static_cast<int>(std::lround(start->position[0] / station::kCellSize));
+  const int end_x = room.box.origin.x() + static_cast<int>(std::lround(end->position[0] / station::kCellSize));
+  const int middle_x = room.box.origin.x() +
+                       static_cast<int>(std::lround((start->position[0] + end->position[0]) /
+                                                    (2.0 * station::kCellSize)));
+  EXPECT_EQ(ProfileSliceAt(*changed, start_x), ProfileSliceAt(*base, start_x));
+  EXPECT_NE(ProfileSliceAt(*changed, middle_x), ProfileSliceAt(*base, middle_x));
+  EXPECT_EQ(ProfileSliceAt(*changed, end_x), ProfileSliceAt(*base, end_x));
+  primitives::BlueprintGridPart route_panels;
+  ASSERT_TRUE(graph::AppendProfileWalls(edited_route, *palette, route_panels));
+  ASSERT_FALSE(route_panels.blocks.empty());
+  const int local_start_x = static_cast<int>(std::lround(start->position[0] / station::kCellSize));
+  const int local_end_x = static_cast<int>(std::lround(end->position[0] / station::kCellSize));
+  for (const auto& block : route_panels.blocks) {
+    const auto occupied = primitives::OccupiedCells(block);
+    EXPECT_GE(occupied.min.x(), std::min(local_start_x, local_end_x));
+    EXPECT_LE(occupied.End().x(), std::max(local_start_x, local_end_x) + 1);
+  }
+
+  const auto base_blueprint = graph::BuildGraphBlueprint(single_graph, *schema, *palette, palette->max_size_cells);
+  const auto edited_blueprint = graph::BuildGraphBlueprint(editor.graph(), *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(base_blueprint) << base_blueprint.error();
+  ASSERT_TRUE(edited_blueprint) << edited_blueprint.error();
+  EXPECT_NE(edited_blueprint->blocks, base_blueprint->blocks);
+  EXPECT_EQ(WallsWithOpenings(*edited_blueprint), WallsWithOpenings(*base_blueprint));
+
+  graph::Route short_route = original;
+  short_route.nodes = {{.id = "short-start"}, {.id = "short-end", .position = {station::kCellSize, 0, 0}}};
+  short_route.links = {{.from = "short-start", .to = "short-end"}};
+  short_route.profile_sections = std::vector {graph::RouteProfileSection {
+      .links = short_route.links, .width = short_route.profile_width, .height = short_route.profile_height,
+      .profile = edited_outline}};
+  primitives::BlueprintGridPart rejected_part;
+  const auto rejected = graph::AppendProfileWalls(short_route, *palette, rejected_part);
+  ASSERT_FALSE(rejected);
+  EXPECT_EQ(rejected.error(), "the route link is too short for two distinct profile transitions on the grid");
+  EXPECT_TRUE(rejected_part.blocks.empty());
 }
 
 TEST(BlueprintWallsTest, BridgeProfileTransitionsKeepTheRoomSealed) {

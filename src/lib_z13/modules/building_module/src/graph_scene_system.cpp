@@ -49,6 +49,7 @@
 #include <z13/components/station/graph_replacement.h>
 #include <z13/components/station/grid_pose.h>
 #include <z13/components/station/spawn_point.h>
+#include <z13/components/station/state_changes.h>
 #include <z13/components/station/station_mode.h>
 #include <z13_settings/building_tuning.h>
 
@@ -443,6 +444,37 @@ Status CheckProfileSealing(flecs::world world, const LiveProfileChange& change, 
   return {};
 }
 
+struct ProfileWallReplacement {
+  std::size_t target {};
+  flecs::entity segment;
+  std::vector<std::pair<flecs::entity, station::WallOpening>> openings;
+};
+
+bool IsStraightLongitudinalWall(const primitives::WallGeometry& wall) {
+  const Eigen::Vector3i extent = wall.node_b - wall.node_a;
+  return extent.x() > 0 && extent.tail<2>().isZero() &&
+         wall.stick_a.axis == station::WallAxis::kZ && wall.stick_b.axis == station::WallAxis::kZ;
+}
+
+station::WallOpening RebaseOpening(station::WallOpening opening, const Eigen::Vector3i& offset) {
+  opening.offset += offset.x();
+  opening.sill += offset.z();
+  return opening;
+}
+
+bool HasSameOpenings(std::span<const station::WallOpening> existing,
+                     std::span<const station::WallOpening> expected, const Eigen::Vector3i& offset) {
+  const auto without_ids = [](station::WallOpening opening) {
+    opening.id = {};
+    opening.segment_id = {};
+    return opening;
+  };
+  const auto rebase = [&](const station::WallOpening& opening) {
+    return without_ids(RebaseOpening(opening, offset));
+  };
+  return std::ranges::is_permutation(existing, expected, std::ranges::equal_to {}, rebase, without_ids);
+}
+
 Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, const primitives::BlockPalette& palette,
                         const BuildingTuning& building, const PhysicsTuning& physics) {
   const auto* scene = world.try_get<station::StationGraphIdentity>();
@@ -484,8 +516,10 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
   added.insert(added.end(), added_panels.begin(), added_panels.end());
 
   std::vector<station::WallId> removed_walls;
+  std::vector<ProfileWallReplacement> replaced_walls;
   std::optional<std::vector<JointWall>> live_walls;
-  for (const auto& geometry : before->main.walls) {
+  for (std::size_t i = 0; i < before->main.walls.size(); ++i) {
+    const auto& geometry = before->main.walls[i];
     if (std::ranges::contains(after->main.walls, geometry)) {
       continue;
     }
@@ -495,10 +529,41 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
     const auto wall = std::ranges::find_if(*live_walls, [&](const JointWall& candidate) {
       return candidate.geometry == geometry && WallSegmentGrid(world, candidate.id) == station::kMainGrid;
     });
-    if (wall == live_walls->end() || !wall->openings.empty()) {
+    if (wall == live_walls->end() || !HasSameOpenings(wall->openings, before->main.openings[i], Eigen::Vector3i::Zero())) {
       return std::unexpected("the side wall in the scene no longer matches the room profile");
     }
-    removed_walls.push_back(wall->id);
+    if (wall->openings.empty()) {
+      removed_walls.push_back(wall->id);
+      continue;
+    }
+    std::optional<ProfileWallReplacement> replacement;
+    for (std::size_t j = 0; j < after->main.walls.size(); ++j) {
+      const auto& target = after->main.walls[j];
+      if (!IsStraightLongitudinalWall(geometry) || !IsStraightLongitudinalWall(target)) {
+        continue;
+      }
+      const Eigen::Vector3i offset = geometry.node_a - target.node_a;
+      if (offset.y() != 0 || target.thickness != geometry.thickness ||
+          !HasSameOpenings(wall->openings, after->main.openings[j], offset)) {
+        continue;
+      }
+      const auto segment = FindWallSegment(world, wall->id);
+      if (replacement || !segment || std::ranges::contains(replaced_walls, j, &ProfileWallReplacement::target)) {
+        return std::unexpected("the room profile has an ambiguous opening wall replacement");
+      }
+      replacement = ProfileWallReplacement {.target = j, .segment = *segment};
+      for (const auto& opening : wall->openings) {
+        const auto entity = FindWallOpening(world, opening.id);
+        if (!entity) {
+          return std::unexpected("the wall opening is missing from the scene");
+        }
+        replacement->openings.emplace_back(*entity, RebaseOpening(opening, offset));
+      }
+    }
+    if (!replacement) {
+      return std::unexpected("the room profile would move an existing wall opening");
+    }
+    replaced_walls.push_back(std::move(*replacement));
   }
   const auto wiring = PlanProfileWiring(world, *before, *after);
   const auto pose = station::GridToWorld(grid->get());
@@ -548,11 +613,20 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
       }
     }
   }
+  for (const auto& replacement : replaced_walls) {
+    SetWallGeometry(replacement.segment, namer, after->main.walls[replacement.target]);
+    for (const auto& [entity, opening] : replacement.openings) {
+      entity.set(opening);
+      gameplay::RecordStateChange(entity, gameplay::StateChangeKind::kSet);
+    }
+  }
   for (const auto id : removed_walls) {
     DestroyWallSegment(world, id);
   }
-  for (const auto& wall : after->main.walls) {
-    if (!std::ranges::contains(before->main.walls, wall)) {
+  for (std::size_t i = 0; i < after->main.walls.size(); ++i) {
+    const auto& wall = after->main.walls[i];
+    if (!std::ranges::contains(before->main.walls, wall) &&
+        !std::ranges::contains(replaced_walls, i, &ProfileWallReplacement::target)) {
       SpawnWall(world, namer, wall);
     }
   }

@@ -89,7 +89,63 @@ struct ProfiledRoom {
   Route route;
   std::vector<std::size_t> side_faces;
   std::vector<int> covered_side_planes;
+  std::vector<Side> additional_sides;
 };
+
+struct SideHeight {
+  int low {};
+  int high {};
+};
+
+struct TrimCandidate {
+  std::size_t side_index {};
+  SideHeight original_height;
+  SideHeight target_height;
+};
+
+constexpr int kStraightProfileTransitionCells = 2;
+
+std::optional<SideHeight> ProfileSideHeight(std::span<const ProfileCoordinates> outline,
+                                            const Eigen::Vector2d& size, const Eigen::Vector2d& center, int side_y) {
+  constexpr double kGridTolerance = 1e-6;
+  constexpr double kHalfProfile = 0.5;
+  if (!size.allFinite() || (size.array() <= 0).any()) {
+    return std::nullopt;
+  }
+  const double side_coordinate = (side_y * station::kCellSize - center.x()) / size.x();
+  if (std::abs(std::abs(side_coordinate) - kHalfProfile) > kGridTolerance) {
+    return std::nullopt;
+  }
+  const auto height = [&](double normalized) -> std::optional<int> {
+    const double cells = (center.y() + normalized * size.y()) / station::kCellSize;
+    const double rounded = std::round(cells);
+    const bool representable = rounded >= std::numeric_limits<int>::min() && rounded <= std::numeric_limits<int>::max();
+    if (!representable || std::abs(cells - rounded) > kGridTolerance) {
+      return std::nullopt;
+    }
+    return static_cast<int>(rounded);
+  };
+  std::optional<SideHeight> result;
+  for (std::size_t i = 0; i < outline.size(); ++i) {
+    const auto& first = outline[i];
+    const auto& second = outline[(i + 1) % outline.size()];
+    const bool in_plane = std::abs(first[0] - side_coordinate) <= kGridTolerance &&
+                          std::abs(second[0] - side_coordinate) <= kGridTolerance;
+    if (!in_plane) {
+      continue;
+    }
+    const auto first_z = height(first[1]);
+    const auto second_z = height(second[1]);
+    if (result || !first_z || !second_z) {
+      return std::nullopt;
+    }
+    if (*first_z == *second_z) {
+      return std::nullopt;
+    }
+    result = SideHeight {.low = std::min(*first_z, *second_z), .high = std::max(*first_z, *second_z)};
+  }
+  return result;
+}
 
 bool Contains(Span outer, Span inner) {
   return outer.low <= inner.low && outer.high >= inner.high;
@@ -275,7 +331,6 @@ bool KeepsRetainedSideFaces(const ProfiledRoom& room) {
 }
 
 Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& schema, ProfiledRoom& profile) {
-  constexpr int kMaxEndTransitionCells = 2;
   const auto& original = profile.route;
   if (original.nodes.size() != 2 || original.links.size() != 1 || !original.profile) {
     return std::unexpected("a straight room profile needs one end-to-end link");
@@ -286,7 +341,7 @@ Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& sch
   const double cell = station::kCellSize;
   const auto& start = original.nodes.front();
   const auto& end = original.nodes.back();
-  const int transition_cells = std::min(kMaxEndTransitionCells, (Inner(room.box, 0).Length() - 1) / 2);
+  const int transition_cells = std::min(kStraightProfileTransitionCells, (Inner(room.box, 0).Length() - 1) / 2);
   if (transition_cells < 1) {
     return std::unexpected("the room is too short for an end profile transition");
   }
@@ -323,6 +378,97 @@ Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& sch
       .links = route.links, .width = edited_width, .height = edited_height, .profile = edited_outline}};
   profile.route = std::move(route);
   return {};
+}
+
+void TrimStraightWindowSides(const Node& room, ProfiledRoom& profile, std::array<Side, 4>& sides) {
+  Route& route = profile.route;
+  const auto has_transition_slices = [](const Route& candidate) {
+    return candidate.nodes.size() == 4 && candidate.profile_sections && candidate.profile_sections->size() == 1;
+  };
+  if (!route.profile || !has_transition_slices(route)) {
+    return;
+  }
+  const auto& section = route.profile_sections->front();
+  if (section.links != route.links) {
+    return;
+  }
+  const Eigen::Vector2d center = PoseOf(route.nodes.front()).position.tail<2>();
+  const Eigen::Vector2d original_size {route.profile_width, route.profile_height};
+  const Eigen::Vector2d edited_size {section.width, section.height};
+  std::vector<TrimCandidate> candidates;
+  int near_transition = kStraightProfileTransitionCells;
+  int far_transition = kStraightProfileTransitionCells;
+  const int run_length = Inner(room.box, 0).Length();
+  for (std::size_t side_index = 0; side_index < sides.size(); ++side_index) {
+    const Side& side = sides[side_index];
+    const bool private_longitudinal_side = side.along == 0 && !side.shared && !side.owner;
+    if (!private_longitudinal_side || side.openings.empty()) {
+      continue;
+    }
+    const int side_y = side.wall.node_a.y();
+    const auto original_height = ProfileSideHeight(*route.profile, original_size, center, side_y);
+    const auto target_height = ProfileSideHeight(section.profile, edited_size, center, side_y);
+    const auto preserves_wall_base = [&] {
+      return target_height->low == original_height->low && target_height->high <= original_height->high;
+    };
+    if (!original_height || !target_height || !preserves_wall_base()) {
+      return;
+    }
+    if (target_height->high == original_height->high) {
+      continue;
+    }
+    for (const auto& opening : side.openings) {
+      const int near_margin = opening.offset - building::primitives::kMinSideSteps;
+      const int far_margin = run_length - opening.offset - opening.width - building::primitives::kMinSideSteps;
+      const int sill = side.wall.node_a.z() + opening.sill;
+      const bool fits_vertically = target_height->low + building::primitives::kMinSideSteps <= sill &&
+                                   sill + opening.height + building::primitives::kMinLintelCells <= target_height->high;
+      if (near_margin < 1 || far_margin < 1 || !fits_vertically) {
+        return;
+      }
+      near_transition = std::min(near_transition, near_margin);
+      far_transition = std::min(far_transition, far_margin);
+    }
+    candidates.push_back({.side_index = side_index, .original_height = *original_height,
+                          .target_height = *target_height});
+  }
+  const bool has_transition_room = near_transition >= 1 && far_transition >= 1 &&
+                                   near_transition + far_transition < run_length;
+  if (candidates.empty() || !has_transition_room) {
+    return;
+  }
+
+  const int run_start = sides[candidates.front().side_index].wall.node_a.x();
+  const int run_end = sides[candidates.front().side_index].wall.node_b.x();
+  const int near_x = run_start + near_transition;
+  const int far_x = run_end - far_transition;
+  route.nodes[1].position[0] = near_x * station::kCellSize;
+  route.nodes[2].position[0] = far_x * station::kCellSize;
+  for (const auto& candidate : candidates) {
+    Side& side = sides[candidate.side_index];
+    const auto original_height = candidate.original_height;
+    const auto target_height = candidate.target_height;
+    const auto segment = [&](int start_x, int end_x, SideHeight start_height, SideHeight end_height,
+                             std::vector<WallOpening> openings) {
+      Side result = side;
+      result.wall.node_a.x() = start_x;
+      result.wall.node_b.x() = end_x;
+      result.wall.node_a.z() = start_height.low;
+      result.wall.node_b.z() = end_height.low;
+      result.wall.stick_a.length = start_height.high - start_height.low;
+      result.wall.stick_b.length = end_height.high - end_height.low;
+      result.openings = std::move(openings);
+      return result;
+    };
+    std::vector<WallOpening> center_openings = side.openings;
+    for (auto& opening : center_openings) {
+      opening.offset = run_start + opening.offset - near_x;
+      opening.sill += side.wall.node_a.z() - target_height.low;
+    }
+    profile.additional_sides.push_back(segment(run_start, near_x, original_height, target_height, {}));
+    profile.additional_sides.push_back(segment(far_x, run_end, target_height, original_height, {}));
+    side = segment(near_x, far_x, target_height, target_height, std::move(center_openings));
+  }
 }
 
 void AddBlock(BlueprintGridPart& result, uint32_t type, Eigen::Vector3i cell, Eigen::Vector3i size) {
@@ -630,6 +776,7 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
     if (!profile || HasProfileRoute(graph.nodes[i])) {
       continue;
     }
+    TrimStraightWindowSides(graph.nodes[i], *profile, walls[i]);
     for (auto& side : walls[i]) {
       if (side.along == 0 && !side.shared && side.openings.empty()) {
         side.replaced_by_profile = true;
@@ -653,7 +800,7 @@ std::expected<ProfileRoomSurfaces, std::string> BuildProfileRoomPreview(
   if (!layout) {
     return std::unexpected(layout.error());
   }
-  const auto& profile = layout->profiles[*index];
+  auto& profile = layout->profiles[*index];
   ProfileRoomSurfaces result;
   BlueprintGridPart panels;
   const auto& room = context.graph.nodes[*index];
@@ -697,6 +844,13 @@ std::expected<ProfileRoomSurfaces, std::string> BuildProfileRoomPreview(
     Side& actual = side.owner ? layout->walls[side.owner->room][side.owner->side] : side;
     if (auto added = AddWall(wall_segments, actual); !added) {
       return std::unexpected(added.error());
+    }
+  }
+  if (profile) {
+    for (auto& side : profile->additional_sides) {
+      if (auto added = AddWall(wall_segments, side); !added) {
+        return std::unexpected(added.error());
+      }
     }
   }
   const auto append_surface = [&](const WallGeometry& wall, const station::Block& block) {
@@ -796,6 +950,16 @@ std::expected<BlueprintGridPart, std::string> BuildGraphBlueprint(
       if (side.owner || side.replaced_by_profile) {
         continue;
       }
+      if (const auto added = AddWall(result, side); !added) {
+        return std::unexpected(added.error());
+      }
+    }
+  }
+  for (auto& profile : profiles) {
+    if (!profile) {
+      continue;
+    }
+    for (Side& side : profile->additional_sides) {
       if (const auto added = AddWall(result, side); !added) {
         return std::unexpected(added.error());
       }

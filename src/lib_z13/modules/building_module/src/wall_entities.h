@@ -43,6 +43,10 @@ flecs::entity SpawnWall(
     flecs::world world, z13::gameplay::SpawnNamer& namer, const z13::building::primitives::WallGeometry& wall,
     z13::station::GridId grid = z13::station::kMainGrid);
 
+// Reanchors a segment while keeping its ID and its opening entities.
+void SetWallGeometry(flecs::entity entity, z13::gameplay::SpawnNamer& namer,
+                     const z13::building::primitives::WallGeometry& wall);
+
 // Where a segment stands: the cell of its first node.
 std::optional<Eigen::Vector3i> WallSegmentCell(flecs::world world, z13::station::WallId segment_id);
 // The grid of the segment (that of its first node), the main one if it has none.

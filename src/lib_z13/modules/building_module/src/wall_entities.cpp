@@ -112,6 +112,29 @@ flecs::entity SpawnWall(
                                        .diagonal = wall.diagonal});
 }
 
+void SetWallGeometry(flecs::entity entity, z13::gameplay::SpawnNamer& namer,
+                     const z13::building::primitives::WallGeometry& wall) {
+  const auto world = entity.world();
+  const WallSegment old = entity.get<WallSegment>();
+  const auto grid = WallSegmentGrid(world, old.id);
+  const WallId node_a = WallNodeAt(world, namer, wall.node_a, grid);
+  const WallId node_b = WallNodeAt(world, namer, wall.node_b, grid);
+  entity.set(WallSegment {.id = old.id, .node_a = node_a, .node_b = node_b,
+                          .stick_a = wall.stick_a, .stick_b = wall.stick_b,
+                          .thickness = wall.thickness, .diagonal = wall.diagonal});
+  z13::gameplay::RecordStateChange(entity, z13::gameplay::StateChangeKind::kSet);
+  for (const WallId id : {old.node_a, old.node_b}) {
+    if (id == node_a || id == node_b || UsesNode(world, id, old.id)) {
+      continue;
+    }
+    if (const auto node = FindWallNode(world, id)) {
+      const auto& value = node->get<WallNode>();
+      z13::gameplay::RecordStateChange(*node, z13::gameplay::StateChangeKind::kRemoved, value.cell, value.grid);
+      node->destruct();
+    }
+  }
+}
+
 JointWall JointWallOf(
     const WallSegment& segment, const Eigen::Vector3i& cell_a, const Eigen::Vector3i& cell_b,
     std::vector<z13::station::WallOpening> openings) {
