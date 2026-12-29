@@ -381,12 +381,14 @@ Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& sch
 }
 
 void TrimStraightWindowSides(const Node& room, ProfiledRoom& profile, std::array<Side, 4>& sides) {
-  if (!profile.route.profile || !profile.route.profile_sections || profile.route.nodes.size() != 4 ||
-      profile.route.profile_sections->size() != 1) {
+  Route& route = profile.route;
+  const auto has_transition_slices = [](const Route& candidate) {
+    return candidate.nodes.size() == 4 && candidate.profile_sections && candidate.profile_sections->size() == 1;
+  };
+  if (!route.profile || !has_transition_slices(route)) {
     return;
   }
-  const auto& section = profile.route.profile_sections->front();
-  Route& route = profile.route;
+  const auto& section = route.profile_sections->front();
   if (section.links != route.links) {
     return;
   }
@@ -399,14 +401,17 @@ void TrimStraightWindowSides(const Node& room, ProfiledRoom& profile, std::array
   const int run_length = Inner(room.box, 0).Length();
   for (std::size_t side_index = 0; side_index < sides.size(); ++side_index) {
     const Side& side = sides[side_index];
-    if (side.along != 0 || side.shared || side.owner || side.openings.empty()) {
+    const bool private_longitudinal_side = side.along == 0 && !side.shared && !side.owner;
+    if (!private_longitudinal_side || side.openings.empty()) {
       continue;
     }
     const int side_y = side.wall.node_a.y();
     const auto original_height = ProfileSideHeight(*route.profile, original_size, center, side_y);
     const auto target_height = ProfileSideHeight(section.profile, edited_size, center, side_y);
-    if (!original_height || !target_height || target_height->low != original_height->low ||
-        target_height->high > original_height->high) {
+    const auto preserves_wall_base = [&] {
+      return target_height->low == original_height->low && target_height->high <= original_height->high;
+    };
+    if (!original_height || !target_height || !preserves_wall_base()) {
       return;
     }
     if (target_height->high == original_height->high) {
@@ -416,8 +421,9 @@ void TrimStraightWindowSides(const Node& room, ProfiledRoom& profile, std::array
       const int near_margin = opening.offset - building::primitives::kMinSideSteps;
       const int far_margin = run_length - opening.offset - opening.width - building::primitives::kMinSideSteps;
       const int sill = side.wall.node_a.z() + opening.sill;
-      if (near_margin < 1 || far_margin < 1 || target_height->low + building::primitives::kMinSideSteps > sill ||
-          sill + opening.height + building::primitives::kMinLintelCells > target_height->high) {
+      const bool fits_vertically = target_height->low + building::primitives::kMinSideSteps <= sill &&
+                                   sill + opening.height + building::primitives::kMinLintelCells <= target_height->high;
+      if (near_margin < 1 || far_margin < 1 || !fits_vertically) {
         return;
       }
       near_transition = std::min(near_transition, near_margin);
@@ -426,7 +432,9 @@ void TrimStraightWindowSides(const Node& room, ProfiledRoom& profile, std::array
     candidates.push_back({.side_index = side_index, .original_height = *original_height,
                           .target_height = *target_height});
   }
-  if (candidates.empty() || near_transition < 1 || far_transition < 1 || near_transition + far_transition >= run_length) {
+  const bool has_transition_room = near_transition >= 1 && far_transition >= 1 &&
+                                   near_transition + far_transition < run_length;
+  if (candidates.empty() || !has_transition_room) {
     return;
   }
 
@@ -455,7 +463,7 @@ void TrimStraightWindowSides(const Node& room, ProfiledRoom& profile, std::array
     std::vector<WallOpening> center_openings = side.openings;
     for (auto& opening : center_openings) {
       opening.offset = run_start + opening.offset - near_x;
-      opening.sill += side.wall.node_a.z() - target_height->low;
+      opening.sill += side.wall.node_a.z() - target_height.low;
     }
     profile.additional_sides.push_back(segment(run_start, near_x, original_height, target_height, {}));
     profile.additional_sides.push_back(segment(far_x, run_end, target_height, original_height, {}));

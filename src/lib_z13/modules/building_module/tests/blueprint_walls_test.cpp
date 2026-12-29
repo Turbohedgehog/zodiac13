@@ -589,9 +589,10 @@ TEST(BlueprintWallsTest, BridgeProfileTrimsTheWallAroundAnUnchangedWindowApertur
       continue;
     }
     const auto& wall = edited_blueprint->walls[i];
-    if (wall.node_a.x() == wall.node_b.x() ||
-        (wall.node_a.y() != bridge_low_y && wall.node_a.y() != bridge_high_y) ||
-        wall.node_a.x() < room.box.origin.x() || wall.node_b.x() > room.box.origin.x() + room.box.size.x()) {
+    const bool on_bridge_side = wall.node_a.y() == bridge_low_y || wall.node_a.y() == bridge_high_y;
+    const bool within_bridge_run = wall.node_a.x() >= room.box.origin.x() &&
+                                   wall.node_b.x() <= room.box.origin.x() + room.box.size.x();
+    if (wall.node_a.x() == wall.node_b.x() || !on_bridge_side || !within_bridge_run) {
       continue;
     }
     const auto& openings = edited_blueprint->openings[i];

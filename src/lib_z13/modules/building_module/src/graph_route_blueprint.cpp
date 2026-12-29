@@ -435,10 +435,11 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
   using building::primitives::Triangle;
   std::optional<Route> expanded_route;
   const Route* build_route = &route;
-  if (route.nodes.size() == 2 && route.links.size() == 1 && route.profile_sections &&
-      std::ranges::any_of(*route.profile_sections, [&](const RouteProfileSection& section) {
-        return section.links == route.links;
-      })) {
+  const auto has_full_profile_section = [](const Route& candidate) {
+    return candidate.profile_sections &&
+           std::ranges::contains(*candidate.profile_sections, candidate.links, &RouteProfileSection::links);
+  };
+  if (route.nodes.size() == 2 && route.links.size() == 1 && has_full_profile_section(route)) {
     expanded_route = route;
     Route& expanded = *expanded_route;
     const auto start = std::ranges::find(route.nodes, route.links.front().from, &RouteNode::id);
