@@ -407,7 +407,11 @@ void RestoreSelectedProfile(ProfileDraft& draft) {
   const auto& saved = draft.original_route;
   if (saved.profile_sections) {
     const auto& sections = *saved.profile_sections;
-    const auto selected = std::ranges::find(sections, draft.selected_links, &graph::RouteProfileSection::links);
+    const auto selected = std::ranges::find_if(sections, [&](const graph::RouteProfileSection& section) {
+      return !draft.selected_links.empty() && std::ranges::all_of(draft.selected_links, [&](const auto& link) {
+        return std::ranges::contains(section.links, link);
+      });
+    });
     if (selected != sections.end()) {
       route.profile_width = selected->width;
       route.profile_height = selected->height;
@@ -528,13 +532,31 @@ void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyO
                       .link_count = static_cast<int>(route.links.size()), .manual_profile = *route.profile,
                       .preview = {.route = std::move(route)}};
   if (const auto& sections = draft.preview.route.profile_sections) {
-    const auto section = std::ranges::find_if(*sections, [&](const graph::RouteProfileSection& candidate) {
-      // Boundary nodes use the base outline where the section joins the rest of the corridor.
-      return candidate.links.size() > 1 &&
-             std::ranges::any_of(std::span(candidate.links).subspan(1), [&](const graph::RouteLink& link) {
-               return link.from == draft.nearest_node;
-             });
+    auto section = std::ranges::find_if(*sections, [&](const graph::RouteProfileSection& candidate) {
+      return candidate.links == source.links;
     });
+    if (section == sections->end()) {
+      const auto degree = [&](std::string_view node) {
+        return std::ranges::count_if(source.links, [node](const graph::RouteLink& link) {
+          return link.from == node || link.to == node;
+        });
+      };
+      const auto incident_count = degree(draft.nearest_node);
+      section = std::ranges::find_if(*sections, [&](const graph::RouteProfileSection& candidate) {
+        const auto adjacent = std::ranges::count_if(candidate.links, [&](const graph::RouteLink& link) {
+          return link.from == draft.nearest_node || link.to == draft.nearest_node;
+        });
+        if (adjacent == incident_count && adjacent > 0) {
+          return true;
+        }
+        return candidate.links.size() == 1 && std::ranges::any_of(candidate.links, [&](const graph::RouteLink& link) {
+          if (link.from == draft.nearest_node) {
+            return degree(link.to) == 1;
+          }
+          return link.to == draft.nearest_node && degree(link.from) == 1;
+        });
+      });
+    }
     if (section != sections->end()) {
       draft.start = section->links.front().from;
       draft.link_count = static_cast<int>(section->links.size());

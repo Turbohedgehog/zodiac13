@@ -49,6 +49,8 @@ using station::WallOpening;
 using Cell = std::pair<int, int>;
 using Slabs = std::map<int, std::set<Cell>>;
 
+constexpr double kProfileFaceTolerance = 1e-6;
+
 struct SideLocation {
   std::size_t room {};
   std::size_t side {};
@@ -242,6 +244,34 @@ ProfiledRoom MakePrototypeRoom(const Node& room, Route route) {
   }
   const Span width = Inner(room.box, 1);
   return {.route = std::move(route), .covered_side_planes = {width.low, width.high}};
+}
+
+bool KeepsRetainedSideFaces(const ProfiledRoom& room) {
+  if (!room.route.profile_sections || room.side_faces.empty()) {
+    return true;
+  }
+  const auto& base = *room.route.profile;
+  const Eigen::Vector2d base_size {room.route.profile_width, room.route.profile_height};
+  for (const auto& section : *room.route.profile_sections) {
+    if (section.profile.size() != base.size()) {
+      return false;
+    }
+    const Eigen::Vector2d section_size {section.width, section.height};
+    for (const std::size_t face : room.side_faces) {
+      const std::size_t next = (face + 1) % base.size();
+      const Eigen::Vector2d first_base = Eigen::Vector2d {base[face][0], base[face][1]}.cwiseProduct(base_size);
+      const Eigen::Vector2d second_base = Eigen::Vector2d {base[next][0], base[next][1]}.cwiseProduct(base_size);
+      const Eigen::Vector2d first_section =
+          Eigen::Vector2d {section.profile[face][0], section.profile[face][1]}.cwiseProduct(section_size);
+      const Eigen::Vector2d second_section =
+          Eigen::Vector2d {section.profile[next][0], section.profile[next][1]}.cwiseProduct(section_size);
+      if (!first_base.isApprox(first_section, kProfileFaceTolerance) ||
+          !second_base.isApprox(second_section, kProfileFaceTolerance)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& schema, ProfiledRoom& profile) {
@@ -486,6 +516,10 @@ std::expected<RoomLayout, std::string> ResolveRoomLayout(const Graph& graph, con
       const auto& route = *node.features->gravity_route;
       auto fitted = MakeProfiledRoom(node, route, fitted_sides, height);
       if (fitted) {
+        if (!KeepsRetainedSideFaces(*fitted)) {
+          fitted->side_faces.clear();
+          fitted->covered_side_planes = {fitted_sides[0].wall.node_a.y(), fitted_sides[1].wall.node_a.y()};
+        }
         profiles.emplace_back(std::move(*fitted));
         *sides = std::move(fitted_sides);
       } else {

@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -163,9 +164,20 @@ TEST(GraphEditorTest, ResizesProfilesIndependentlyOfRoomBoundsInOneUndoableEdit)
     const auto resized = routed ? *after.features->gravity_route : StraightRoomRoute(after, *schema);
     EXPECT_EQ(resized.nodes, route.nodes);
     EXPECT_EQ(resized.links, route.links);
-    EXPECT_DOUBLE_EQ(resized.profile_width, profile.width);
-    EXPECT_DOUBLE_EQ(resized.profile_height, profile.height);
-    EXPECT_EQ(resized.profile, route.profile);
+    if (routed) {
+      EXPECT_DOUBLE_EQ(resized.profile_width, route.profile_width);
+      EXPECT_DOUBLE_EQ(resized.profile_height, route.profile_height);
+      EXPECT_EQ(resized.profile, route.profile);
+      ASSERT_TRUE(resized.profile_sections);
+      ASSERT_EQ(resized.profile_sections->size(), 1u);
+      EXPECT_EQ(resized.profile_sections->front().links, route.links);
+      EXPECT_DOUBLE_EQ(resized.profile_sections->front().width, profile.width);
+      EXPECT_DOUBLE_EQ(resized.profile_sections->front().height, profile.height);
+    } else {
+      EXPECT_DOUBLE_EQ(resized.profile_width, profile.width);
+      EXPECT_DOUBLE_EQ(resized.profile_height, profile.height);
+      EXPECT_EQ(resized.profile, route.profile);
+    }
 
     ASSERT_TRUE(editor.Undo());
     EXPECT_EQ(editor.graph(), *source);
@@ -173,6 +185,116 @@ TEST(GraphEditorTest, ResizesProfilesIndependentlyOfRoomBoundsInOneUndoableEdit)
     ASSERT_TRUE(editor.Redo());
     EXPECT_EQ(editor.graph(), edited);
   }
+}
+
+TEST(GraphEditorTest, AWholeRouteProfileKeepsItsUneditedLinksWhenAPartialSectionChanges) {
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  const auto room_index = FindNode(*source, "spine-helix");
+  ASSERT_TRUE(room_index);
+  const Route original = *source->nodes[*room_index].features->gravity_route;
+  auto whole_outline = *original.profile;
+  whole_outline[4][0] = 0.15;
+  whole_outline[5][0] = -0.15;
+  const RouteProfileSection whole {.width = original.profile_width, .height = original.profile_height,
+                                   .profile = whole_outline};
+  GraphEditor editor(*source, *schema);
+
+  ASSERT_TRUE(editor.ApplyRoomRouteProfile("spine-helix", whole));
+  const Route& whole_route = *editor.graph().nodes[*room_index].features->gravity_route;
+  ASSERT_TRUE(whole_route.profile_sections);
+  ASSERT_EQ(whole_route.profile_sections->size(), 1u);
+  EXPECT_EQ(whole_route.profile_sections->front().links, original.links);
+  EXPECT_EQ(whole_route.profile, original.profile);
+  const Graph whole_edit = editor.graph();
+
+  const RouteProfileSection same_profile {.links = {original.links[10], original.links[11]},
+                                          .width = original.profile_width,
+                                          .height = original.profile_height,
+                                          .profile = whole_outline};
+  ASSERT_TRUE(editor.ApplyRoomRouteProfile("spine-helix", same_profile));
+  EXPECT_EQ(editor.graph(), whole_edit);
+
+  auto partial_outline = whole_outline;
+  partial_outline[4][0] = 0.2;
+  const std::vector<RouteLink> edited_links {original.links[10], original.links[11]};
+  const RouteProfileSection partial {.links = edited_links, .width = original.profile_width,
+                                     .height = original.profile_height, .profile = partial_outline};
+  ASSERT_TRUE(editor.ApplyRoomRouteProfile("spine-helix", partial));
+  const Route& changed = *editor.graph().nodes[*room_index].features->gravity_route;
+  ASSERT_TRUE(changed.profile_sections);
+  ASSERT_EQ(changed.profile_sections->size(), 3u);
+  const auto prefix = std::ranges::find(*changed.profile_sections, original.links[0], [](const auto& section) {
+    return section.links.front();
+  });
+  const auto replacement = std::ranges::find(*changed.profile_sections, original.links[10], [](const auto& section) {
+    return section.links.front();
+  });
+  const auto suffix = std::ranges::find(*changed.profile_sections, original.links[12], [](const auto& section) {
+    return section.links.front();
+  });
+  ASSERT_NE(prefix, changed.profile_sections->end());
+  ASSERT_NE(replacement, changed.profile_sections->end());
+  ASSERT_NE(suffix, changed.profile_sections->end());
+  EXPECT_EQ(prefix->links, std::vector<RouteLink>(original.links.begin(), original.links.begin() + 10));
+  EXPECT_EQ(replacement->links, edited_links);
+  EXPECT_EQ(suffix->links, std::vector<RouteLink>(original.links.begin() + 12, original.links.end()));
+  EXPECT_EQ(prefix->profile, whole_outline);
+  EXPECT_EQ(suffix->profile, whole_outline);
+
+  const Graph edited = editor.graph();
+  ASSERT_TRUE(editor.Undo());
+  EXPECT_EQ(editor.graph(), whole_edit);
+  ASSERT_TRUE(editor.Undo());
+  EXPECT_EQ(editor.graph(), *source);
+  ASSERT_TRUE(editor.Redo());
+  EXPECT_EQ(editor.graph(), whole_edit);
+  ASSERT_TRUE(editor.Redo());
+  EXPECT_EQ(editor.graph(), edited);
+
+  const RouteProfileSection reset {.width = original.profile_width,
+                                   .height = original.profile_height,
+                                   .profile = *original.profile};
+  ASSERT_TRUE(editor.ApplyRoomRouteProfile("spine-helix", reset));
+  EXPECT_FALSE(editor.graph().nodes[*room_index].features->gravity_route->profile_sections);
+  const Graph reset_graph = editor.graph();
+  ASSERT_TRUE(editor.Undo());
+  EXPECT_EQ(editor.graph(), edited);
+  ASSERT_TRUE(editor.Redo());
+  EXPECT_EQ(editor.graph(), reset_graph);
+}
+
+TEST(GraphEditorTest, AOneLinkTerminalSectionLeavesTheRoomEndOnItsBaseProfile) {
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  const auto room_index = FindNode(*source, "spine-helix");
+  ASSERT_TRUE(room_index);
+  const Route original = *source->nodes[*room_index].features->gravity_route;
+  auto outline = *original.profile;
+  outline[4][0] = 0.15;
+  outline[5][0] = -0.15;
+  const RouteProfileSection section {.links = {original.links.front()},
+                                     .width = original.profile_width,
+                                     .height = original.profile_height,
+                                     .profile = outline};
+  GraphEditor editor(*source, *schema);
+
+  ASSERT_TRUE(editor.ApplyRoomRouteProfile("spine-helix", section));
+  const auto& changed = *editor.graph().nodes[*room_index].features->gravity_route;
+  ASSERT_TRUE(changed.profile_sections);
+  ASSERT_EQ(changed.profile_sections->size(), 1u);
+  EXPECT_EQ(changed.profile_sections->front().links, section.links);
+  EXPECT_EQ(changed.profile, original.profile);
+  const Graph edited = editor.graph();
+
+  ASSERT_TRUE(editor.Undo());
+  EXPECT_EQ(editor.graph(), *source);
+  ASSERT_TRUE(editor.Redo());
+  EXPECT_EQ(editor.graph(), edited);
 }
 
 TEST(GraphEditorTest, RefusesInvalidOrMissingRoomRouteProfilesWithoutHistory) {

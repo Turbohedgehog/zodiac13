@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iterator>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -35,6 +36,7 @@
 #include <primitives/placement.h>
 #include <primitives/wall_panel.h>
 #include <rooms/room_builder.h>
+#include <station_graph/graph_editor.h>
 #include <station_graph/graph_geometry.h>
 #include <z13_tests/shipped_station.h>
 #include <z13_settings/building_tuning.h>
@@ -570,6 +572,86 @@ TEST(BlueprintWallsTest, AProfileReplacesPlainSideWallsAndRetainsWindowWalls) {
   const auto window_wall = find_side(*after, high_y);
   ASSERT_NE(window_wall, after->walls.end());
   EXPECT_FALSE(after->openings[window_wall - after->walls.begin()].empty());
+}
+
+TEST(BlueprintWallsTest, WholeHelixProfileKeepsTerminalPassagesAndWindowWalls) {
+  namespace graph = z13::editor::graph;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+  const auto index = graph::FindNode(*source, "spine-helix");
+  ASSERT_TRUE(index);
+  const auto& room = source->nodes[*index];
+  const auto original = *room.features->gravity_route;
+  ASSERT_TRUE(original.profile);
+  auto edited_outline = *original.profile;
+  edited_outline[4][0] = 0.15;
+  edited_outline[5][0] = -0.15;
+
+  graph::GraphEditor editor(*source, *schema);
+  const graph::RouteProfileSection edit {.width = original.profile_width,
+                                         .height = original.profile_height,
+                                         .profile = edited_outline};
+  ASSERT_TRUE(editor.ApplyRoomRouteProfile(room.id, edit));
+  const auto& edited_room = editor.graph().nodes[*index];
+  const auto& edited_route = *edited_room.features->gravity_route;
+  ASSERT_TRUE(edited_route.profile_sections);
+  ASSERT_EQ(edited_route.profile_sections->size(), 1u);
+  EXPECT_EQ(edited_route.profile, original.profile);
+  EXPECT_EQ(edited_route.profile_sections->front().links, original.links);
+
+  graph::ProfileRoomContext original_context {.graph = *source, .schema = *schema, .room_id = room.id};
+  graph::ProfileRoomContext edited_context {.graph = editor.graph(), .schema = *schema, .room_id = room.id};
+  const auto original_preview = graph::BuildProfileRoomPreview(original_context, *palette);
+  const auto edited_preview = graph::BuildProfileRoomPreview(edited_context, *palette);
+  ASSERT_TRUE(original_preview) << original_preview.error();
+  ASSERT_TRUE(edited_preview) << edited_preview.error();
+  EXPECT_EQ(edited_preview->windows, original_preview->windows);
+  const int start_x = room.box.origin.x() +
+                      static_cast<int>(std::lround(original.nodes.front().position[0] / station::kCellSize));
+  const int end_x = room.box.origin.x() +
+                    static_cast<int>(std::lround(original.nodes.back().position[0] / station::kCellSize));
+  const int first_interior_x = room.box.origin.x() +
+                               static_cast<int>(std::lround(original.nodes[1].position[0] / station::kCellSize));
+  EXPECT_EQ(ProfileSliceAt(*edited_preview, start_x), ProfileSliceAt(*original_preview, start_x));
+  EXPECT_NE(ProfileSliceAt(*edited_preview, first_interior_x), ProfileSliceAt(*original_preview, first_interior_x));
+  EXPECT_EQ(ProfileSliceAt(*edited_preview, end_x), ProfileSliceAt(*original_preview, end_x));
+
+  const auto original_blueprint = graph::BuildGraphBlueprint(*source, *schema, *palette, palette->max_size_cells);
+  const auto edited_blueprint =
+      graph::BuildGraphBlueprint(editor.graph(), *schema, *palette, palette->max_size_cells);
+  ASSERT_TRUE(original_blueprint) << original_blueprint.error();
+  ASSERT_TRUE(edited_blueprint) << edited_blueprint.error();
+  EXPECT_NE(edited_blueprint->blocks, original_blueprint->blocks);
+  EXPECT_EQ(WallsWithOpenings(*edited_blueprint), WallsWithOpenings(*original_blueprint));
+
+  namespace rooms = z13::station::rooms;
+  graph::GeneratedSlabRange slabs;
+  const auto compiled = graph::CompileStationGraph(editor.graph(), *schema, *palette,
+                                                   palette->max_size_cells, &slabs);
+  ASSERT_TRUE(compiled) << compiled.error();
+  auto part = compiled->main;
+  const auto panels = BlueprintPanels(part.walls, *palette, BuildingTuning {}, part.openings);
+  ASSERT_TRUE(panels) << panels.error();
+  ClipGraphSlabs(part, slabs, *panels, *palette);
+  rooms::RoomSources sources;
+  for (const auto blocks : {std::span<const station::Block>(part.blocks),
+                            std::span<const station::Block>(*panels)}) {
+    for (const auto& block : blocks) {
+      rooms::AddBlockSources(block, *palette, sources);
+    }
+  }
+  const auto topology = rooms::BuildRooms(sources);
+  ASSERT_TRUE(topology) << topology.error();
+  for (const Eigen::Vector3i point : {Eigen::Vector3i {49, 0, 8}, Eigen::Vector3i {52, 0, 8},
+                                      Eigen::Vector3i {300, 0, 8}, Eigen::Vector3i {304, 0, 8}}) {
+    const auto containing_room = topology->RoomAt(point);
+    ASSERT_TRUE(containing_room) << point.transpose();
+    EXPECT_NE(*containing_room, rooms::kVacuumRoom) << point.transpose();
+  }
 }
 
 TEST(BlueprintWallsTest, BridgeProfileTransitionsKeepTheRoomSealed) {
