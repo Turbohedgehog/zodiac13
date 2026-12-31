@@ -57,22 +57,23 @@ constexpr std::string_view kEdgeTarget = "edge";
 constexpr std::string_view kNoGraphText = "No graph loaded: run editor_load <name> in the console.";
 constexpr std::string_view kTrue = "true";
 
+template <typename Value, typename Source>
+std::optional<Value> ConvertPanelValue(const Source& source) {
+  if constexpr (std::is_same_v<Value, Source>) {
+    return source;
+  } else if constexpr (std::is_same_v<Value, int> && std::is_same_v<Source, std::int64_t>) {
+    if (std::in_range<int>(source)) {
+      return static_cast<int>(source);
+    }
+  } else if constexpr (std::is_same_v<Value, std::string> && std::is_arithmetic_v<Source>) {
+    return std::format("{}", source);
+  }
+  return std::nullopt;
+}
+
 template <typename Value>
 std::optional<Value> PanelValueOf(const PanelArgument& argument) {
-  return std::visit(
-      []<typename Source>(const Source& source) -> std::optional<Value> {
-        if constexpr (std::is_same_v<Value, Source>) {
-          return source;
-        } else if constexpr (std::is_same_v<Value, int> && std::is_same_v<Source, std::int64_t>) {
-          if (std::in_range<int>(source)) {
-            return static_cast<int>(source);
-          }
-        } else if constexpr (std::is_same_v<Value, std::string> && std::is_arithmetic_v<Source>) {
-          return std::format("{}", source);
-        }
-        return std::nullopt;
-      },
-      argument);
+  return std::visit([](const auto& source) { return ConvertPanelValue<Value>(source); }, argument);
 }
 
 template <z13::CommandComponentType Command>
