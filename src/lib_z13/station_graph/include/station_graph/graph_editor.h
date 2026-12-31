@@ -19,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -51,7 +52,9 @@ class GraphEditor {
   z13::Status SetRoomBox(std::string_view id, const RoomBox& box);
   z13::Status SetRoomRouteProfile(std::string_view id, double width, double height,
                                   std::span<const ProfileCoordinates> outline);
-  z13::Status ApplyRoomRouteProfile(std::string_view id, const RouteProfileSection& profile);
+  z13::Status ApplyRoomRouteProfile(std::string_view id, const RouteProfileSection& profile,
+                                     std::string_view gravity_node = {},
+                                     std::optional<Eigen::Vector3d> gravity = std::nullopt, bool edit_shape = true);
   z13::Status SetNodeProperty(std::string_view id, std::string_view name, PropertyValue value);
   z13::Status AddEdge(Edge edge);
   z13::Status RemoveEdge(std::string_view id);

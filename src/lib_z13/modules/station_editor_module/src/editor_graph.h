@@ -44,6 +44,9 @@ struct ProfileDraft {
   std::string start;
   std::string nearest_node;
   Eigen::Vector3f nearest_node_cells {Eigen::Vector3f::Zero()};
+  std::optional<Eigen::Vector3d> node_gravity;
+  bool gravity_changed {};
+  bool shape_changed {};
   int link_count {};
   std::vector<z13::editor::graph::RouteLink> choices;
   std::vector<z13::editor::graph::RouteBranch> branches;

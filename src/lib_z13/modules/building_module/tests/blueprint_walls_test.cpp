@@ -901,6 +901,58 @@ TEST(BlueprintWallsTest, BridgeProfileTransitionsKeepTheRoomSealed) {
   }));
 }
 
+TEST(BlueprintWallsTest, CommandProfileTransitionsKeepTheRoomSealedAndPreserveOpenings) {
+  namespace graph = z13::editor::graph;
+  namespace rooms = z13::station::rooms;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+
+  auto candidate = *source;
+  const auto room_index = graph::FindNode(candidate, "command");
+  ASSERT_TRUE(room_index);
+  auto& command = candidate.nodes[*room_index];
+  if (!command.features) {
+    command.features.emplace();
+  }
+  const std::vector<std::vector<ProfileCoordinates>> profiles {
+      {{-0.5, -0.5}, {0.5, -0.5}, {0.280347, 0.42692}, {-0.135838, 0.431792}, {-0.421387, 0.21924}},
+      {{-0.5, -0.35}, {-0.5, 0.35}, {-0.35, 0.5}, {0.35, 0.5}, {0.5, 0.35},
+       {0.5, -0.35}, {0.35, -0.5}, {-0.35, -0.5}}};
+  const BuildingTuning tuning;
+  const auto baseline = graph::CompileStationGraph(*source, *schema, *palette, tuning.max_block_cells);
+  ASSERT_TRUE(baseline) << baseline.error();
+  for (const auto& profile : profiles) {
+    SCOPED_TRACE(::testing::PrintToString(profile));
+    command.features->straight_profile = profile;
+    graph::GeneratedSlabRange slabs;
+    auto scene = graph::CompileStationGraph(candidate, *schema, *palette, tuning.max_block_cells, &slabs);
+    ASSERT_TRUE(scene) << scene.error();
+    auto& part = scene->main;
+    EXPECT_EQ(WallsWithOpenings(part), WallsWithOpenings(baseline->main));
+
+    const auto panels = BlueprintPanels(part.walls, *palette, tuning, part.openings);
+    ASSERT_TRUE(panels) << panels.error();
+    ClipGraphSlabs(part, slabs, *panels, *palette);
+    rooms::RoomSources sources;
+    for (const auto blocks : {std::span<const station::Block>(part.blocks),
+                              std::span<const station::Block>(*panels)}) {
+      for (const auto& block : blocks) {
+        rooms::AddBlockSources(block, *palette, sources);
+      }
+    }
+    const auto topology = rooms::BuildRooms(sources);
+    ASSERT_TRUE(topology) << topology.error();
+    const Eigen::Vector3i leaking_anchor {-59, -29, 1};
+    const auto room = topology->RoomAt(leaking_anchor);
+    ASSERT_TRUE(room) << leaking_anchor.transpose();
+    EXPECT_NE(*room, rooms::kVacuumRoom) << leaking_anchor.transpose();
+  }
+}
+
 TEST(BlueprintWallsTest, ProfileSectionChangesInteriorSliceAndKeepsBothBoundarySlices) {
   namespace graph = z13::editor::graph;
   const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);

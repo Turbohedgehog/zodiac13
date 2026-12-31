@@ -250,6 +250,14 @@ bool OnlyProfileShapesChanged(const graph::Graph& original, const graph::Graph& 
       before->gravity_route->profile_width = after->gravity_route->profile_width;
       before->gravity_route->profile_height = after->gravity_route->profile_height;
       before->gravity_route->profile_sections = after->gravity_route->profile_sections;
+      auto& old_nodes = before->gravity_route->nodes;
+      const auto& new_nodes = after->gravity_route->nodes;
+      if (old_nodes.size() != new_nodes.size()) {
+        return false;
+      }
+      for (std::size_t j = 0; j < old_nodes.size(); ++j) {
+        old_nodes[j].gravity = new_nodes[j].gravity;
+      }
     }
     const auto straight = after ? after->straight_profile : std::nullopt;
     if (!before && straight) {
@@ -494,7 +502,24 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
   auto before = graph::CompileStationGraph(*edit.previous, edit.schema, palette.palette, building.max_block_cells, &old_slabs);
   auto after = graph::CompileStationGraph(edit.graph, edit.schema, palette.palette, building.max_block_cells, &new_slabs);
   if (!before || !after) {
-    return std::unexpected("could not prepare the old and new layouts for a live profile edit");
+    return std::unexpected(before ? after.error() : before.error());
+  }
+  if (before->gravity.size() != after->gravity.size()) {
+    return std::unexpected("the profile edit changes the number of gravity zones");
+  }
+  std::vector<std::pair<flecs::entity, Eigen::Vector3d>> gravity_updates;
+  for (std::size_t i = 0; i < before->gravity.size(); ++i) {
+    const auto& old_zone = before->gravity[i].zone;
+    const auto& new_zone = after->gravity[i].zone;
+    if (old_zone.gravity == new_zone.gravity) {
+      continue;
+    }
+    const auto entity = world.lookup(std::format("GravityZone_{}", old_zone.id).c_str());
+    const auto* live_zone = entity.is_valid() ? entity.try_get<station::GravityZone>() : nullptr;
+    if (!live_zone || live_zone->gravity != old_zone.gravity) {
+      return std::unexpected("the open scene gravity zone no longer matches the graph");
+    }
+    gravity_updates.emplace_back(entity, new_zone.gravity);
   }
   if (grid->get() != after->main.grid || before->main.grid != after->main.grid) {
     return std::unexpected("the open scene has a different main grid");
@@ -648,6 +673,10 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
       }
       world.entity(name.c_str()).add<flecs_tools::StateEntity>().set(run);
     }
+  }
+  for (auto& [entity, gravity] : gravity_updates) {
+    entity.get_mut<station::GravityZone>().gravity = gravity;
+    entity.modified<station::GravityZone>();
   }
   if (placements) {
     for (const auto& [player, transform] : *placements) {

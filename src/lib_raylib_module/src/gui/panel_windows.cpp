@@ -54,6 +54,7 @@ constexpr int kFastStep = 5;
 constexpr std::string_view kTrue = "true";
 constexpr std::string_view kFalse = "false";
 constexpr float kVertexHitRadius = 14.f;
+constexpr float kEdgeHitRadius = 14.f;
 constexpr float kTouchVertexHitRadiusEm = 2.f;
 constexpr float kTouchVertexMarkerRadiusEm = 0.45f;
 
@@ -191,8 +192,29 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
     const bool valid_canvas_input = pointer.allFinite() && std::isfinite(scale) && scale > 0.f;
     if ((add_vertex || move_vertex) && valid_canvas_input) {
       Eigen::Vector2f target = pointer;
+      std::optional<std::int64_t> insert_after;
       if (drag) {
         target += drag->grab_offset;
+      } else if (points.size() >= 3) {
+        float nearest = kEdgeHitRadius * kEdgeHitRadius;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+          const auto& first = points[i];
+          const auto& last = points[(i + 1) % points.size()];
+          const Eigen::Vector2f start {first.x, first.y};
+          const Eigen::Vector2f edge {last.x - first.x, last.y - first.y};
+          const float length_squared = edge.squaredNorm();
+          if (length_squared <= 0.f) {
+            continue;
+          }
+          const float fraction = std::clamp((pointer - start).dot(edge) / length_squared, 0.f, 1.f);
+          const Eigen::Vector2f projected = start + fraction * edge;
+          const float distance = (pointer - projected).squaredNorm();
+          if (distance < nearest) {
+            nearest = distance;
+            target = projected;
+            insert_after = static_cast<std::int64_t>(i);
+          }
+        }
       }
       const Eigen::Vector2f meter_point {(target.x() - canvas_center.x) / scale + center.x(),
                                         (canvas_center.y - target.y()) / scale + center.y()};
@@ -202,6 +224,9 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
           (drag ? drag->input_offset : widget.polygon_input_offset);
       PanelAction action = widget.action;
       action.arguments["index"] = drag ? drag->vertex : std::int64_t {-1};
+      if (insert_after) {
+        action.arguments["insert_after"] = *insert_after;
+      }
       action.arguments["x"] = static_cast<std::int64_t>(std::lround(input_point.x() *
                                                                     z13::gui::kProfileCanvasCoordinateScale));
       action.arguments["y"] = static_cast<std::int64_t>(std::lround(input_point.y() *

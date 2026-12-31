@@ -25,6 +25,7 @@
 #include <Eigen/Dense>
 #include <flecs.h>
 
+#include <lib_core/commands/command_registry.h>
 #include <lib_core/state/rollback.h>
 #include <lib_core/state/world_state.h>
 #include <lib_core/utils/flecs_utils.h>
@@ -38,6 +39,7 @@
 #include <z13/components/gameplay/gameplay.h>
 #include <z13/components/gameplay/player.h>
 #include <z13/components/gameplay/player_parts.h>
+#include <z13/components/gui/gui_panels.h>
 #include <z13/components/station/station_mode.h>
 #include <z13/components/utility/gravity.h>
 #include <z13/components/input/action_listener.h>
@@ -217,6 +219,35 @@ void OnMouseUp(
   input_state.pending.push_back({.key = mouse_up.button, .value = 0.f});
 }
 
+bool DismissPanel(flecs::world world) {
+  const auto* panels = world.try_get<z13::gui::GuiPanels>();
+  if (!panels) {
+    return false;
+  }
+  const auto panel = std::find_if(panels->panels.rbegin(), panels->panels.rend(), [](const z13::gui::Panel& candidate) {
+    return candidate.open && !candidate.on_escape.command.empty();
+  });
+  if (panel == panels->panels.rend()) {
+    return false;
+  }
+  const auto& action = panel->on_escape;
+  rfl::Generic::Object arguments;
+  for (const auto& [key, value] : action.arguments) {
+    arguments[key] = std::visit([](const auto& argument) { return rfl::Generic(argument); }, value);
+  }
+  const z13::ImmediateScope immediate(world);
+  const auto submitted = z13::SubmitCommand(world, {.tags = {action.tag}}, action.command,
+      rfl::Generic(std::move(arguments)), [](z13::CommandResult result) {
+        if (!result) {
+          log_error("{}", result.error());
+        }
+      });
+  if (!submitted) {
+    log_error("{}", submitted.error());
+  }
+  return submitted.has_value();
+}
+
 void OnKeyboardDown(
     flecs::iter it,
     size_t,
@@ -231,6 +262,8 @@ void OnKeyboardDown(
           .id<z13::input::WindowBackEvent>()
           .entity(world.entity().add<z13::input::WindowBackEvent>())
           .enqueue();
+    } else if (DismissPanel(world)) {
+      return;
     } else {
       world.add<z13::gameplay::Pause>();
     }
@@ -527,7 +560,7 @@ void RegisterSystems(flecs::world world) {
       z13::input::InputConfig,
       z13::input::InputState>("gameplay_input_system::OnKeyboardDownObserver")
       .event<z13::input::SystemInputEventType>()
-      // .with<z13::gameplay::Pause>().not_()
+      .read<z13::gui::GuiPanels>()
       .each(OnKeyboardDown);
 
   world.observer<

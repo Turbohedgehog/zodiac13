@@ -377,7 +377,7 @@ void ApplyGravity(flecs::iter& it, const GridQuery& grids, const SourceQuery& so
         SetAcceleration(bodies[i], *district.pull);
       } else if (!main_known) {
         SetAcceleration(bodies[i], Eigen::Vector3f::Zero());
-      } else if (!district.inside_block && room) {
+      } else if (!district.inside_block) {
         SetAcceleration(bodies[i], Eigen::Vector3f::Zero());
       }
     }
