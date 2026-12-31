@@ -104,7 +104,7 @@ const CommandEntry* FindCommand(flecs::world world, const CommandFilter& filter,
 
 namespace commands_detail {
 
-std::expected<const CommandEntry*, std::string> FindTypedHandler(flecs::world world, flecs::entity_t component) {
+std::expected<std::reference_wrapper<const CommandEntry>, std::string> FindTypedHandler(flecs::world world, flecs::entity_t component) {
   const auto* commands = world.try_get<Commands>();
   if (!commands) {
     return std::unexpected("no commands are registered");
@@ -116,7 +116,7 @@ std::expected<const CommandEntry*, std::string> FindTypedHandler(flecs::world wo
     if (entry.handlers == 0) {
       return std::unexpected(std::format("no handler for '{}'", entry.name));
     }
-    return &entry;
+    return std::cref(entry);
   }
   return std::unexpected("the request type is not a registered command");
 }

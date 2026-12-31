@@ -93,7 +93,7 @@ std::vector<std::string> CommandsWithoutHandler(flecs::world world);
 
 namespace commands_detail {
 
-std::expected<const CommandEntry*, std::string> FindTypedHandler(flecs::world world, flecs::entity_t component);
+std::expected<std::reference_wrapper<const CommandEntry>, std::string> FindTypedHandler(flecs::world world, flecs::entity_t component);
 void QueueRequest(flecs::entity request, const CommandEntry& entry, CommandCallback callback);
 
 template <CommandComponentType T>
@@ -159,7 +159,7 @@ Status SubmitCommand(flecs::world world, const T& arguments, CommandCallback cal
   if (!entry) {
     return std::unexpected(entry.error());
   }
-  commands_detail::QueueRequest(commands_detail::CreateRequest(world, arguments), **entry, std::move(callback));
+  commands_detail::QueueRequest(commands_detail::CreateRequest(world, arguments), entry->get(), std::move(callback));
   return {};
 }
 

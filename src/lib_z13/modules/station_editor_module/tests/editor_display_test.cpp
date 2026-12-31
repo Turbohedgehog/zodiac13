@@ -347,7 +347,7 @@ TEST_F(EditorDisplayTest, ProfileCanvasUsesTypedMoveAndInsertRequests) {
   EXPECT_FALSE(canvas->action.IsBound());
 
   canvas->polygon_handler(test_world_.World(),
-                          z13::gui::PolygonVertexInsert {.after_edge = 2, .x = 0, .y = kHalfScale});
+                          z13::gui::PolygonVertexInsert {.after_edge = 2, .position = {0, kHalfScale}});
   tick_edit();
   canvas = find_canvas();
   ASSERT_NE(canvas, nullptr);
@@ -355,7 +355,7 @@ TEST_F(EditorDisplayTest, ProfileCanvasUsesTypedMoveAndInsertRequests) {
   EXPECT_EQ(canvas->polygon[3].x(), 0.f);
   EXPECT_FLOAT_EQ(canvas->polygon[3].y(), canvas->polygon_scale.y() * 0.5f);
 
-  canvas->polygon_handler(test_world_.World(), z13::gui::PolygonVertexMove {.vertex = 3, .x = 0, .y = 0});
+  canvas->polygon_handler(test_world_.World(), z13::gui::PolygonVertexMove {.vertex = 3, .position = {0, 0}});
   tick_edit();
   canvas = find_canvas();
   ASSERT_NE(canvas, nullptr);
@@ -364,9 +364,7 @@ TEST_F(EditorDisplayTest, ProfileCanvasUsesTypedMoveAndInsertRequests) {
 
   const std::size_t closing_edge = canvas->polygon.size() - 1;
   canvas->polygon_handler(test_world_.World(),
-                          z13::gui::PolygonVertexInsert {.after_edge = static_cast<std::int64_t>(closing_edge),
-                                                         .x = -kHalfScale,
-                                                         .y = 0});
+                          z13::gui::PolygonVertexInsert {.after_edge = static_cast<std::int64_t>(closing_edge), .position = {-kHalfScale, 0}});
   tick_edit();
   canvas = find_canvas();
   ASSERT_NE(canvas, nullptr);
@@ -375,7 +373,7 @@ TEST_F(EditorDisplayTest, ProfileCanvasUsesTypedMoveAndInsertRequests) {
   EXPECT_EQ(canvas->polygon.back().y(), 0.f);
 
   canvas->polygon_handler(test_world_.World(),
-                          z13::gui::PolygonVertexInsert {.after_edge = std::nullopt, .x = 0, .y = -kHalfScale});
+                          z13::gui::PolygonVertexInsert {.after_edge = std::nullopt, .position = {0, -kHalfScale}});
   tick_edit();
   canvas = find_canvas();
   ASSERT_NE(canvas, nullptr);

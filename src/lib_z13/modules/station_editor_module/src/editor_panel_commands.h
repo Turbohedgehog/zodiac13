@@ -85,18 +85,21 @@ struct EditorProfilePresetCommand {
   std::string preset;
 };
 
+struct ProfileVertexPosition {
+  std::int64_t x {};
+  std::int64_t y {};
+};
+
 struct ProfileVertexMoveCommand {
   using Command = z13::Command<std::string, "Moves a profile vertex from the profile canvas.", Tags<>>;
   std::int64_t vertex {};
-  std::int64_t x {};
-  std::int64_t y {};
+  ProfileVertexPosition position;
 };
 
 struct ProfileVertexInsertCommand {
   using Command = z13::Command<std::string, "Inserts a profile vertex from the profile canvas.", Tags<>>;
   std::optional<std::int64_t> after_edge;
-  std::int64_t x {};
-  std::int64_t y {};
+  ProfileVertexPosition position;
 };
 
 struct EditorProfileDeleteVertexCommand {

@@ -36,14 +36,12 @@ inline constexpr std::int64_t kProfileCanvasCoordinateScale = 1000000;
 
 struct PolygonVertexMove {
   std::int64_t vertex {};
-  std::int64_t x {};
-  std::int64_t y {};
+  Eigen::Vector2<std::int64_t> position = Eigen::Vector2<std::int64_t>::Zero();
 };
 
 struct PolygonVertexInsert {
   std::optional<std::int64_t> after_edge;
-  std::int64_t x {};
-  std::int64_t y {};
+  Eigen::Vector2<std::int64_t> position = Eigen::Vector2<std::int64_t>::Zero();
 };
 
 using PolygonCanvasEdit = std::variant<PolygonVertexMove, PolygonVertexInsert>;

@@ -219,15 +219,14 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelRequest>& actions,
       const Eigen::Vector2f input_point =
           (normalized.array() + 0.5f).matrix().cwiseProduct(drag ? drag->input_extent : widget.polygon_input_extent) +
           (drag ? drag->input_offset : widget.polygon_input_offset);
-      const auto x = static_cast<std::int64_t>(std::lround(input_point.x() *
-                                                           z13::gui::kProfileCanvasCoordinateScale));
-      const auto y = static_cast<std::int64_t>(std::lround(input_point.y() *
-                                                           z13::gui::kProfileCanvasCoordinateScale));
+      const Eigen::Vector2<std::int64_t> position {
+          std::lround(input_point.x() * z13::gui::kProfileCanvasCoordinateScale),
+          std::lround(input_point.y() * z13::gui::kProfileCanvasCoordinateScale)};
       z13::gui::PolygonCanvasEdit edit;
       if (drag) {
-        edit = z13::gui::PolygonVertexMove {.vertex = drag->vertex, .x = x, .y = y};
+        edit = z13::gui::PolygonVertexMove {.vertex = drag->vertex, .position = position};
       } else {
-        edit = z13::gui::PolygonVertexInsert {.after_edge = after_edge, .x = x, .y = y};
+        edit = z13::gui::PolygonVertexInsert {.after_edge = after_edge, .position = position};
       }
       actions.push_back(QueuedPolygonEdit {.handler = widget.polygon_handler, .edit = std::move(edit)});
     }

@@ -37,6 +37,7 @@
 #include <lib_core/state/world_state.h>
 #include <lib_core/utils/asset_source.h>
 #include <lib_core/utils/flecs_utils.h>
+#include <lib_core/utils/log.h>
 #include <lib_core/utils/status.h>
 #include <primitives/station_assets.h>
 #include <z13/components/editor/editor_camera.h>
@@ -632,11 +633,11 @@ z13::Status SetProfileVertex(ProfileDraft& draft, const EditorProfileVertexComma
 }
 
 z13::Status SetProfileVertexMove(ProfileDraft& draft, const ProfileVertexMoveCommand& command) {
-  return SetProfileVertex(draft, EditorProfileVertexCommand {.index = command.vertex, .x = command.x, .y = command.y});
+  return SetProfileVertex(draft, EditorProfileVertexCommand {.index = command.vertex, .x = command.position.x, .y = command.position.y});
 }
 
 z13::Status SetProfileVertexInsert(ProfileDraft& draft, const ProfileVertexInsertCommand& command) {
-  return SetProfileVertex(draft, EditorProfileVertexCommand {.index = -1, .x = command.x, .y = command.y,
+  return SetProfileVertex(draft, EditorProfileVertexCommand {.index = -1, .x = command.position.x, .y = command.position.y,
                                                               .insert_after = command.after_edge});
 }
 
@@ -805,15 +806,15 @@ void BindProfileCanvas(z13::gui::PanelWidget& widget) {
     const z13::Status submitted = std::visit(
         [&](const auto& edit) -> z13::Status {
           using Edit = std::decay_t<decltype(edit)>;
+          const ProfileVertexPosition position {.x = edit.position.x(), .y = edit.position.y()};
           if constexpr (std::is_same_v<Edit, z13::gui::PolygonVertexMove>) {
             return z13::SubmitCommand(world,
-                                      ProfileVertexMoveCommand {.vertex = edit.vertex, .x = edit.x, .y = edit.y},
+                                      ProfileVertexMoveCommand {.vertex = edit.vertex, .position = position},
                                       reply);
           } else {
             return z13::SubmitCommand(world,
                                       ProfileVertexInsertCommand {.after_edge = edit.after_edge,
-                                                                  .x = edit.x,
-                                                                  .y = edit.y},
+                                                                  .position = position},
                                       reply);
           }
         },
