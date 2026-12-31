@@ -55,6 +55,7 @@ class LoadSession {
   void AddLightClients(size_t count);
 
   bool Connect(uint64_t max_ticks);
+  void StartWalking() { steering_.walk = true; }
   // One frame of every world, the server first; only the server's frame is timed.
   void Tick();
 

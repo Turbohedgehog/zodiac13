@@ -51,7 +51,8 @@ Eigen::Vector3f PositionOf(z13::testing::LoadSession& session, uint32_t player_i
 // simulating the light players from their commands agrees with the server.
 TEST(LightClientTest, LightPlayersWalkOnTheServerOnTimeAndAFullClientAgrees) {
   z13::testing::LoadSession session(
-      1, {}, [](z13::Settings& settings) { settings.net->interest_events = true; }, z13::testing::kTestScene);
+      1, {.walk = false, .look = false}, [](z13::Settings& settings) { settings.net->interest_events = true; },
+      z13::testing::kTestScene);
   session.AddLightClients(kLightClients);
   ASSERT_TRUE(session.Connect(kConnectTicks));
   // The full client's commands are late until its clock has caught up with the lead.
@@ -65,6 +66,7 @@ TEST(LightClientTest, LightPlayersWalkOnTheServerOnTimeAndAFullClientAgrees) {
     start.push_back(PositionOf(session, session.LightClient(i).PlayerId().value()));
   }
 
+  session.StartWalking();
   for (uint64_t tick = 0; tick < kWalkTicks; ++tick) {
     session.Tick();
   }
@@ -72,7 +74,9 @@ TEST(LightClientTest, LightPlayersWalkOnTheServerOnTimeAndAFullClientAgrees) {
   for (size_t i = 0; i < session.LightClientCount(); ++i) {
     const LightClient& light = session.LightClient(i);
     EXPECT_FALSE(light.Failure()) << *light.Failure();
-    EXPECT_GT((PositionOf(session, light.PlayerId().value()) - start[i]).norm(), kMinWalkM) << "light client " << i;
+    const auto end = PositionOf(session, light.PlayerId().value());
+    EXPECT_GT((end - start[i]).norm(), kMinWalkM)
+        << "light client " << i << " from " << start[i].transpose() << " to " << end.transpose();
   }
   EXPECT_EQ(server.get<z13::flecs_tools::RollbackMetrics>().rollbacks, settled_rollbacks);
   EXPECT_FALSE(server.get<NetSession>().Sent().by_message.contains(fbs::net::MessageBody::CommandsRetimed));
