@@ -35,6 +35,7 @@
 #include <z13/components/input/input_events.h>
 #include <z13_settings/settings.h>
 
+#include "editor_panel_commands.h"
 #include "editor_selection_commands.h"
 #include "editor_tag.h"
 #include "editor_world.h"
@@ -55,21 +56,6 @@ constexpr float kTapTravelPixels = 12.f;
 OrbitCamera StartView() {
   return {.distance = 80.f, .yaw_degrees = 35.f, .pitch_degrees = 55.f};
 }
-
-struct EditorCameraCommand {
-  using Command = z13::Command<std::string,
-                               "Switches the editor's orbit camera on, framing the graph, or off when it is on. "
-                               "Right drag pans, middle drag orbits, the wheel zooms; tap to pick, two fingers pan, pinch and turn.",
-                               Tags<kDebugTag, kEditorTag>>;
-};
-
-struct EditorSliceCommand {
-  using Command = z13::Command<std::string,
-                               "Cuts the view at the next deck below (step -1) or above (step 1), so the ceilings do "
-                               "not hide it from above; past the highest deck the view is whole again.",
-                               Tags<kDebugTag, kEditorTag>>;
-  int step {};
-};
 
 camera::DistanceLimits LimitsOf(const z13::EditorCameraTuning& tuning) {
   return {.min = tuning.min_distance_cells, .max = tuning.max_distance_cells};

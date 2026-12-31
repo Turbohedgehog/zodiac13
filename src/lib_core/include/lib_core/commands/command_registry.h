@@ -27,6 +27,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <flecs.h>
@@ -92,6 +93,21 @@ std::vector<std::string> CommandsWithoutHandler(flecs::world world);
 
 namespace commands_detail {
 
+std::expected<std::reference_wrapper<const CommandEntry>, std::string> FindTypedHandler(flecs::world world, flecs::entity_t component);
+void QueueRequest(flecs::entity request, const CommandEntry& entry, CommandCallback callback);
+
+template <CommandComponentType T>
+flecs::entity CreateRequest(flecs::world world, const T& arguments) {
+  flecs::entity request = world.entity();
+  if constexpr (std::is_empty_v<T>) {
+    request.add<T>();
+  } else {
+    request.set<T>(arguments);
+  }
+  request.add<ReplyOf<T>>();
+  return request;
+}
+
 template <class Value>
 struct ValueOf {
   using Type = Value;
@@ -137,6 +153,16 @@ std::vector<std::string> TagsOf() {
 
 }  // namespace commands_detail
 
+template <CommandComponentType T>
+Status SubmitCommand(flecs::world world, const T& arguments, CommandCallback callback) {
+  const auto entry = commands_detail::FindTypedHandler(world, world.component<T>().id());
+  if (!entry) {
+    return std::unexpected(entry.error());
+  }
+  commands_detail::QueueRequest(commands_detail::CreateRequest(world, arguments), entry->get(), std::move(callback));
+  return {};
+}
+
 // Adds the command T to the world's Commands; RegisterComponent calls it for a CommandComponentType.
 template <CommandComponentType T>
 void RegisterCommand(flecs::world& world) {
@@ -155,14 +181,7 @@ void RegisterCommand(flecs::world& world) {
         if (!arguments) {
           return std::unexpected(std::string(arguments.error().what()));
         }
-        flecs::entity request = create_world.entity();
-        if constexpr (std::is_empty_v<T>) {
-          request.add<T>();  // a command without arguments is a tag; each hands its handler a default T
-        } else {
-          request.set<T>(*arguments);
-        }
-        request.add<ReplyOf<T>>();
-        return request;
+        return commands_detail::CreateRequest(create_world, *arguments);
       },
       .collect = [](flecs::entity request) -> std::optional<CommandResult> {
         const auto& reply = request.get<ReplyOf<T>>();

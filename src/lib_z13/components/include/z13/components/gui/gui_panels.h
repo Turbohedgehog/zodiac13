@@ -17,27 +17,42 @@
 #pragma once
 
 #include <cstdint>
-#include <map>
+#include <functional>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
 #include <Eigen/Core>
 
+namespace flecs {
+struct world;
+}
+
 namespace z13::gui {
 
 using PanelArgument = std::variant<std::string, std::int64_t, double>;
 inline constexpr std::int64_t kProfileCanvasCoordinateScale = 1000000;
 
-// A command the panel asks when its widget is used. `value_argument` names the argument that takes the widget's new
-// value (a number, a flag as "true"/"false", or the picked text), as text when `value_as_text`.
+struct PolygonVertexMove {
+  std::int64_t vertex {};
+  Eigen::Vector2<std::int64_t> position = Eigen::Vector2<std::int64_t>::Zero();
+};
+
+struct PolygonVertexInsert {
+  std::optional<std::int64_t> after_edge;
+  Eigen::Vector2<std::int64_t> position = Eigen::Vector2<std::int64_t>::Zero();
+};
+
+using PolygonCanvasEdit = std::variant<PolygonVertexMove, PolygonVertexInsert>;
+using PolygonCanvasHandler = std::function<void(flecs::world, const PolygonCanvasEdit&)>;
+using PanelActionHandler = std::function<void(flecs::world, const std::optional<PanelArgument>&)>;
+
 struct PanelAction {
-  std::string command;
-  // The tag of the channel that asks it (the commands' `Tags`).
-  std::string tag;
-  std::map<std::string, PanelArgument> arguments;
-  std::string value_argument;
-  bool value_as_text {};
+  PanelActionHandler handler;
+  std::optional<PanelArgument> value;
+
+  bool IsBound() const { return static_cast<bool>(handler); }
 };
 
 enum class PanelWidgetKind : std::uint8_t {
@@ -75,10 +90,10 @@ struct PanelWidget {
   PanelAction action;
   // Outline in meters, scaled to fit the panel canvas.
   std::vector<Eigen::Vector2f> polygon;
-  bool polygon_editable {};
   Eigen::Vector2f polygon_scale {Eigen::Vector2f::Ones()};
   Eigen::Vector2f polygon_input_offset {Eigen::Vector2f::Constant(-0.5f)};
   Eigen::Vector2f polygon_input_extent {Eigen::Vector2f::Ones()};
+  PolygonCanvasHandler polygon_handler;
 };
 
 struct PanelTab {

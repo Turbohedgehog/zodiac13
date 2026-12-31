@@ -22,16 +22,22 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
+#include <lib_core/commands/command_registry.h>
+#include <lib_core/utils/flecs_utils.h>
+#include <lib_core/utils/log.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/station/block_spec.h>
 #include <station_graph/graph.h>
 
+#include "editor_commands.h"
 #include "editor_graph.h"
-#include "editor_tag.h"
+#include "editor_panel_commands.h"
 
 namespace z13::station_editor {
 
@@ -42,6 +48,7 @@ using z13::editor::EditorPropertyKind;
 using z13::editor::EditorPropertyView;
 using z13::editor::EditorTarget;
 using z13::gui::PanelAction;
+using z13::gui::PanelArgument;
 using z13::gui::PanelWidget;
 using z13::gui::PanelWidgetKind;
 
@@ -49,32 +56,84 @@ constexpr std::string_view kNodeTarget = "node";
 constexpr std::string_view kEdgeTarget = "edge";
 constexpr std::string_view kNoGraphText = "No graph loaded: run editor_load <name> in the console.";
 constexpr std::string_view kTrue = "true";
-constexpr std::string_view kSliceCommand = "editor_slice";
-constexpr std::string_view kValueArgument = "value";
 
-PanelAction ActionOf(std::string command, std::map<std::string, z13::gui::PanelArgument> arguments = {}) {
-  return {.command = std::move(command),
-          .tag = std::string(z13::editor::kEditorTagName),
-          .arguments = std::move(arguments)};
+template <typename Value, typename Source>
+std::optional<Value> ConvertPanelValue(const Source& source) {
+  if constexpr (std::is_same_v<Value, Source>) {
+    return source;
+  } else if constexpr (std::is_same_v<Value, int> && std::is_same_v<Source, std::int64_t>) {
+    if (std::in_range<int>(source)) {
+      return static_cast<int>(source);
+    }
+  } else if constexpr (std::is_same_v<Value, std::string> && std::is_arithmetic_v<Source>) {
+    return std::format("{}", source);
+  }
+  return std::nullopt;
 }
 
-PanelWidget Button(std::string label, std::string command, bool same_line) {
+template <typename Value>
+std::optional<Value> PanelValueOf(const PanelArgument& argument) {
+  return std::visit([](const auto& source) { return ConvertPanelValue<Value>(source); }, argument);
+}
+
+template <z13::CommandComponentType Command>
+void SubmitPanelCommand(flecs::world world, Command command) {
+  const z13::ImmediateScope immediate(world);
+  const auto reply = [](z13::CommandResult result) {
+    if (!result) {
+      log_error("{}", result.error());
+    }
+  };
+  const z13::Status submitted = z13::SubmitCommand(world, command, reply);
+  if (!submitted) {
+    log_error("{}", submitted.error());
+  }
+}
+
+template <z13::CommandComponentType Command>
+PanelAction ActionOf(Command command) {
+  return {.handler = [command = std::move(command)](flecs::world world, const std::optional<PanelArgument>&) {
+    SubmitPanelCommand(world, command);
+  }};
+}
+
+template <z13::CommandComponentType Command, typename Value>
+PanelAction ActionOf(Command command, Value Command::* member) {
+  static_assert(std::is_same_v<Value, int> || std::is_same_v<Value, std::int64_t> ||
+                std::is_same_v<Value, double> || std::is_same_v<Value, std::string>);
+  return {.handler = [command = std::move(command), member](flecs::world world,
+                                                            const std::optional<PanelArgument>& value) {
+    if (!value) {
+      log_error("typed panel action did not receive its value");
+      return;
+    }
+    const auto converted = PanelValueOf<Value>(*value);
+    if (!converted) {
+      log_error("typed panel action received an incompatible value");
+      return;
+    }
+    Command request = command;
+    request.*member = *converted;
+    SubmitPanelCommand(world, std::move(request));
+  }};
+}
+
+PanelWidget Button(std::string label, std::string id, PanelAction action, bool same_line) {
   return {.kind = PanelWidgetKind::kButton,
-          .id = command,
+          .id = std::move(id),
           .label = std::move(label),
           .same_line = same_line,
-          .action = ActionOf(std::move(command))};
+          .action = std::move(action)};
 }
 
 PanelWidget SliceButton(std::string label, std::int64_t step, bool same_line) {
-  PanelWidget button = Button(std::move(label), std::string(kSliceCommand), same_line);
+  PanelWidget button = Button(std::move(label), "editor_slice", ActionOf(EditorSliceCommand {.step = static_cast<int>(step)}),
+                              same_line);
   button.id += step < 0 ? "_down" : "_up";
-  button.action.arguments["step"] = step;
   return button;
 }
 
 void AddSteppedNumber(z13::gui::Panel& panel, std::string id, std::string label, int value, PanelAction action) {
-  const std::string value_argument = action.value_argument;
   panel.widgets.push_back({.kind = PanelWidgetKind::kNumber,
                            .id = id,
                            .label = label,
@@ -86,8 +145,7 @@ void AddSteppedNumber(z13::gui::Panel& panel, std::string id, std::string label,
     const int next = step < 0 ? (value <= 1 ? 1 : value - 1)
                               : value == std::numeric_limits<int>::max() ? value : value + 1;
     PanelAction step_action = action;
-    step_action.arguments[value_argument] = std::int64_t {next};
-    step_action.value_argument.clear();
+    step_action.value = PanelArgument {std::int64_t {next}};
     panel.widgets.push_back({.kind = PanelWidgetKind::kButton,
                              .id = std::format("{}_{}", id, step),
                              .label = std::format("{} {}", label, step < 0 ? "−" : "+"),
@@ -108,28 +166,33 @@ void AddList(z13::gui::Panel& panel, const z13::editor::EditorView& view, const 
                              .id = std::format("{}_{}", target_name, item.id),
                              .label = item.label,
                              .chosen = view.selected == z13::editor::EditorSelection {.target = target, .id = item.id},
-                             .action = ActionOf("editor_select", {{"target", target_name}, {"id", item.id}})});
+                             .action = ActionOf(EditorSelectCommand {.target = target_name, .id = item.id})});
   }
 }
 
 void AddBox(z13::gui::Panel& panel, const EditorItemView& item) {
   struct Field {
-    std::string_view argument;
+    std::string_view id;
     std::string_view label;
     int value;
+    int EditorSetRoomCommand::* member;
   };
   const z13::editor::EditorBox& box = *item.box;
-  const std::array fields {Field {"x", "X", box.origin.x()}, Field {"y", "Y", box.origin.y()},
-                           Field {"z", "Z", box.origin.z()}, Field {"w", "Width", box.size.x()},
-                           Field {"d", "Depth", box.size.y()}};
+  const std::array fields {Field {"x", "X", box.origin.x(), &EditorSetRoomCommand::x},
+                           Field {"y", "Y", box.origin.y(), &EditorSetRoomCommand::y},
+                           Field {"z", "Z", box.origin.z(), &EditorSetRoomCommand::z},
+                           Field {"w", "Width", box.size.x(), &EditorSetRoomCommand::w},
+                           Field {"d", "Depth", box.size.y(), &EditorSetRoomCommand::d}};
   for (const Field& field : fields) {
-    PanelAction action = ActionOf("editor_set_room", {{"id", item.id}});
-    for (const Field& other : fields) {
-      action.arguments[std::string(other.argument)] = std::int64_t {other.value};
-    }
-    action.value_argument = std::string(field.argument);
+    const EditorSetRoomCommand request {.id = item.id,
+                                        .x = box.origin.x(),
+                                        .y = box.origin.y(),
+                                        .z = box.origin.z(),
+                                        .w = box.size.x(),
+                                        .d = box.size.y()};
+    PanelAction action = ActionOf(request, field.member);
     panel.widgets.push_back({.kind = PanelWidgetKind::kNumber,
-                             .id = std::format("{}_box_{}", item.id, field.argument),
+                             .id = std::format("{}_box_{}", item.id, field.id),
                              .label = std::string(field.label),
                              .value = field.value,
                              .action = std::move(action)});
@@ -139,11 +202,9 @@ void AddBox(z13::gui::Panel& panel, const EditorItemView& item) {
 void AddProperty(z13::gui::Panel& panel, const EditorItemView& item, EditorTarget target,
                  const EditorPropertyView& property) {
   const std::string caption = property.unit.empty() ? property.title : std::format("{}, {}", property.title, property.unit);
-  PanelAction action = ActionOf("editor_set_property", {{"target", std::string(TargetName(target))},
-                                                        {"id", item.id},
-                                                        {"name", property.name}});
-  action.value_argument = std::string(kValueArgument);
-  action.value_as_text = true;
+  const EditorSetPropertyCommand request {.target = std::string(TargetName(target)), .id = item.id,
+                                          .name = property.name};
+  PanelAction action = ActionOf(request, &EditorSetPropertyCommand::value);
   PanelWidget widget {.id = std::format("{}_{}_{}", TargetName(target), item.id, property.name),
                       .label = caption,
                       .action = std::move(action)};
@@ -186,10 +247,9 @@ void AddSelected(z13::gui::Panel& panel, const z13::editor::EditorView& view) {
   }
   if (item->can_edit_profile) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "profile",
-                             .label = "Cross-section", .action = ActionOf("editor_profile", {{"id", item->id}})});
+                             .label = "Cross-section", .action = ActionOf(EditorProfileCommand {.id = item->id})});
   } else if (!item->section.empty()) {
-    PanelAction action = ActionOf("editor_set_section", {{"id", item->id}});
-    action.value_argument = "section";
+    PanelAction action = ActionOf(EditorSetSectionCommand {.id = item->id}, &EditorSetSectionCommand::section);
     PanelWidget widget {.kind = PanelWidgetKind::kPicker, .id = "section",
                         .label = "Draft cross-section (geometry planned)", .current = item->section,
                         .action = std::move(action)};
@@ -202,8 +262,8 @@ void AddSelected(z13::gui::Panel& panel, const z13::editor::EditorView& view) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kHeading, .id = "frame_gravity",
                              .label = std::format("Frame gravity ({})", item->frame)});
     for (int axis = 0; axis < 3; ++axis) {
-      PanelAction action = ActionOf("editor_set_gravity", {{"id", item->id}, {"axis", std::int64_t{axis}}});
-      action.value_argument = "value";
+      PanelAction action = ActionOf(EditorSetGravityCommand {.id = item->id, .axis = axis},
+                                    &EditorSetGravityCommand::value);
       panel.widgets.push_back({.kind = PanelWidgetKind::kDecimal,
                                .id = std::format("gravity_{}", axis),
                                .label = std::format("{} (m/s²)", "XYZ"[axis]),
@@ -222,23 +282,25 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph
   z13::gui::Panel panel {.id = std::string(kEditorPanelId),
                          .title = "Station editor",
                          .open = view.open,
-                         .on_close = ActionOf("editor_return")};
-  panel.widgets.push_back(Button("Return to game", "editor_return", false));
+                         .on_close = ActionOf(EditorReturnCommand {})};
+  panel.widgets.push_back(Button("Return to game", "editor_return", ActionOf(EditorReturnCommand {}), false));
   if (!view.loaded) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "no_graph", .label = std::string(kNoGraphText)});
     return panel;
   }
   panel.widgets.push_back(Button(graph_shown ? "Hide station graph" : "Show station graph",
-                                 std::string(kEditorGraphOverlayCommand), false));
-  panel.widgets.push_back(Button("Undo", "editor_undo", false));
-  panel.widgets.push_back(Button("Redo", "editor_redo", true));
-  panel.widgets.push_back(Button("Pick aimed", "editor_pick", true));
-  panel.widgets.push_back(Button(view.camera_on ? "Camera: on" : "Camera: off", "editor_camera", true));
+                                 "editor_graph_overlay", ActionOf(EditorGraphOverlayCommand {}), false));
+  panel.widgets.push_back(Button("Undo", "editor_undo", ActionOf(EditorUndoCommand {}), false));
+  panel.widgets.push_back(Button("Redo", "editor_redo", ActionOf(EditorRedoCommand {}), true));
+  panel.widgets.push_back(Button("Pick aimed", "editor_pick", ActionOf(EditorPickCommand {}), true));
+  panel.widgets.push_back(Button(view.camera_on ? "Camera: on" : "Camera: off", "editor_camera",
+                                 ActionOf(EditorCameraCommand {}), true));
   panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "camera_hint",
                            .label = "Orbit with middle drag, pan with right drag, zoom with the wheel."});
   panel.widgets.push_back(SliceButton("Deck down", -1, false));
   panel.widgets.push_back(SliceButton("Deck up", 1, true));
-  panel.widgets.push_back(Button("Apply graph to current scene", std::string(kEditorApplyCommand), true));
+  panel.widgets.push_back(Button("Apply graph to current scene", "editor_apply_graph",
+                                 ActionOf(EditorApplyGraphCommand {}), true));
   for (const std::string& problem : view.problems) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kProblem, .id = problem, .label = problem});
   }
@@ -252,8 +314,7 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph
   if (std::ranges::any_of(view.rooms, &EditorItemView::can_edit_profile)) {
     PanelWidget corridor {.kind = PanelWidgetKind::kPicker, .id = "open_profile",
                           .label = "Room profile", .current = "Choose room",
-                          .action = ActionOf("editor_profile")};
-    corridor.action.value_argument = "id";
+                          .action = ActionOf(EditorProfileCommand {}, &EditorProfileCommand::id)};
     for (const auto& room : view.rooms) {
       if (room.can_edit_profile) {
         corridor.options.push_back(room.label);
@@ -281,13 +342,14 @@ z13::gui::Panel BuildEditorPanel(const z13::editor::EditorView& view, bool graph
 
 z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
   const auto& route = draft.preview.route;
-  auto close = ActionOf("editor_profile", {{"id", std::string {}}});
+  auto close = ActionOf(EditorProfileCommand {.id = std::string {}});
   z13::gui::Panel panel {.id = std::string(kProfilePanelId), .title = "Corridor cross-section", .open = true,
-                         .on_close = close, .center_on_open = true, .on_escape = ActionOf("editor_return")};
+                         .on_close = close, .center_on_open = true, .on_escape = ActionOf(EditorReturnCommand {})};
   const auto& room = draft.original_room;
   panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "room",
                            .label = room.name.empty() ? room.id : room.name});
-  panel.widgets.push_back(Button(camera_on ? "Player view" : "External view", "editor_camera", false));
+  panel.widgets.push_back(Button(camera_on ? "Player view" : "External view", "editor_camera",
+                                 ActionOf(EditorCameraCommand {}), false));
   auto header = std::exchange(panel.widgets, {});
   panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "nearest_node",
                            .label = std::format("Nearest node: {}", draft.nearest_node)});
@@ -296,8 +358,7 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kHeading, .id = "node_gravity",
                              .label = "Node gravity (world axes)"});
     for (int axis = 0; axis < 3; ++axis) {
-      auto edit = ActionOf("editor_profile_gravity", {{"axis", std::int64_t {axis}}});
-      edit.value_argument = "value";
+      auto edit = ActionOf(EditorProfileGravityCommand {.axis = axis}, &EditorProfileGravityCommand::value);
       panel.widgets.push_back({.kind = PanelWidgetKind::kDecimal,
                                .id = std::format("node_gravity_{}", axis),
                                .label = std::format("{} (m/s²)", "XYZ"[axis]),
@@ -310,18 +371,16 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
                       .id = "profile_preset",
                       .label = "Shape",
                       .current = draft.preset.empty() ? "Choose shape" : draft.preset};
-  preset.action = ActionOf("editor_profile_preset");
-  preset.action.value_argument = "preset";
+  preset.action = ActionOf(EditorProfilePresetCommand {}, &EditorProfilePresetCommand::preset);
   for (const std::string_view name : kProfilePresets) {
     preset.options.emplace_back(name);
   }
   panel.widgets.push_back(std::move(preset));
 
   z13::gui::PanelWidget canvas {.kind = PanelWidgetKind::kPolygon, .id = "cross_section"};
-  canvas.polygon_editable = true;
   canvas.polygon_scale = Eigen::Vector2f(static_cast<float>(route.profile_width),
                                          static_cast<float>(route.profile_height));
-  canvas.action = ActionOf("editor_profile_vertex");
+  BindProfileCanvas(canvas);
   const auto& displayed_profile = draft.preset == kCustomProfile && draft.manual_profile.size() < 3
                                       ? draft.manual_profile
                                       : *route.profile;
@@ -341,7 +400,7 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
   }
   if (draft.preview.faces && draft.preview.fit_error.empty()) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "apply_profile", .label = "Apply profile",
-                             .action = ActionOf("editor_profile_apply")});
+                             .action = ActionOf(EditorProfileApplyCommand {})});
   }
   const std::array sizes {route.profile_width, route.profile_height};
   for (std::size_t axis = 0; axis < sizes.size(); ++axis) {
@@ -349,20 +408,19 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
     const auto cells = static_cast<int>(std::lround(meters / z13::station::kCellSize));
     const auto axis_value = static_cast<std::int64_t>(axis);
     const std::string name = axis == 0 ? "Width" : "Height";
-    auto input = ActionOf("editor_profile_size", {{"axis", axis_value}});
-    input.value_argument = "cells";
+    auto input = ActionOf(EditorProfileSizeCommand {.axis = static_cast<int>(axis_value)},
+                          &EditorProfileSizeCommand::cells);
     AddSteppedNumber(panel, name, std::format("{} (cells)", name), cells, std::move(input));
   }
   panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "profile_edit_hint",
                            .label = "Click to add a vertex; drag a numbered vertex to move it."});
   panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "profile_clear",
-                           .label = "Clear contour", .action = ActionOf("editor_profile_clear")});
+                           .label = "Clear contour", .action = ActionOf(EditorProfileClearCommand {})});
   for (std::size_t i = 0; i < displayed_profile.size(); ++i) {
     panel.widgets.push_back({.kind = PanelWidgetKind::kButton,
                              .id = std::format("profile_delete_{}", i),
                              .label = std::format("Delete vertex {}", i),
-                             .action = ActionOf("editor_profile_delete_vertex",
-                                                {{"index", static_cast<std::int64_t>(i)}})});
+                             .action = ActionOf(EditorProfileDeleteVertexCommand {.index = static_cast<int>(i)})});
   }
 
   panel.widgets.push_back({.kind = PanelWidgetKind::kButton, .id = "close", .label = "Close preview",
@@ -372,8 +430,7 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
                      .id = "profile_start",
                      .label = "Start node",
                      .current = draft.start.empty() ? "Choose start node" : draft.start};
-  start.action = ActionOf("editor_profile_start");
-  start.action.value_argument = "id";
+  start.action = ActionOf(EditorProfileStartCommand {}, &EditorProfileStartCommand::id);
   for (const auto& node : route.nodes) {
     start.options.push_back(node.id);
   }
@@ -386,14 +443,13 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
                               .id = std::format("profile_branch_{}", branch.from),
                               .label = std::format("Continue from {}", branch.from),
                               .current = current};
-    continuation.action = ActionOf("editor_profile_branch", {{"from", branch.from}});
-    continuation.action.value_argument = "to";
+    continuation.action = ActionOf(EditorProfileBranchCommand {.from = branch.from},
+                                   &EditorProfileBranchCommand::to);
     continuation.options = branch.destinations;
     panel.widgets.push_back(std::move(continuation));
   }
 
-  PanelAction link_count = ActionOf("editor_profile_links");
-  link_count.value_argument = "count";
+  PanelAction link_count = ActionOf(EditorProfileLinksCommand {}, &EditorProfileLinksCommand::count);
   AddSteppedNumber(panel, "profile_link_count", "Links", draft.link_count, std::move(link_count));
 
   panel.tabs.push_back({.label = "Route", .widgets = std::exchange(panel.widgets, {})});

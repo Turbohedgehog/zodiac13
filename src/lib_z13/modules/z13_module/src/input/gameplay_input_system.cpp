@@ -25,7 +25,6 @@
 #include <Eigen/Dense>
 #include <flecs.h>
 
-#include <lib_core/commands/command_registry.h>
 #include <lib_core/state/rollback.h>
 #include <lib_core/state/world_state.h>
 #include <lib_core/utils/flecs_utils.h>
@@ -225,27 +224,14 @@ bool DismissPanel(flecs::world world) {
     return false;
   }
   const auto panel = std::find_if(panels->panels.rbegin(), panels->panels.rend(), [](const z13::gui::Panel& candidate) {
-    return candidate.open && !candidate.on_escape.command.empty();
+    return candidate.open && candidate.on_escape.IsBound();
   });
   if (panel == panels->panels.rend()) {
     return false;
   }
   const auto& action = panel->on_escape;
-  rfl::Generic::Object arguments;
-  for (const auto& [key, value] : action.arguments) {
-    arguments[key] = std::visit([](const auto& argument) { return rfl::Generic(argument); }, value);
-  }
-  const z13::ImmediateScope immediate(world);
-  const auto submitted = z13::SubmitCommand(world, {.tags = {action.tag}}, action.command,
-      rfl::Generic(std::move(arguments)), [](z13::CommandResult result) {
-        if (!result) {
-          log_error("{}", result.error());
-        }
-      });
-  if (!submitted) {
-    log_error("{}", submitted.error());
-  }
-  return submitted.has_value();
+  action.handler(world, action.value);
+  return true;
 }
 
 void OnKeyboardDown(

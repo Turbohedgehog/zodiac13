@@ -41,6 +41,7 @@
 #include <z13/components/gameplay/player.h>
 #include <player/gameplay_entities.h>
 
+#include "editor_panel_commands.h"
 #include "editor_tag.h"
 #include "editor_world.h"
 
@@ -62,22 +63,6 @@ constexpr std::string_view kProfileCommand = "editor_profile";
 constexpr std::string_view kReturnCommand = "editor_return";
 // The player's forward axis in its pose (the building module aims along the same column).
 constexpr int kForwardColumn = 0;
-
-struct EditorSelectCommand {
-  using Command = z13::Command<std::string,
-                               "Picks the room or edge `id` (`target` is \"node\" or \"edge\"): the window shows its "
-                               "properties and the graph layer highlights it.",
-                               Tags<kDebugTag, kEditorTag>>;
-  std::string target;
-  std::string id;
-};
-
-struct EditorPickCommand {
-  using Command = z13::Command<std::string,
-                               "Picks the room, or the opening, the local player's view points at. A ray that "
-                               "meets nothing picks nothing.",
-                               Tags<kDebugTag, kEditorTag>>;
-};
 
 struct EditorPickAtCommand {
   using Command = z13::Command<std::string,

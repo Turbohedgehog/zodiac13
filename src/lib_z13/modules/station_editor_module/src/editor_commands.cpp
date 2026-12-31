@@ -29,6 +29,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -36,6 +37,7 @@
 #include <lib_core/state/world_state.h>
 #include <lib_core/utils/asset_source.h>
 #include <lib_core/utils/flecs_utils.h>
+#include <lib_core/utils/log.h>
 #include <lib_core/utils/status.h>
 #include <primitives/station_assets.h>
 #include <z13/components/editor/editor_camera.h>
@@ -56,6 +58,7 @@
 
 #include "editor_camera_system.h"
 #include "editor_graph.h"
+#include "editor_panel_commands.h"
 #include "editor_tag.h"
 #include "editor_world.h"
 #include "scene_reload.h"
@@ -90,20 +93,6 @@ struct EditorSaveCommand {
   std::string path;
 };
 
-struct EditorSetRoomCommand {
-  using Command = z13::Command<std::string,
-                               "Adds the room `id` with its box in cells, the wall ring included: lowest corner "
-                               "(x, y, z), w by d across; one that exists is moved and resized instead. Rooms that "
-                               "meet share one wall cell line.",
-                               Tags<kDebugTag, kEditorTag>>;
-  std::string id;
-  int x {};
-  int y {};
-  int z {};
-  int w {};
-  int d {};
-};
-
 struct EditorRemoveRoomCommand {
   using Command = z13::Command<std::string, "Removes the room `id` and the edges that end in it.",
                                Tags<kDebugTag, kEditorTag>>;
@@ -120,19 +109,6 @@ struct EditorAddEdgeCommand {
 
 struct EditorRemoveEdgeCommand {
   using Command = z13::Command<std::string, "Removes the edge `id`.", Tags<kDebugTag, kEditorTag>>;
-  std::string id;
-};
-
-struct EditorSetSectionCommand {
-  using Command = z13::Command<std::string, "Sets the draft cross-section preset for a room.",
-                               Tags<kDebugTag, kEditorTag>>;
-  std::string id;
-  std::string section;
-};
-
-struct EditorProfileCommand {
-  using Command = z13::Command<std::string, "Opens a route profile draft for a room; an empty id closes it.",
-                               Tags<kDebugTag, kEditorTag>>;
   std::string id;
 };
 
@@ -166,38 +142,6 @@ struct EditorProfileSetCommand {
   std::optional<double> height_m;
 };
 
-struct EditorProfileSizeCommand {
-  using Command = z13::Command<std::string, "Sets one draft profile dimension in cells (axis 0 width, 1 height).",
-                               Tags<kDebugTag, kEditorTag>>;
-  int axis {};
-  int cells {};
-};
-
-struct EditorProfileStartCommand {
-  using Command = z13::Command<std::string, "Sets the first node of the draft corridor.",
-                               Tags<kDebugTag, kEditorTag>>;
-  std::string id;
-};
-
-struct EditorProfileLinksCommand {
-  using Command = z13::Command<std::string, "Sets the number of route links in the draft corridor.",
-                               Tags<kDebugTag, kEditorTag>>;
-  int count {};
-};
-
-struct EditorProfileBranchCommand {
-  using Command = z13::Command<std::string, "Chooses an outgoing link at a branch in the draft corridor.",
-                               Tags<kDebugTag, kEditorTag>>;
-  std::string from;
-  std::string to;
-};
-
-struct EditorProfilePresetCommand {
-  using Command = z13::Command<std::string, "Sets the template of the draft corridor profile.",
-                               Tags<kDebugTag, kEditorTag>>;
-  std::string preset;
-};
-
 struct EditorProfileVertexCommand {
   using Command = z13::Command<std::string, "Adds a profile vertex or moves an existing vertex.",
                                Tags<kDebugTag, kEditorTag>>;
@@ -205,48 +149,6 @@ struct EditorProfileVertexCommand {
   std::int64_t x {};
   std::int64_t y {};
   std::optional<std::int64_t> insert_after;
-};
-
-struct EditorProfileDeleteVertexCommand {
-  using Command = z13::Command<std::string, "Deletes a profile vertex.", Tags<kDebugTag, kEditorTag>>;
-  int index {};
-};
-
-struct EditorProfileClearCommand {
-  using Command = z13::Command<std::string, "Clears the custom profile contour.", Tags<kDebugTag, kEditorTag>>;
-};
-
-struct EditorProfileApplyCommand {
-  using Command = z13::Command<std::string, "Applies the open profile draft like the Apply button. On failure, "
-                                            "returns the error and keeps the draft open.",
-                               Tags<kDebugTag, kEditorTag>>;
-};
-
-struct EditorProfileGravityCommand {
-  using Command = z13::Command<std::string, "Sets a gravity component in the open profile draft in m/s².",
-                               Tags<kDebugTag, kEditorTag>>;
-  int axis {};
-  double value {};
-};
-
-struct EditorSetGravityCommand {
-  using Command = z13::Command<std::string, "Sets a shared frame gravity component in m/s² for room id.",
-                               Tags<kDebugTag, kEditorTag>>;
-  std::string id;
-  int axis {};
-  double value {};
-};
-
-struct EditorSetPropertyCommand {
-  using Command = z13::Command<std::string,
-                               "Sets the property `name` of the room or edge `id` (`target` is \"node\" or "
-                               "\"edge\") to `value` (\"true\", \"14\", an enum's name); a value outside the schema is "
-                               "refused with the allowed ones.",
-                               Tags<kDebugTag, kEditorTag>>;
-  std::string target;
-  std::string id;
-  std::string name;
-  std::string value;
 };
 
 struct EditorReloadSceneCommand {
@@ -258,39 +160,14 @@ struct EditorReloadSceneCommand {
   std::string scene;
 };
 
-struct EditorApplyGraphCommand {
-  using Command = z13::Command<std::string,
-                               "Replaces the current offline station's geometry with the loaded graph and applies "
-                               "subsequent edits to that scene.",
-                               Tags<kDebugTag, kEditorTag>>;
-};
-
-struct EditorGraphOverlayCommand {
-  using Command = z13::Command<std::string, "Shows or hides the station graph overlay.", Tags<kDebugTag, kEditorTag>>;
-};
-
-struct EditorReturnCommand {
-  using Command = z13::Command<std::string, "Closes the station editor and returns to the player's camera.",
+struct EditorDiagnoseCommand {
+  using Command = z13::Command<std::vector<std::string>,
+                               "Lists what keeps the graph from being built, one line each; empty when nothing does.",
                                Tags<kDebugTag, kEditorTag>>;
 };
 
 struct EditorWindowCommand {
   using Command = z13::Command<std::string, "Opens the editor's window, or closes it when it is open.",
-                               Tags<kDebugTag, kEditorTag>>;
-};
-
-struct EditorUndoCommand {
-  using Command = z13::Command<std::string, "Takes back the last edit.", Tags<kDebugTag, kEditorTag>>;
-};
-
-struct EditorRedoCommand {
-  using Command = z13::Command<std::string, "Repeats the edit the last undo took back.",
-                               Tags<kDebugTag, kEditorTag>>;
-};
-
-struct EditorDiagnoseCommand {
-  using Command = z13::Command<std::vector<std::string>,
-                               "Lists what keeps the graph from being built, one line each; empty when nothing does.",
                                Tags<kDebugTag, kEditorTag>>;
 };
 
@@ -755,6 +632,15 @@ z13::Status SetProfileVertex(ProfileDraft& draft, const EditorProfileVertexComma
   return {};
 }
 
+z13::Status SetProfileVertexMove(ProfileDraft& draft, const ProfileVertexMoveCommand& command) {
+  return SetProfileVertex(draft, EditorProfileVertexCommand {.index = command.vertex, .x = command.position.x, .y = command.position.y});
+}
+
+z13::Status SetProfileVertexInsert(ProfileDraft& draft, const ProfileVertexInsertCommand& command) {
+  return SetProfileVertex(draft, EditorProfileVertexCommand {.index = -1, .x = command.position.x, .y = command.position.y,
+                                                              .insert_after = command.after_edge});
+}
+
 z13::Status DeleteProfileVertex(ProfileDraft& draft, const EditorProfileDeleteVertexCommand& command) {
   if (draft.preset != kCustomProfile) {
     draft.manual_profile = *draft.preview.route.profile;
@@ -909,6 +795,36 @@ void ReloadScene(flecs::world world, const EditorReloadSceneCommand& request, Re
 
 }  // namespace
 
+void BindProfileCanvas(z13::gui::PanelWidget& widget) {
+  widget.polygon_handler = [](flecs::world world, const z13::gui::PolygonCanvasEdit& gesture) {
+    const z13::ImmediateScope immediate(world);
+    const auto reply = [](z13::CommandResult result) {
+      if (!result) {
+        log_error("{}", result.error());
+      }
+    };
+    const z13::Status submitted = std::visit(
+        [&](const auto& edit) -> z13::Status {
+          using Edit = std::decay_t<decltype(edit)>;
+          const ProfileVertexPosition position {.x = edit.position.x(), .y = edit.position.y()};
+          if constexpr (std::is_same_v<Edit, z13::gui::PolygonVertexMove>) {
+            return z13::SubmitCommand(world,
+                                      ProfileVertexMoveCommand {.vertex = edit.vertex, .position = position},
+                                      reply);
+          } else {
+            return z13::SubmitCommand(world,
+                                      ProfileVertexInsertCommand {.after_edge = edit.after_edge,
+                                                                  .position = position},
+                                      reply);
+          }
+        },
+        gesture);
+    if (!submitted) {
+      log_error("{}", submitted.error());
+    }
+  };
+}
+
 void RegisterEditorCommandComponents(flecs::world world) {
   flecs_tools::RegisterComponents<EditorLoadCommand, EditorShowCommand, EditorSaveCommand, EditorSetRoomCommand,
                                   EditorRemoveRoomCommand, EditorAddEdgeCommand, EditorRemoveEdgeCommand,
@@ -916,6 +832,7 @@ void RegisterEditorCommandComponents(flecs::world world) {
                                   EditorProfileSetCommand, EditorProfileSizeCommand,
                                   EditorProfileStartCommand, EditorProfileLinksCommand, EditorProfileBranchCommand,
                                   EditorProfilePresetCommand, EditorProfileVertexCommand,
+                                  ProfileVertexMoveCommand, ProfileVertexInsertCommand,
                                   EditorProfileDeleteVertexCommand, EditorProfileClearCommand,
                                   EditorProfileApplyCommand, EditorProfileGravityCommand,
                                   EditorSetGravityCommand, EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
@@ -1030,6 +947,18 @@ void RegisterEditorCommandSystems(flecs::world world) {
       [](flecs::iter& it, size_t, const EditorProfileVertexCommand& request,
          ReplyOf<EditorProfileVertexCommand>& reply) {
         ChangeProfile(it.world(), request, reply, SetProfileVertex);
+      });
+  CommandSystem<ProfileVertexMoveCommand>(
+      world, "EditorCommands::ProfileVertexMove", profile,
+      [](flecs::iter& it, size_t, const ProfileVertexMoveCommand& request,
+         ReplyOf<ProfileVertexMoveCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, SetProfileVertexMove);
+      });
+  CommandSystem<ProfileVertexInsertCommand>(
+      world, "EditorCommands::ProfileVertexInsert", profile,
+      [](flecs::iter& it, size_t, const ProfileVertexInsertCommand& request,
+         ReplyOf<ProfileVertexInsertCommand>& reply) {
+        ChangeProfile(it.world(), request, reply, SetProfileVertexInsert);
       });
   CommandSystem<EditorProfileDeleteVertexCommand>(
       world, "EditorCommands::ProfileDeleteVertex", profile,

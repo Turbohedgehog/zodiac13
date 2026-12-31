@@ -27,8 +27,9 @@
 
 namespace z13::editor {
 
-// The tag of the editor's commands: the window sends them, the plugin answers them.
 inline constexpr std::string_view kEditorTagName = "editor";
+inline constexpr std::string_view kEditorPanelId = "station_editor";
+inline constexpr std::string_view kProfilePanelId = "station_profile";
 
 enum class EditorPropertyKind : std::uint8_t { kInt, kBool, kEnum };
 

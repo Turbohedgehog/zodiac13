@@ -18,10 +18,15 @@
 
 #include <flecs.h>
 
+namespace z13::gui {
+struct PanelWidget;
+}
+
 namespace z13::station_editor {
 
 // The `editor_*` commands, tagged `editor` and `debug`.
 void RegisterEditorCommandComponents(flecs::world world);
 void RegisterEditorCommandSystems(flecs::world world);
+void BindProfileCanvas(z13::gui::PanelWidget& widget);
 
 }  // namespace z13::station_editor

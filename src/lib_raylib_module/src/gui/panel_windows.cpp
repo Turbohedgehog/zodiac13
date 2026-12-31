@@ -27,10 +27,6 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
-#include <lib_core/commands/command_registry.h>
-#include <lib_core/utils/flecs_utils.h>
-#include <lib_core/utils/log.h>
-
 #include "gui_widgets.h"
 
 namespace z13::raylib::gui {
@@ -62,14 +58,15 @@ std::string Labeled(std::string_view caption, std::string_view id) {
   return std::format("{}##{}", caption, id);
 }
 
-void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
+void DrawPolygon(const PanelWidget& widget, std::vector<PanelRequest>& actions,
                  std::optional<PolygonDrag>& drag, bool touch_screen) {
+  const bool editable = static_cast<bool>(widget.polygon_handler);
   const ImVec2 canvas_min = ImGui::GetCursorScreenPos();
   const ImVec2 available = ImGui::GetContentRegionAvail();
   const float viewport_height = ImGui::GetMainViewport()->WorkSize.y;
   const float canvas_height = std::min(Em(kPolygonCanvasHeightEm), viewport_height * kPolygonViewportHeightFraction);
   const ImVec2 canvas_size(std::max(1.f, available.x), std::max(1.f, canvas_height));
-  if (widget.polygon_editable) {
+  if (editable) {
     ImGui::InvisibleButton(widget.id.c_str(), canvas_size);
   } else {
     ImGui::Dummy(canvas_size);
@@ -79,7 +76,7 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
   draw->AddRectFilled(canvas_min, canvas_max, IM_COL32(18, 22, 28, 255), 3.f);
   draw->AddRect(canvas_min, canvas_max, IM_COL32(70, 78, 88, 255), 3.f);
 
-  if (widget.polygon.empty() && !widget.polygon_editable) {
+  if (widget.polygon.empty() && !editable) {
     constexpr std::string_view empty = "No polygon";
     const ImVec2 text_size = ImGui::CalcTextSize(empty.data());
     draw->AddText({canvas_min.x + (canvas_size.x - text_size.x) * .5f,
@@ -104,13 +101,13 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
   const Eigen::Vector2f extent = maximum - minimum;
   const float plot_width = std::max(1.f, canvas_size.x - 2.f * kPolygonPadding);
   const float plot_height = std::max(1.f, canvas_size.y - 2.f * kPolygonPadding);
-  const Eigen::Vector2f canvas_extent = widget.polygon_editable ? widget.polygon_scale : extent;
+  const Eigen::Vector2f canvas_extent = editable ? widget.polygon_scale : extent;
   const float safe_width = std::isfinite(canvas_extent.x()) && canvas_extent.x() > 0.f ? canvas_extent.x() : 1.f;
   const float safe_height = std::isfinite(canvas_extent.y()) && canvas_extent.y() > 0.f ? canvas_extent.y() : 1.f;
   const float scale = std::min(plot_width / safe_width, plot_height / safe_height);
-  const Eigen::Vector2f display_extent = widget.polygon_editable ? canvas_extent : extent;
+  const Eigen::Vector2f display_extent = editable ? canvas_extent : extent;
   Eigen::Vector2f center = (minimum + maximum) * .5f;
-  if (widget.polygon_editable) {
+  if (editable) {
     center.setZero();
   }
   const ImVec2 canvas_center(canvas_min.x + canvas_size.x * .5f, canvas_min.y + canvas_size.y * .5f);
@@ -142,7 +139,7 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
     draw->AddPolyline(points.data(), static_cast<int>(points.size()), IM_COL32(125, 190, 235, 255),
                       widget.polygon.size() >= 3 ? ImDrawFlags_Closed : ImDrawFlags_None, 2.f);
   }
-  if (widget.polygon_editable) {
+  if (editable) {
     const float marker_radius = touch_screen ? std::max(5.f, Em(kTouchVertexMarkerRadiusEm)) : 5.f;
     for (std::size_t i = 0; i < points.size(); ++i) {
       draw->AddCircleFilled(points[i], marker_radius, IM_COL32(235, 190, 90, 255));
@@ -192,7 +189,7 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
     const bool valid_canvas_input = pointer.allFinite() && std::isfinite(scale) && scale > 0.f;
     if ((add_vertex || move_vertex) && valid_canvas_input) {
       Eigen::Vector2f target = pointer;
-      std::optional<std::int64_t> insert_after;
+      std::optional<std::int64_t> after_edge;
       if (drag) {
         target += drag->grab_offset;
       } else if (points.size() >= 3) {
@@ -212,7 +209,7 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
           if (distance < nearest) {
             nearest = distance;
             target = projected;
-            insert_after = static_cast<std::int64_t>(i);
+            after_edge = static_cast<std::int64_t>(i);
           }
         }
       }
@@ -222,16 +219,16 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
       const Eigen::Vector2f input_point =
           (normalized.array() + 0.5f).matrix().cwiseProduct(drag ? drag->input_extent : widget.polygon_input_extent) +
           (drag ? drag->input_offset : widget.polygon_input_offset);
-      PanelAction action = widget.action;
-      action.arguments["index"] = drag ? drag->vertex : std::int64_t {-1};
-      if (insert_after) {
-        action.arguments["insert_after"] = *insert_after;
+      const Eigen::Vector2<std::int64_t> position {
+          std::lround(input_point.x() * z13::gui::kProfileCanvasCoordinateScale),
+          std::lround(input_point.y() * z13::gui::kProfileCanvasCoordinateScale)};
+      z13::gui::PolygonCanvasEdit edit;
+      if (drag) {
+        edit = z13::gui::PolygonVertexMove {.vertex = drag->vertex, .position = position};
+      } else {
+        edit = z13::gui::PolygonVertexInsert {.after_edge = after_edge, .position = position};
       }
-      action.arguments["x"] = static_cast<std::int64_t>(std::lround(input_point.x() *
-                                                                    z13::gui::kProfileCanvasCoordinateScale));
-      action.arguments["y"] = static_cast<std::int64_t>(std::lround(input_point.y() *
-                                                                    z13::gui::kProfileCanvasCoordinateScale));
-      actions.push_back(std::move(action));
+      actions.push_back(QueuedPolygonEdit {.handler = widget.polygon_handler, .edit = std::move(edit)});
     }
     if (released || !ImGui::IsItemActive()) {
       drag.reset();
@@ -254,20 +251,8 @@ void DrawPolygon(const PanelWidget& widget, std::vector<PanelAction>& actions,
 }  // namespace
 
 void RunPanelAction(flecs::world world, const PanelAction& action) {
-  rfl::Generic::Object arguments;
-  for (const auto& [name, value] : action.arguments) {
-    arguments[name] = std::visit([](const auto& argument) { return rfl::Generic(argument); }, value);
-  }
-  const auto reply = [](z13::CommandResult result) {
-    if (!result) {
-      log_error("{}", result.error());
-    }
-  };
-  const z13::ImmediateScope immediate(world);
-  const z13::Status submitted = z13::SubmitCommand(world, {.tags = {action.tag}}, action.command,
-                                                   rfl::Generic(std::move(arguments)), reply);
-  if (!submitted) {
-    log_error("{}", submitted.error());
+  if (action.handler) {
+    action.handler(world, action.value);
   }
 }
 
@@ -283,7 +268,7 @@ void PanelWindows::QueueAction(PanelAction action) {
   actions_.push_back(std::move(action));
 }
 
-std::vector<PanelAction> PanelWindows::TakeActions() {
+std::vector<PanelRequest> PanelWindows::TakeActions() {
   return std::exchange(actions_, {});
 }
 
@@ -342,7 +327,7 @@ void PanelWindows::DrawPanel(const z13::gui::Panel& panel, bool touch_screen) {
     }
   }
   ImGui::End();
-  if (!kept && !panel.on_close.command.empty()) {
+  if (!kept && panel.on_close.IsBound()) {
     actions_.push_back(panel.on_close);
   }
 }
@@ -448,15 +433,10 @@ void PanelWindows::DrawWidget(const PanelWidget& widget, bool touch_screen) {
   }
 }
 
-void PanelWindows::Ask(const PanelAction& action, const PanelArgument& value) {
+void PanelWindows::Ask(const PanelAction& action, std::optional<PanelArgument> value) {
   PanelAction asked = action;
-  if (!action.value_argument.empty()) {
-    asked.arguments[action.value_argument] = action.value_as_text ? PanelArgument {std::visit(
-                                                                        [](const auto& shown) {
-                                                                          return std::format("{}", shown);
-                                                                        },
-                                                                        value)}
-                                                                  : value;
+  if (value) {
+    asked.value = std::move(value);
   }
   actions_.push_back(std::move(asked));
 }

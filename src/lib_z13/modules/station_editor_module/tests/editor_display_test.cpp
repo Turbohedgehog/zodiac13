@@ -319,6 +319,68 @@ TEST_F(EditorDisplayTest, ProfileInsertionKeepsTheSelectedEdgeOrder) {
   EXPECT_EQ(canvas->polygon[5], side_middle);
 }
 
+TEST_F(EditorDisplayTest, ProfileCanvasUsesTypedMoveAndInsertRequests) {
+  constexpr auto kHalfScale = z13::gui::kProfileCanvasCoordinateScale / 2;
+  const auto tick_edit = [this] {
+    test_world_.Tick();
+    test_world_.Tick();
+  };
+  ASSERT_TRUE(RunCommand(test_world_, "editor_load",
+                         {{"name", rfl::Generic(std::string(z13::testing::kDiscoveryScene))}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", { {"id", rfl::Generic(std::string("bridge"))} }));
+  test_world_.Tick();
+
+  const auto find_canvas = [&]() -> const z13::gui::PanelWidget* {
+    const auto& panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
+    const auto profile = std::ranges::find(panels, "station_profile", &z13::gui::Panel::id);
+    if (profile == panels.end() || profile->tabs.empty()) {
+      return nullptr;
+    }
+    const auto& widgets = profile->tabs.front().widgets;
+    const auto canvas = std::ranges::find(widgets, "cross_section", &z13::gui::PanelWidget::id);
+    return canvas == widgets.end() ? nullptr : &*canvas;
+  };
+  const auto* canvas = find_canvas();
+  ASSERT_NE(canvas, nullptr);
+  ASSERT_TRUE(canvas->polygon_handler);
+  EXPECT_FALSE(canvas->action.IsBound());
+
+  canvas->polygon_handler(test_world_.World(),
+                          z13::gui::PolygonVertexInsert {.after_edge = 2, .position = {0, kHalfScale}});
+  tick_edit();
+  canvas = find_canvas();
+  ASSERT_NE(canvas, nullptr);
+  ASSERT_EQ(canvas->polygon.size(), 5u);
+  EXPECT_EQ(canvas->polygon[3].x(), 0.f);
+  EXPECT_FLOAT_EQ(canvas->polygon[3].y(), canvas->polygon_scale.y() * 0.5f);
+
+  canvas->polygon_handler(test_world_.World(), z13::gui::PolygonVertexMove {.vertex = 3, .position = {0, 0}});
+  tick_edit();
+  canvas = find_canvas();
+  ASSERT_NE(canvas, nullptr);
+  ASSERT_EQ(canvas->polygon.size(), 5u);
+  EXPECT_EQ(canvas->polygon[3], Eigen::Vector2f::Zero());
+
+  const std::size_t closing_edge = canvas->polygon.size() - 1;
+  canvas->polygon_handler(test_world_.World(),
+                          z13::gui::PolygonVertexInsert {.after_edge = static_cast<std::int64_t>(closing_edge), .position = {-kHalfScale, 0}});
+  tick_edit();
+  canvas = find_canvas();
+  ASSERT_NE(canvas, nullptr);
+  ASSERT_EQ(canvas->polygon.size(), 6u);
+  EXPECT_FLOAT_EQ(canvas->polygon.back().x(), -canvas->polygon_scale.x() * 0.5f);
+  EXPECT_EQ(canvas->polygon.back().y(), 0.f);
+
+  canvas->polygon_handler(test_world_.World(),
+                          z13::gui::PolygonVertexInsert {.after_edge = std::nullopt, .position = {0, -kHalfScale}});
+  tick_edit();
+  canvas = find_canvas();
+  ASSERT_NE(canvas, nullptr);
+  ASSERT_EQ(canvas->polygon.size(), 7u);
+  EXPECT_EQ(canvas->polygon.back(), Eigen::Vector2f(0.f, -canvas->polygon_scale.y() * 0.5f));
+}
+
 TEST_F(EditorDisplayTest, PrototypeAppliesATriangleAndRecordsOneEdit) {
   const std::string discovery(z13::testing::kDiscoveryScene);
   const std::string room = "spine-helix";
@@ -328,18 +390,44 @@ TEST_F(EditorDisplayTest, PrototypeAppliesATriangleAndRecordsOneEdit) {
   const auto initial = RunCommand(test_world_, "editor_show");
   ASSERT_TRUE(initial);
   ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(room)}}));
-
-  ASSERT_TRUE(RunCommand(test_world_, "editor_profile_preset", {{"preset", rfl::Generic(std::string("Triangle"))}}));
   test_world_.Tick();
-  const auto& panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
-  const auto profile_panel = std::ranges::find(panels, "station_profile", &z13::gui::Panel::id);
-  ASSERT_NE(profile_panel, panels.end());
-  ASSERT_FALSE(profile_panel->tabs.empty());
-  const auto& widgets = profile_panel->tabs.front().widgets;
-  EXPECT_EQ(std::ranges::find(widgets, "fit_problem", &z13::gui::PanelWidget::id), widgets.end());
-  EXPECT_NE(std::ranges::find(widgets, "apply_profile", &z13::gui::PanelWidget::id), widgets.end());
-  const auto applied = RunCommand(test_world_, "editor_profile_apply");
-  ASSERT_TRUE(applied) << applied.error();
+
+  const auto find_widget = [&](std::string_view id) -> const z13::gui::PanelWidget* {
+    const auto& panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
+    const auto profile_panel = std::ranges::find(panels, "station_profile", &z13::gui::Panel::id);
+    if (profile_panel == panels.end() || profile_panel->tabs.empty()) {
+      return nullptr;
+    }
+    const auto& widgets = profile_panel->tabs.front().widgets;
+    const auto widget = std::ranges::find(widgets, id, &z13::gui::PanelWidget::id);
+    return widget == widgets.end() ? nullptr : &*widget;
+  };
+  const auto* width = find_widget("Width");
+  const auto* width_up = find_widget("Width_1");
+  ASSERT_NE(width, nullptr);
+  ASSERT_NE(width_up, nullptr);
+  ASSERT_TRUE(width_up->action.value);
+  const int next_width = width->value + 1;
+  EXPECT_EQ(std::get<std::int64_t>(*width_up->action.value), next_width);
+  width_up->action.handler(test_world_.World(), width_up->action.value);
+  test_world_.Tick();
+  test_world_.Tick();
+  EXPECT_EQ(find_widget("Width")->value, next_width);
+
+  const auto* preset = find_widget("profile_preset");
+  ASSERT_NE(preset, nullptr);
+  ASSERT_TRUE(preset->action.IsBound());
+  preset->action.handler(test_world_.World(),
+                         z13::gui::PanelArgument {std::string("Triangle")});
+  test_world_.Tick();
+  test_world_.Tick();
+  EXPECT_EQ(find_widget("fit_problem"), nullptr);
+  const auto* apply = find_widget("apply_profile");
+  ASSERT_NE(apply, nullptr);
+  ASSERT_TRUE(apply->action.IsBound());
+  apply->action.handler(test_world_.World(), apply->action.value);
+  test_world_.Tick();
+  test_world_.Tick();
   const auto changed = RunCommand(test_world_, "editor_show");
   ASSERT_TRUE(changed);
   EXPECT_NE(*changed, *initial);
