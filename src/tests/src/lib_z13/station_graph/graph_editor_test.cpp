@@ -338,6 +338,32 @@ TEST(GraphEditorTest, AWholeSingleLinkProfileKeepsItsAuthoredRouteAndSupportsUnd
   EXPECT_EQ(editor.graph(), applied);
 }
 
+TEST(GraphEditorTest, ProfileGravityEditKeepsTheRouteShapeAndIsUndoable) {
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  const auto room_index = FindNode(*source, "spine-helix");
+  ASSERT_TRUE(room_index);
+  const Route original = *source->nodes[*room_index].features->gravity_route;
+  ASSERT_TRUE(original.profile);
+  ASSERT_FALSE(original.nodes.empty());
+  const auto& node = original.nodes.front();
+  ASSERT_TRUE(node.gravity);
+  const Eigen::Vector3d gravity {-0.25, 0.5, -9.81};
+  GraphEditor editor(*source, *schema);
+  const RouteProfileSection outline {.width = original.profile_width, .height = original.profile_height,
+                                     .profile = *original.profile};
+  ASSERT_TRUE(editor.ApplyRoomRouteProfile("spine-helix", outline, node.id, gravity, false));
+  auto expected = original;
+  expected.nodes.front().gravity = std::array {gravity.x(), gravity.y(), gravity.z()};
+  EXPECT_EQ(*editor.graph().nodes[*room_index].features->gravity_route, expected);
+  ASSERT_TRUE(editor.Undo());
+  EXPECT_EQ(editor.graph(), *source);
+  ASSERT_TRUE(editor.Redo());
+  EXPECT_EQ(*editor.graph().nodes[*room_index].features->gravity_route, expected);
+}
+
 TEST(GraphEditorTest, RefusesInvalidOrMissingRoomRouteProfilesWithoutHistory) {
   Graph graph;
   Node room = RoomAt("a", 0);

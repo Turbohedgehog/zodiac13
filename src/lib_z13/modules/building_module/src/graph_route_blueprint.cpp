@@ -143,7 +143,8 @@ std::vector<ProfileTriangle> StitchSlices(const ProfileSlice& first, const Profi
 
 std::expected<station::Block, std::string> ProfilePanelBlock(
     const ProfileTriangle& face, int axis, int direction, int thickness,
-    const building::primitives::Palette& palette, const std::optional<ProfileEnvelope>& envelope) {
+    const building::primitives::Palette& palette, const std::optional<ProfileEnvelope>& envelope,
+    bool overlap_inward) {
   const int plan_x_axis = axis == 0 ? 1 : 0;
   const int plan_z_axis = axis == 2 ? 1 : 2;
   const auto clamp_to_envelope = [&](int value) {
@@ -154,7 +155,7 @@ std::expected<station::Block, std::string> ProfilePanelBlock(
     const int maximum = axis == 1 ? envelope->maximum_y : envelope->maximum_z;
     return std::clamp(value, minimum, maximum);
   };
-  bool overlap_inward = !envelope;
+  overlap_inward |= !envelope;
   for (const auto& point : face) {
     const int end = point[axis] + direction * thickness;
     overlap_inward |= clamp_to_envelope(end) != end;
@@ -695,7 +696,7 @@ z13::Status AppendProfileWalls(const Route& route, const building::primitives::P
       const bool sloped = normal.cwiseAbs().sum() > std::abs(normal[*axis]);
       const bool overlap = options.prototype && edited_section && sloped;
       auto block = (envelope || overlap)
-                       ? ProfilePanelBlock(face, *axis, direction, thickness, palette, envelope)
+                       ? ProfilePanelBlock(face, *axis, direction, thickness, palette, envelope, overlap)
                        : building::primitives::TrianglePanelBlock(face, direction * thickness, palette,
                                                                   options.keep_x_extent);
       if (!block) {

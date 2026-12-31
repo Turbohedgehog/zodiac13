@@ -96,6 +96,7 @@ struct Panel {
   PanelAction on_close;
   std::vector<PanelTab> tabs;
   bool center_on_open {};
+  PanelAction on_escape;
 };
 
 // Every panel, by id. Client only, never state.

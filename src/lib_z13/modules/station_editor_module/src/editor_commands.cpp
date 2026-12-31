@@ -204,6 +204,7 @@ struct EditorProfileVertexCommand {
   std::int64_t index {};
   std::int64_t x {};
   std::int64_t y {};
+  std::optional<std::int64_t> insert_after;
 };
 
 struct EditorProfileDeleteVertexCommand {
@@ -219,6 +220,13 @@ struct EditorProfileApplyCommand {
   using Command = z13::Command<std::string, "Applies the open profile draft like the Apply button. On failure, "
                                             "returns the error and keeps the draft open.",
                                Tags<kDebugTag, kEditorTag>>;
+};
+
+struct EditorProfileGravityCommand {
+  using Command = z13::Command<std::string, "Sets a gravity component in the open profile draft in m/s².",
+                               Tags<kDebugTag, kEditorTag>>;
+  int axis {};
+  double value {};
 };
 
 struct EditorSetGravityCommand {
@@ -378,14 +386,14 @@ void CloseProfile(EditorGraph& state) {
   }
 }
 
-void ReturnFromEditor(flecs::world world) {
+void ReturnFromEditor(flecs::world world, bool scene_exit) {
   CloseEditorCamera(world, false);
   if (auto* view = world.try_get_mut<z13::editor::EditorView>()) {
     view->open = false;
   }
   if (auto* graph = world.try_get_mut<EditorGraph>()) {
     CloseProfile(*graph);
-    if (graph->tool_owns_overlay) {
+    if (scene_exit && graph->tool_owns_overlay) {
       if (auto* layers = world.try_get_mut<z13::station::OverlayLayers>();
           layers && layers->IsShown(std::string(kGraphLayerName))) {
         layers->shown = std::move(graph->previous_overlay);
@@ -400,6 +408,12 @@ graph::RouteProfileSection ProfileEdit(const ProfileDraft& draft) {
   const auto& route = draft.preview.route;
   return {.links = draft.complete_route_selected ? std::vector<graph::RouteLink> {} : draft.selected_links,
           .width = route.profile_width, .height = route.profile_height, .profile = *route.profile};
+}
+
+z13::Status ApplyProfileDraft(graph::GraphEditor& candidate, const ProfileDraft& draft) {
+  const auto gravity = draft.gravity_changed ? draft.node_gravity : std::nullopt;
+  return candidate.ApplyRoomRouteProfile(draft.original_room.id, ProfileEdit(draft), draft.nearest_node, gravity,
+                                         !draft.gravity_changed || draft.shape_changed);
 }
 
 void RestoreSelectedProfile(ProfileDraft& draft) {
@@ -464,7 +478,7 @@ void UpdateProfile(flecs::world world, EditorGraph& state) {
     preview.fit_error = "the room changed while the profile was open; reopen the draft";
   } else {
     graph::GraphEditor candidate(editor.graph(), editor.schema());
-    if (auto edit = candidate.ApplyRoomRouteProfile(draft.original_room.id, ProfileEdit(draft)); !edit) {
+    if (auto edit = ApplyProfileDraft(candidate, draft); !edit) {
       preview.fit_error = std::move(edit.error());
     } else {
       preview.room = graph::ProfileRoomContext {.graph = candidate.graph(), .schema = candidate.schema(),
@@ -531,6 +545,10 @@ void OpenProfile(flecs::world world, const EditorProfileCommand& command, ReplyO
                       .nearest_node_cells = (graph::PoseOf(*nearest).position / z13::station::kCellSize).cast<float>(),
                       .link_count = static_cast<int>(route.links.size()), .manual_profile = *route.profile,
                       .preview = {.route = std::move(route)}};
+  const auto gravity_node = std::ranges::find(source.nodes, draft.nearest_node, &graph::RouteNode::id);
+  if (routed && gravity_node != source.nodes.end() && gravity_node->gravity) {
+    draft.node_gravity = Eigen::Map<const Eigen::Vector3d>(gravity_node->gravity->data());
+  }
   if (const auto& sections = draft.preview.route.profile_sections) {
     auto section = std::ranges::find_if(*sections, [&](const graph::RouteProfileSection& candidate) {
       return candidate.links == source.links;
@@ -628,6 +646,7 @@ z13::Status SetProfileDraft(ProfileDraft& draft, const EditorProfileSetCommand& 
   draft.manual_profile = command.vertices;
   draft.preset = kCustomProfile;
   draft.restore_selected_profile = false;
+  draft.shape_changed = true;
   return {};
 }
 
@@ -638,6 +657,7 @@ z13::Status ResizeProfile(ProfileDraft& draft, const EditorProfileSizeCommand& c
   auto& route = draft.preview.route;
   double& dimension = command.axis == 0 ? route.profile_width : route.profile_height;
   dimension = command.cells * static_cast<double>(z13::station::kCellSize);
+  draft.shape_changed = true;
   return {};
 }
 
@@ -706,6 +726,7 @@ z13::Status SetProfilePreset(ProfileDraft& draft, const EditorProfilePresetComma
   }
   draft.manual_profile = profile;
   draft.preset = *selected;
+  draft.shape_changed = true;
   return {};
 }
 
@@ -715,7 +736,13 @@ z13::Status SetProfileVertex(ProfileDraft& draft, const EditorProfileVertexComma
   }
   const double x = static_cast<double>(command.x) / z13::gui::kProfileCanvasCoordinateScale;
   const double y = static_cast<double>(command.y) / z13::gui::kProfileCanvasCoordinateScale;
-  if (command.index < 0) {
+  if (command.insert_after) {
+    const auto edge = *command.insert_after;
+    if (command.index >= 0 || edge < 0 || std::cmp_greater_equal(edge, draft.manual_profile.size())) {
+      return std::unexpected("unknown profile edge");
+    }
+    draft.manual_profile.insert(draft.manual_profile.begin() + edge + 1, {x, y});
+  } else if (command.index < 0) {
     draft.manual_profile.push_back({x, y});
   } else if (std::cmp_greater_equal(command.index, draft.manual_profile.size())) {
     return std::unexpected("unknown profile vertex");
@@ -724,6 +751,7 @@ z13::Status SetProfileVertex(ProfileDraft& draft, const EditorProfileVertexComma
   }
   draft.preview.route.profile = draft.manual_profile;
   draft.preset = kCustomProfile;
+  draft.shape_changed = true;
   return {};
 }
 
@@ -738,6 +766,7 @@ z13::Status DeleteProfileVertex(ProfileDraft& draft, const EditorProfileDeleteVe
   profile.erase(profile.begin() + command.index);
   draft.preview.route.profile = draft.manual_profile;
   draft.preset = kCustomProfile;
+  draft.shape_changed = true;
   return {};
 }
 
@@ -745,6 +774,7 @@ z13::Status ClearProfile(ProfileDraft& draft, const EditorProfileClearCommand&) 
   draft.manual_profile.clear();
   draft.preview.route.profile->clear();
   draft.preset = kCustomProfile;
+  draft.shape_changed = true;
   return {};
 }
 
@@ -763,7 +793,7 @@ z13::Status CommitProfile(flecs::world world, EditorGraph& state, const ProfileD
   }
 
   auto candidate = editor;
-  if (auto changed = candidate.ApplyRoomRouteProfile(draft.original_room.id, ProfileEdit(draft)); !changed) {
+  if (auto changed = ApplyProfileDraft(candidate, draft); !changed) {
     return changed;
   }
   if (candidate.graph() == editor.graph()) {
@@ -887,7 +917,7 @@ void RegisterEditorCommandComponents(flecs::world world) {
                                   EditorProfileStartCommand, EditorProfileLinksCommand, EditorProfileBranchCommand,
                                   EditorProfilePresetCommand, EditorProfileVertexCommand,
                                   EditorProfileDeleteVertexCommand, EditorProfileClearCommand,
-                                  EditorProfileApplyCommand,
+                                  EditorProfileApplyCommand, EditorProfileGravityCommand,
                                   EditorSetGravityCommand, EditorSetPropertyCommand, EditorReloadSceneCommand, EditorApplyGraphCommand,
                                   EditorReturnCommand, EditorWindowCommand, EditorGraphOverlayCommand,
                                   EditorUndoCommand,
@@ -898,7 +928,7 @@ void RegisterEditorCommandSystems(flecs::world world) {
   world.observer<const z13::gameplay::Gameplay>("EditorCommands::CloseOnSceneExit")
       .event(flecs::OnRemove)
       .each([](flecs::iter& it, size_t, const z13::gameplay::Gameplay&) {
-        ReturnFromEditor(it.world());
+        ReturnFromEditor(it.world(), true);
       });
   const auto writes = [](auto& builder) { builder.template write<EditorGraph>(); };
   const auto applies = [](auto& builder) {
@@ -1027,6 +1057,22 @@ void RegisterEditorCommandSystems(flecs::world world) {
       [](flecs::iter& it, size_t, const EditorProfileApplyCommand&, ReplyOf<EditorProfileApplyCommand>& reply) {
         ApplyProfile(it.world(), reply);
       });
+  CommandSystem<EditorProfileGravityCommand>(
+      world, "EditorCommands::ProfileGravity", profile,
+      [](flecs::iter& it, size_t, const EditorProfileGravityCommand& command, ReplyOf<EditorProfileGravityCommand>& reply) {
+        ChangeProfile(it.world(), command, reply, [](ProfileDraft& draft, const EditorProfileGravityCommand& request) -> z13::Status {
+          constexpr double kMaxGravity = 100.;
+          if (!draft.node_gravity || request.axis < 0 || request.axis >= 3) {
+            return std::unexpected("select a route node with a gravity vector");
+          }
+          if (!std::isfinite(request.value) || std::abs(request.value) > kMaxGravity) {
+            return std::unexpected("gravity components must be between -100 and 100 m/s²");
+          }
+          (*draft.node_gravity)[request.axis] = request.value;
+          draft.gravity_changed = true;
+          return {};
+        });
+      });
   CommandSystem<EditorSetGravityCommand>(
       world, "EditorCommands::SetGravity", applies,
       [](flecs::iter& it, size_t, const EditorSetGravityCommand& request, ReplyOf<EditorSetGravityCommand>& reply) {
@@ -1094,7 +1140,7 @@ void RegisterEditorCommandSystems(flecs::world world) {
             .template write<z13::station::OverlayLayers>();
       },
       [](flecs::iter& it, size_t, const EditorReturnCommand&, ReplyOf<EditorReturnCommand>& reply) {
-        ReturnFromEditor(it.world());
+        ReturnFromEditor(it.world(), false);
         reply.Succeed("returned to the game");
       });
   CommandSystem<EditorWindowCommand>(

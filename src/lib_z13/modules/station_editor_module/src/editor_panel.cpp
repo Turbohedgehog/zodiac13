@@ -283,7 +283,7 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
   const auto& route = draft.preview.route;
   auto close = ActionOf("editor_profile", {{"id", std::string {}}});
   z13::gui::Panel panel {.id = std::string(kProfilePanelId), .title = "Corridor cross-section", .open = true,
-                         .on_close = close, .center_on_open = true};
+                         .on_close = close, .center_on_open = true, .on_escape = ActionOf("editor_return")};
   const auto& room = draft.original_room;
   panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "room",
                            .label = room.name.empty() ? room.id : room.name});
@@ -291,6 +291,20 @@ z13::gui::Panel BuildProfilePanel(const ProfileDraft& draft, bool camera_on) {
   auto header = std::exchange(panel.widgets, {});
   panel.widgets.push_back({.kind = PanelWidgetKind::kText, .id = "nearest_node",
                            .label = std::format("Nearest node: {}", draft.nearest_node)});
+
+  if (draft.node_gravity) {
+    panel.widgets.push_back({.kind = PanelWidgetKind::kHeading, .id = "node_gravity",
+                             .label = "Node gravity (world axes)"});
+    for (int axis = 0; axis < 3; ++axis) {
+      auto edit = ActionOf("editor_profile_gravity", {{"axis", std::int64_t {axis}}});
+      edit.value_argument = "value";
+      panel.widgets.push_back({.kind = PanelWidgetKind::kDecimal,
+                               .id = std::format("node_gravity_{}", axis),
+                               .label = std::format("{} (m/s²)", "XYZ"[axis]),
+                               .decimal_value = (*draft.node_gravity)[axis],
+                               .action = std::move(edit)});
+    }
+  }
 
   PanelWidget preset {.kind = PanelWidgetKind::kPicker,
                       .id = "profile_preset",

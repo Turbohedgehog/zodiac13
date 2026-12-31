@@ -330,6 +330,27 @@ bool KeepsRetainedSideFaces(const ProfiledRoom& room) {
   return true;
 }
 
+double ProfileCornerSetback(const Route& base, const Route& profile) {
+  const Eigen::Vector2d base_size {base.profile_width, base.profile_height};
+  const Eigen::Vector2d profile_size {profile.profile_width, profile.profile_height};
+  double setback_squared = 0.;
+  for (const auto& corner : *base.profile) {
+    const Eigen::Vector2d point = Eigen::Map<const Eigen::Vector2d>(corner.data()).cwiseProduct(base_size);
+    double nearest_squared = std::numeric_limits<double>::infinity();
+    const auto& outline = *profile.profile;
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+      const Eigen::Vector2d first = Eigen::Map<const Eigen::Vector2d>(outline[i].data()).cwiseProduct(profile_size);
+      const auto& end = outline[(i + 1) % outline.size()];
+      const Eigen::Vector2d edge = Eigen::Map<const Eigen::Vector2d>(end.data()).cwiseProduct(profile_size) - first;
+      const double length_squared = edge.squaredNorm();
+      const double along = length_squared > 0. ? std::clamp((point - first).dot(edge) / length_squared, 0., 1.) : 0.;
+      nearest_squared = std::min(nearest_squared, (point - first - along * edge).squaredNorm());
+    }
+    setback_squared = std::max(setback_squared, nearest_squared);
+  }
+  return std::sqrt(setback_squared);
+}
+
 Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& schema, ProfiledRoom& profile) {
   const auto& original = profile.route;
   if (original.nodes.size() != 2 || original.links.size() != 1 || !original.profile) {
@@ -341,7 +362,17 @@ Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& sch
   const double cell = station::kCellSize;
   const auto& start = original.nodes.front();
   const auto& end = original.nodes.back();
-  const int transition_cells = std::min(kStraightProfileTransitionCells, (Inner(room.box, 0).Length() - 1) / 2);
+  Node rectangular_room = room;
+  if (rectangular_room.features) {
+    rectangular_room.features->straight_profile.reset();
+    rectangular_room.features->straight_profile_size.reset();
+  }
+  const Route rectangular_route = StraightRoomRoute(rectangular_room, schema);
+  const int available = (Inner(room.box, 0).Length() - 1) / 2;
+  // Give the transverse corner movement axial room so the transition does not form a sharp seam.
+  const double setback_cells = ProfileCornerSetback(rectangular_route, original) / cell;
+  const double transition = std::max<double>(kStraightProfileTransitionCells, std::ceil(setback_cells));
+  const int transition_cells = static_cast<int>(std::min<double>(available, transition));
   if (transition_cells < 1) {
     return std::unexpected("the room is too short for an end profile transition");
   }
@@ -364,12 +395,6 @@ Status AddStraightRoomEndTransitions(const Node& room, const PropertySchema& sch
     route.links.push_back({.from = route.nodes[i - 1].id, .to = route.nodes[i].id});
   }
 
-  Node rectangular_room = room;
-  if (rectangular_room.features) {
-    rectangular_room.features->straight_profile.reset();
-    rectangular_room.features->straight_profile_size.reset();
-  }
-  const Route rectangular_route = StraightRoomRoute(rectangular_room, schema);
   const auto& rectangle = *rectangular_route.profile;
   route.profile = edited_outline.size() == rectangle.size() ? AlignProfile(rectangle, edited_outline) : rectangle;
   route.profile_width = rectangular_route.profile_width;

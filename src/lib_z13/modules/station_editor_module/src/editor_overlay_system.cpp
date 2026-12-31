@@ -374,6 +374,12 @@ void RegisterSystems(flecs::world world) {
             layer->segments.push_back({.a = pose * route[i - 1], .b = pose * route[i], .color = kProfileRouteColor});
           }
           AddNodeMarker(*layer, draft.nearest_node_cells, pose, kNearestProfileNodeColor);
+          if (draft.gravity_changed && draft.node_gravity) {
+            const Eigen::Vector3f start = pose * draft.nearest_node_cells;
+            constexpr float kArrowCellsPerAcceleration = 0.3f;
+            const Eigen::Vector3f end = start + draft.node_gravity->cast<float>() * kArrowCellsPerAcceleration;
+            layer->segments.push_back({.a = start, .b = end, .color = kNearestProfileNodeColor});
+          }
           if (draft.preview.faces) {
             for (const auto& face : *draft.preview.faces) {
               layer->triangles.push_back({.vertices = {pose * face[0].cast<float>(), pose * face[1].cast<float>(),

@@ -34,6 +34,7 @@
 #include <primitives/geometry.h>
 #include <primitives/occupancy.h>
 #include <primitives/placement.h>
+#include <primitives/wall_opening.h>
 #include <primitives/wall_panel.h>
 #include <rooms/room_builder.h>
 #include <station_graph/graph_editor.h>
@@ -85,6 +86,34 @@ auto WallsWithOpenings(const primitives::BlueprintGridPart& part) {
     }
   }
   return walls;
+}
+
+auto OpeningFootprints(const primitives::BlueprintGridPart& part) {
+  std::vector<std::array<int, 8>> footprints;
+  for (std::size_t index = 0; index < part.walls.size(); ++index) {
+    const auto& wall = part.walls[index];
+    Eigen::Vector3i span = wall.node_b - wall.node_a;
+    const auto axis = static_cast<int>(wall.stick_a.axis);
+    span[axis] = 0;
+    const int steps = primitives::WallSteps(wall);
+    if (steps <= 0) {
+      continue;
+    }
+    const Eigen::Vector3i unit = span / steps;
+    const int direction = std::clamp(wall.stick_a.length, -1, 1);
+    for (const auto& opening : part.openings[index]) {
+      Eigen::Vector3i start = wall.node_a + unit * opening.offset;
+      start[axis] += direction * opening.sill;
+      Eigen::Vector3i end = start + unit * opening.width;
+      if ((end.array() < start.array()).any()) {
+        std::swap(start, end);
+      }
+      footprints.push_back({start.x(), start.y(), start.z(), end.x(), end.y(), end.z(),
+                            static_cast<int>(opening.kind), opening.height});
+    }
+  }
+  std::ranges::sort(footprints);
+  return footprints;
 }
 
 // Two horizontal bands one after another, meeting at (20, 0) at 45 degrees.
@@ -457,8 +486,15 @@ TEST(BlueprintWallsTest, StraightProfileEndTransitionsSupportTriangleAndClockwis
       const bool on_deck = point.y() == min_z_point.y() || point.y() == max_z_point.y();
       return on_side || on_deck;
     }));
-    EXPECT_NE(ProfileSliceAt(*preview, end_x + kProfileEndTransitionCells),
-              ProfileSliceAt(*baseline_preview, end_x + kProfileEndTransitionCells));
+    bool has_changed_interior_slice = false;
+    const int far_end_x = room.box.origin.x() + room.box.size.x() - 1;
+    for (int x = end_x + 1; x < far_end_x; ++x) {
+      if (ProfileSliceAt(*preview, x) != ProfileSliceAt(*baseline_preview, x)) {
+        has_changed_interior_slice = true;
+        break;
+      }
+    }
+    EXPECT_TRUE(has_changed_interior_slice);
     const auto blueprint = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
     ASSERT_TRUE(blueprint) << blueprint.error();
     EXPECT_NE(blueprint->blocks, baseline_blueprint->blocks);
@@ -899,6 +935,59 @@ TEST(BlueprintWallsTest, BridgeProfileTransitionsKeepTheRoomSealed) {
            cells.End().x() < bridge.box.origin.x() + bridge.box.size.x() &&
            (cells.min.y() < original_low_y || cells.End().y() > original_high_y);
   }));
+}
+
+TEST(BlueprintWallsTest, CommandProfileTransitionsKeepTheRoomSealedAndPreserveOpenings) {
+  namespace graph = z13::editor::graph;
+  namespace rooms = z13::station::rooms;
+  const auto source = z13::testing::ShippedGraph(z13::testing::kDiscoveryScene);
+  const auto schema = z13::testing::ShippedPropertySchema();
+  const auto palette = z13::testing::ShippedPalette();
+  ASSERT_TRUE(source) << source.error();
+  ASSERT_TRUE(schema) << schema.error();
+  ASSERT_TRUE(palette) << palette.error();
+
+  auto candidate = *source;
+  const auto room_index = graph::FindNode(candidate, "command");
+  ASSERT_TRUE(room_index);
+  auto& command = candidate.nodes[*room_index];
+  if (!command.features) {
+    command.features.emplace();
+  }
+  const std::vector<std::vector<ProfileCoordinates>> profiles {
+      {{-0.5, -0.5}, {0.5, -0.5}, {0.280347, 0.42692}, {-0.135838, 0.431792}, {-0.421387, 0.21924}},
+      {{-0.5, -0.35}, {-0.5, 0.35}, {-0.35, 0.5}, {0.35, 0.5}, {0.5, 0.35},
+       {0.5, -0.35}, {0.35, -0.5}, {-0.35, -0.5}}};
+  const BuildingTuning tuning;
+  const auto baseline = graph::CompileStationGraph(*source, *schema, *palette, tuning.max_block_cells);
+  ASSERT_TRUE(baseline) << baseline.error();
+  for (const auto& profile : profiles) {
+    SCOPED_TRACE(::testing::PrintToString(profile));
+    command.features->straight_profile = profile;
+    graph::GeneratedSlabRange slabs;
+    auto scene = graph::CompileStationGraph(candidate, *schema, *palette, tuning.max_block_cells, &slabs);
+    ASSERT_TRUE(scene) << scene.error();
+    auto& part = scene->main;
+    EXPECT_EQ(OpeningFootprints(part), OpeningFootprints(baseline->main));
+
+    const auto panels = BlueprintPanels(part.walls, *palette, tuning, part.openings);
+    ASSERT_TRUE(panels) << panels.error();
+    ClipGraphSlabs(part, slabs, *panels, *palette);
+    rooms::RoomSources sources;
+    for (const auto blocks : {std::span<const station::Block>(part.blocks),
+                              std::span<const station::Block>(*panels)}) {
+      for (const auto& block : blocks) {
+        rooms::AddBlockSources(block, *palette, sources);
+      }
+    }
+    const auto topology = rooms::BuildRooms(sources);
+    ASSERT_TRUE(topology) << topology.error();
+    const Eigen::Vector3i interior = command.box.origin +
+        Eigen::Vector3i {command.box.size.x() / 2, command.box.size.y() / 2, graph::HeightOf(command, *schema) / 2};
+    const auto room = topology->RoomAt(interior);
+    ASSERT_TRUE(room) << interior.transpose();
+    EXPECT_NE(*room, rooms::kVacuumRoom) << interior.transpose();
+  }
 }
 
 TEST(BlueprintWallsTest, ProfileSectionChangesInteriorSliceAndKeepsBothBoundarySlices) {

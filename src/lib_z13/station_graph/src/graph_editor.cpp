@@ -238,7 +238,9 @@ z13::Status GraphEditor::SetRoomRouteProfile(std::string_view id, double width, 
   });
 }
 
-z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteProfileSection& profile) {
+z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteProfileSection& profile,
+                                               std::string_view gravity_node, std::optional<Eigen::Vector3d> gravity,
+                                               bool edit_shape) {
   const auto index = FindNode(graph_, id);
   if (!index) {
     return std::unexpected(std::format("no room '{}'", id));
@@ -253,6 +255,27 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
   }
   auto room = original;
   auto route = routed ? *room.features->gravity_route : StraightRoomRoute(room, schema_);
+  if (gravity) {
+    const auto node = std::ranges::find(route.nodes, gravity_node, &RouteNode::id);
+    constexpr double kMaxGravity = 100.;
+    const bool valid_gravity = gravity->allFinite() && (gravity->cwiseAbs().array() <= kMaxGravity).all();
+    if (!routed || node == route.nodes.end() || !valid_gravity) {
+      return std::unexpected("route gravity needs a node and components between -100 and 100 m/s²");
+    }
+    node->gravity = std::array {gravity->x(), gravity->y(), gravity->z()};
+  }
+  const auto save_route_gravity = [&]() -> z13::Status {
+    if (!gravity || route == *room.features->gravity_route) {
+      return {};
+    }
+    return Edit([&](Graph& graph) -> z13::Status {
+      graph.nodes[*index].features->gravity_route = std::move(route);
+      return ValidateGraph(graph, schema_);
+    });
+  };
+  if (!edit_shape) {
+    return save_route_gravity();
+  }
   const bool uses_base = route.profile_width == profile.width && route.profile_height == profile.height &&
                          *route.profile == profile.profile;
   if (profile.links.empty()) {
@@ -268,7 +291,7 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
             .links = route.links, .width = profile.width, .height = profile.height, .profile = profile.profile}};
       }
     } else {
-      if (uses_base) {
+      if (uses_base && !gravity) {
         return {};
       }
       route.profile_width = profile.width;
@@ -281,14 +304,15 @@ z13::Status GraphEditor::ApplyRoomRouteProfile(std::string_view id, const RouteP
     if (!path.error.empty() || path.route.links != profile.links) {
       return std::unexpected("a profile section must follow consecutive route links");
     }
-    if (route.profile_sections && std::ranges::any_of(*route.profile_sections, [&](const auto& existing) {
+    const bool profile_is_saved = route.profile_sections && std::ranges::any_of(*route.profile_sections, [&](const auto& existing) {
           return existing.width == profile.width && existing.height == profile.height &&
                  existing.profile == profile.profile &&
                  std::ranges::all_of(profile.links, [&](const RouteLink& link) {
                    return std::ranges::contains(existing.links, link);
                  });
-        })) {
-      return {};
+        });
+    if (profile_is_saved) {
+      return save_route_gravity();
     }
     std::vector<RouteProfileSection> sections;
     if (route.profile_sections) {

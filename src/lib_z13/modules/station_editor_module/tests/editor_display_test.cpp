@@ -22,9 +22,12 @@
 #include <ranges>
 #include <string>
 
+#include <input_config_generated.h>
 #include <lib_core/commands/command_registry.h>
 #include <z13/components/editor/editor_view.h>
 #include <z13/components/gui/gui_panels.h>
+#include <z13/components/gameplay/gameplay.h>
+#include <z13/components/input/input_events.h>
 #include <z13/components/station/overlay_layers.h>
 #include <z13_tests/shipped_station.h>
 
@@ -258,6 +261,62 @@ TEST_F(EditorDisplayTest, RouteProfileDraftUpdatesTheOverlayAndClosesWithoutEdit
   const auto after = RunCommand(test_world_, "editor_show");
   ASSERT_TRUE(after);
   EXPECT_EQ(*after, *original);
+}
+
+TEST_F(EditorDisplayTest, EscapeClosesTheProfileAndKeepsTheGraphVisible) {
+  ASSERT_TRUE(RunCommand(test_world_, "editor_load",
+                         {{"name", rfl::Generic(std::string(z13::testing::kDiscoveryScene))}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  Show();
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(std::string("bridge"))}}));
+  test_world_.Tick();
+  ASSERT_FALSE(GraphLayer(test_world_).triangles.empty());
+
+  z13::input::KeyboardDownEvent escape;
+  escape.keycode.code = z13::fbs::input::Keycode::KEY_ESCAPE;
+  test_world_.EmitInput(escape);
+  test_world_.Tick();
+  test_world_.Tick();
+
+  const auto world = test_world_.World();
+  EXPECT_FALSE(world.has<z13::gameplay::Pause>());
+  EXPECT_FALSE(world.get<z13::editor::EditorView>().open);
+  EXPECT_TRUE(GraphLayer(test_world_).triangles.empty());
+  EXPECT_FALSE(GraphLayer(test_world_).segments.empty());
+
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(std::string("bridge"))}}));
+  test_world_.Tick();
+  EXPECT_FALSE(GraphLayer(test_world_).triangles.empty());
+}
+
+TEST_F(EditorDisplayTest, ProfileInsertionKeepsTheSelectedEdgeOrder) {
+  ASSERT_TRUE(RunCommand(test_world_, "editor_load",
+                         {{"name", rfl::Generic(std::string(z13::testing::kDiscoveryScene))}}));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_window"));
+  ASSERT_TRUE(RunCommand(test_world_, "editor_profile", {{"id", rfl::Generic(std::string("bridge"))}}));
+  constexpr auto kHalf = z13::gui::kProfileCanvasCoordinateScale / 2;
+  const auto insert = [&](std::int64_t edge, std::int64_t x, std::int64_t y) {
+    return RunCommand(test_world_, "editor_profile_vertex",
+        {{"index", rfl::Generic(std::int64_t {-1})}, {"insert_after", rfl::Generic(edge)},
+         {"x", rfl::Generic(x)}, {"y", rfl::Generic(y)}});
+  };
+  ASSERT_TRUE(insert(2, 0, kHalf));
+  ASSERT_TRUE(insert(4, -kHalf, 0));
+  test_world_.Tick();
+
+  const auto& panels = test_world_.World().get<z13::gui::GuiPanels>().panels;
+  const auto profile = std::ranges::find(panels, "station_profile", &z13::gui::Panel::id);
+  ASSERT_NE(profile, panels.end());
+  ASSERT_FALSE(profile->tabs.empty());
+  const auto& widgets = profile->tabs.front().widgets;
+  const auto canvas = std::ranges::find(widgets, "cross_section", &z13::gui::PanelWidget::id);
+  ASSERT_NE(canvas, widgets.end());
+  ASSERT_EQ(canvas->polygon.size(), 6u);
+  const Eigen::Vector2f roof_middle {0.f, canvas->polygon_scale.y() * 0.5f};
+  const Eigen::Vector2f side_middle {-canvas->polygon_scale.x() * 0.5f, 0.f};
+  EXPECT_EQ(canvas->polygon[3], roof_middle);
+  EXPECT_EQ(canvas->polygon[5], side_middle);
 }
 
 TEST_F(EditorDisplayTest, PrototypeAppliesATriangleAndRecordsOneEdit) {

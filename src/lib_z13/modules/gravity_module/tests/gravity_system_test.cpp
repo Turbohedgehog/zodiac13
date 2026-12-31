@@ -201,6 +201,19 @@ TEST_F(GravitySystemTest, APlayerInVacuumFloats) {
   EXPECT_TRUE(PositionOf(player).isApprox(outside));
 }
 
+TEST_F(GravitySystemTest, LeavingTheStationClearsTheLastRoomGravity) {
+  const flecs::entity player = world_.Player();
+  player.set(At(InBox(1.f)));
+  world_.Tick(kTick);
+  ASSERT_TRUE(player.get<Gravity>().Pulls());
+
+  const Eigen::Vector3f outside_station(1000.f, 1000.f, 1000.f);
+  player.set(At(outside_station));
+  world_.Tick(kTick);
+
+  EXPECT_FALSE(player.get<Gravity>().Pulls());
+}
+
 TEST_F(GravitySystemTest, RestoredZoneProducesGravityFromWorldPosition) {
   const Eigen::Vector3f position = InBox(1.f);
   const GravityZone zone {.origin = position.cast<double>() + Eigen::Vector3d::UnitY(),
