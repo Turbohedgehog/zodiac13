@@ -22,6 +22,7 @@
 #include <cctype>
 #include <format>
 #include <optional>
+#include <ranges>
 
 namespace z13 {
 
@@ -101,6 +102,34 @@ const CommandEntry* FindCommand(flecs::world world, const CommandFilter& filter,
   return &found->second;
 }
 
+namespace commands_detail {
+
+std::expected<const CommandEntry*, std::string> FindTypedHandler(flecs::world world, flecs::entity_t component) {
+  const auto* commands = world.try_get<Commands>();
+  if (!commands) {
+    return std::unexpected("no commands are registered");
+  }
+  for (const auto& entry : commands->entries | std::views::values) {
+    if (entry.component != component) {
+      continue;
+    }
+    if (entry.handlers == 0) {
+      return std::unexpected(std::format("no handler for '{}'", entry.name));
+    }
+    return &entry;
+  }
+  return std::unexpected("the request type is not a registered command");
+}
+
+void QueueRequest(flecs::entity request, const CommandEntry& entry, CommandCallback callback) {
+  auto& commands = request.world().get_mut<Commands>();
+  const std::uint64_t ticket = commands.next_ticket++;
+  request.set<CommandRequest>({.ticket = ticket});
+  commands.pending.emplace(ticket, PendingCommand {.name = entry.name, .callback = std::move(callback)});
+}
+
+}  // namespace commands_detail
+
 Status SubmitCommand(flecs::world world, const CommandFilter& filter, std::string_view name,
                      const rfl::Generic& arguments, CommandCallback callback) {
   const CommandEntry* entry = FindCommand(world, filter, name);
@@ -114,10 +143,7 @@ Status SubmitCommand(flecs::world world, const CommandFilter& filter, std::strin
   if (!request) {
     return std::unexpected(request.error());
   }
-  Commands& commands = world.get_mut<Commands>();
-  const std::uint64_t ticket = commands.next_ticket++;
-  request->set<CommandRequest>({.ticket = ticket});
-  commands.pending.emplace(ticket, PendingCommand {.name = entry->name, .callback = std::move(callback)});
+  commands_detail::QueueRequest(*request, *entry, std::move(callback));
   return {};
 }
 

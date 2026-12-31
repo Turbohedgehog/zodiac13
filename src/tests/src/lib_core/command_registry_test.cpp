@@ -123,6 +123,42 @@ TEST_F(CommandRegistryTest, ACommandWithoutArgumentsIsAnEmptyStruct) {
   EXPECT_EQ(Json(Run(debug_, "ping")), "\"pong\"") << "a second request is answered as well";
 }
 
+TEST_F(CommandRegistryTest, TypedRequestsUseTheSameHandlersAndReplyPhase) {
+  std::optional<CommandResult> add;
+  std::optional<CommandResult> shout;
+  std::optional<CommandResult> ping;
+  ASSERT_TRUE(SubmitCommand(world_, AddCommand {.a = 2, .b = 3}, [&](CommandResult result) {
+    add = std::move(result);
+  }));
+  ASSERT_TRUE(SubmitCommand(world_, Shout {.word = "hello"}, [&](CommandResult result) {
+    shout = std::move(result);
+  }));
+  ASSERT_TRUE(SubmitCommand(world_, Ping {}, [&](CommandResult result) {
+    ping = std::move(result);
+  }));
+  EXPECT_FALSE(add);
+  EXPECT_FALSE(shout);
+  EXPECT_FALSE(ping);
+
+  world_.progress();
+
+  ASSERT_TRUE(add);
+  ASSERT_TRUE(shout);
+  ASSERT_TRUE(ping);
+  EXPECT_EQ(Json(*add), "\"5\"");
+  EXPECT_EQ(Json(*shout), "\"hello!\"");
+  EXPECT_EQ(Json(*ping), "\"pong\"");
+}
+
+TEST_F(CommandRegistryTest, TypedRequestsWithoutHandlersAreRejectedBeforeQueueing) {
+  const auto result = SubmitCommand(world_, Orphan {.level = 1}, [](CommandResult) {
+    ADD_FAILURE() << "a rejected request must not receive a reply";
+  });
+  ASSERT_FALSE(result);
+  EXPECT_EQ(result.error(), "no handler for 'orphan'");
+  EXPECT_TRUE(world_.get<Commands>().pending.empty());
+}
+
 TEST_F(CommandRegistryTest, ExplicitNameReplacesTheTypesAndAHandlerCanFail) {
   EXPECT_EQ(Json(Run(debug_, "say_loudly", {{"word", rfl::Generic(std::string("hi"))}})), "\"hi!\"");
   EXPECT_EQ(Json(Run(debug_, "say_loudly", {{"word", rfl::Generic(std::string())}})), "error: nothing to say");

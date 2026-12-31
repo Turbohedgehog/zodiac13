@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -324,7 +325,13 @@ void RegisterSystems(flecs::world world) {
         const bool gameplay_ui = in_game && !paused && !console.open;
         const bool touch_available = touch && touch_layout;
         if (gameplay_ui && editor_open && touch_available && gui::DrawGraphToolClose(*touch, *touch_layout)) {
-          panel_windows.QueueAction({.command = "editor_return", .tag = std::string(z13::editor::kEditorTagName)});
+          const auto panel = std::ranges::find_if(panels.panels, [](const z13::gui::Panel& candidate) {
+            return candidate.open &&
+                   (candidate.id == z13::editor::kEditorPanelId || candidate.id == z13::editor::kProfilePanelId);
+          });
+          if (panel != panels.panels.end()) {
+            panel_windows.QueueAction(panel->id == z13::editor::kProfilePanelId ? panel->on_escape : panel->on_close);
+          }
         }
         gui::DrawBuildInfo();
         gui::DrawConsole(world, console, platform_data.platform->Window(), touch_screen);
@@ -347,8 +354,17 @@ void RegisterSystems(flecs::world world) {
       .kind(flecs::PreFrame)
       .immediate()
       .each([](flecs::iter& it, size_t, gui::PanelWindows& panel_windows) {
-        for (const z13::gui::PanelAction& action : panel_windows.TakeActions()) {
-          gui::RunPanelAction(it.world(), action);
+        for (const gui::PanelRequest& request : panel_windows.TakeActions()) {
+          std::visit(
+              [&](const auto& item) {
+                using Request = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<Request, z13::gui::PanelAction>) {
+                  gui::RunPanelAction(it.world(), item);
+                } else {
+                  item.handler(it.world(), item.edit);
+                }
+              },
+              request);
         }
       });
 

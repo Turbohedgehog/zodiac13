@@ -23,8 +23,8 @@ namespace z13::station_editor {
 
 struct ProfileDraft;
 
-inline constexpr std::string_view kProfilePanelId = "station_profile";
-inline constexpr std::string_view kEditorPanelId = "station_editor";
+using z13::editor::kEditorPanelId;
+using z13::editor::kProfilePanelId;
 
 // The editor's window as a panel: undo and pick, the rooms and edges to pick from, and for the one picked its box and
 // its properties by the schema. Every widget asks one editor command.

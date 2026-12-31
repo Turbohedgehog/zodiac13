@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include <flecs.h>
@@ -26,7 +27,13 @@
 
 namespace z13::raylib::gui {
 
-// Asks the action's command, logging a refusal like the console does.
+struct QueuedPolygonEdit {
+  z13::gui::PolygonCanvasHandler handler;
+  z13::gui::PolygonCanvasEdit edit;
+};
+
+using PanelRequest = std::variant<z13::gui::PanelAction, QueuedPolygonEdit>;
+
 void RunPanelAction(flecs::world world, const z13::gui::PanelAction& action);
 
 struct PolygonDrag {
@@ -48,15 +55,15 @@ class PanelWindows {
 
   void QueueAction(z13::gui::PanelAction action);
 
-  std::vector<z13::gui::PanelAction> TakeActions();
+  std::vector<PanelRequest> TakeActions();
 
  private:
   void DrawPanel(const z13::gui::Panel& panel, bool touch_screen);
   void UpdateTouchScroll();
   void DrawWidget(const z13::gui::PanelWidget& widget, bool touch_screen);
-  void Ask(const z13::gui::PanelAction& action, const z13::gui::PanelArgument& value);
+  void Ask(const z13::gui::PanelAction& action, std::optional<z13::gui::PanelArgument> value);
 
-  std::vector<z13::gui::PanelAction> actions_;
+  std::vector<PanelRequest> actions_;
   std::optional<PolygonDrag> polygon_drag_;
   std::uint32_t touch_scroll_window_ {};
   bool touch_scrolling_ {};
