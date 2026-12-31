@@ -43,6 +43,7 @@ Read the relevant sections of the [C++ and Flecs reference](docs/cpp-and-flecs.m
 
 Follow the [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html) and read the relevant [repository conventions](docs/cpp-and-flecs.md#code-style) for C++ changes.
 
+- Keep each function focused on one responsibility and at one level of abstraction. Split functions that combine independently meaningful responsibilities into named functions that express those responsibilities.
 - Prefer modern C++, RAII, standard containers and views. Keep components and plain data separate from calculations. Use one header/source pair per non-trivial class, named domain namespaces and brace initialization. Put braces around all control-flow bodies.
 - Extract an `if` condition with more than three boolean operands joined by `&&` or `||` into a named predicate function. Count operands inside parentheses toward the same limit.
 - Reuse existing types, components, data formats and APIs when adding a feature. Before introducing a new entity or abstraction, check what already serves that role. Add one only when existing options cannot preserve the required behavior, invariant or module boundary.

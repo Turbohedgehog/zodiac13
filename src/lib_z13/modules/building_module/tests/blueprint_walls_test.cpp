@@ -34,6 +34,7 @@
 #include <primitives/geometry.h>
 #include <primitives/occupancy.h>
 #include <primitives/placement.h>
+#include <primitives/wall_opening.h>
 #include <primitives/wall_panel.h>
 #include <rooms/room_builder.h>
 #include <station_graph/graph_editor.h>
@@ -85,6 +86,34 @@ auto WallsWithOpenings(const primitives::BlueprintGridPart& part) {
     }
   }
   return walls;
+}
+
+auto OpeningFootprints(const primitives::BlueprintGridPart& part) {
+  std::vector<std::array<int, 8>> footprints;
+  for (std::size_t index = 0; index < part.walls.size(); ++index) {
+    const auto& wall = part.walls[index];
+    Eigen::Vector3i span = wall.node_b - wall.node_a;
+    const auto axis = static_cast<int>(wall.stick_a.axis);
+    span[axis] = 0;
+    const int steps = primitives::WallSteps(wall);
+    if (steps <= 0) {
+      continue;
+    }
+    const Eigen::Vector3i unit = span / steps;
+    const int direction = std::clamp(wall.stick_a.length, -1, 1);
+    for (const auto& opening : part.openings[index]) {
+      Eigen::Vector3i start = wall.node_a + unit * opening.offset;
+      start[axis] += direction * opening.sill;
+      Eigen::Vector3i end = start + unit * opening.width;
+      if ((end.array() < start.array()).any()) {
+        std::swap(start, end);
+      }
+      footprints.push_back({start.x(), start.y(), start.z(), end.x(), end.y(), end.z(),
+                            static_cast<int>(opening.kind), opening.height});
+    }
+  }
+  std::ranges::sort(footprints);
+  return footprints;
 }
 
 // Two horizontal bands one after another, meeting at (20, 0) at 45 degrees.
@@ -932,7 +961,7 @@ TEST(BlueprintWallsTest, CommandProfileTransitionsKeepTheRoomSealedAndPreserveOp
     auto scene = graph::CompileStationGraph(candidate, *schema, *palette, tuning.max_block_cells, &slabs);
     ASSERT_TRUE(scene) << scene.error();
     auto& part = scene->main;
-    EXPECT_EQ(WallsWithOpenings(part), WallsWithOpenings(baseline->main));
+    EXPECT_EQ(OpeningFootprints(part), OpeningFootprints(baseline->main));
 
     const auto panels = BlueprintPanels(part.walls, *palette, tuning, part.openings);
     ASSERT_TRUE(panels) << panels.error();
@@ -946,10 +975,11 @@ TEST(BlueprintWallsTest, CommandProfileTransitionsKeepTheRoomSealedAndPreserveOp
     }
     const auto topology = rooms::BuildRooms(sources);
     ASSERT_TRUE(topology) << topology.error();
-    const Eigen::Vector3i leaking_anchor {-59, -29, 1};
-    const auto room = topology->RoomAt(leaking_anchor);
-    ASSERT_TRUE(room) << leaking_anchor.transpose();
-    EXPECT_NE(*room, rooms::kVacuumRoom) << leaking_anchor.transpose();
+    const Eigen::Vector3i interior = command.box.origin +
+        Eigen::Vector3i {command.box.size.x() / 2, command.box.size.y() / 2, graph::HeightOf(command, *schema) / 2};
+    const auto room = topology->RoomAt(interior);
+    ASSERT_TRUE(room) << interior.transpose();
+    EXPECT_NE(*room, rooms::kVacuumRoom) << interior.transpose();
   }
 }
 

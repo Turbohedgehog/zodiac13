@@ -483,34 +483,18 @@ bool HasSameOpenings(std::span<const station::WallOpening> existing,
   return std::ranges::is_permutation(existing, expected, std::ranges::equal_to {}, rebase, without_ids);
 }
 
-Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, const primitives::BlockPalette& palette,
-                        const BuildingTuning& building, const PhysicsTuning& physics) {
-  const auto* scene = world.try_get<station::StationGraphIdentity>();
-  const auto grid = station::MainGridData<station::Grid>(world);
-  const bool matching_scene = scene && scene->name == *edit.live_profile_scene &&
-                              scene->name == primitives::kGraphBuiltScene;
-  const bool active_station = grid && world.has<gameplay::Gameplay>() && world.has<station::StationMode>();
-  const bool online = world.has<net::ClientRole>() || world.has<net::ServerRole>();
-  if (!matching_scene || !active_station || online) {
-    return std::unexpected("live profile edits require a matching offline station scene");
-  }
-  if (!edit.previous || !OnlyProfileShapesChanged(*edit.previous, edit.graph)) {
-    return std::unexpected("close the scene before changing more than the route profile shape");
-  }
-  graph::GeneratedSlabRange old_slabs;
-  graph::GeneratedSlabRange new_slabs;
-  auto before = graph::CompileStationGraph(*edit.previous, edit.schema, palette.palette, building.max_block_cells, &old_slabs);
-  auto after = graph::CompileStationGraph(edit.graph, edit.schema, palette.palette, building.max_block_cells, &new_slabs);
-  if (!before || !after) {
-    return std::unexpected(before ? after.error() : before.error());
-  }
-  if (before->gravity.size() != after->gravity.size()) {
+using ProfileGravityUpdates = std::vector<std::pair<flecs::entity, Eigen::Vector3d>>;
+
+std::expected<ProfileGravityUpdates, std::string> PlanProfileGravity(
+    flecs::world world, std::span<const primitives::BlueprintGravityZone> before,
+    std::span<const primitives::BlueprintGravityZone> after) {
+  if (before.size() != after.size()) {
     return std::unexpected("the profile edit changes the number of gravity zones");
   }
-  std::vector<std::pair<flecs::entity, Eigen::Vector3d>> gravity_updates;
-  for (std::size_t i = 0; i < before->gravity.size(); ++i) {
-    const auto& old_zone = before->gravity[i].zone;
-    const auto& new_zone = after->gravity[i].zone;
+  ProfileGravityUpdates gravity_updates;
+  for (std::size_t i = 0; i < before.size(); ++i) {
+    const auto& old_zone = before[i].zone;
+    const auto& new_zone = after[i].zone;
     if (old_zone.gravity == new_zone.gravity) {
       continue;
     }
@@ -521,31 +505,21 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
     }
     gravity_updates.emplace_back(entity, new_zone.gravity);
   }
-  if (grid->get() != after->main.grid || before->main.grid != after->main.grid) {
-    return std::unexpected("the open scene has a different main grid");
-  }
-  const auto old_panels = BlueprintPanels(before->main.walls, palette.palette, building, before->main.openings);
-  const auto new_panels = BlueprintPanels(after->main.walls, palette.palette, building, after->main.openings);
-  if (!old_panels || !new_panels) {
-    return std::unexpected(old_panels ? new_panels.error() : old_panels.error());
-  }
-  ClipGraphSlabs(before->main, old_slabs, *old_panels, palette.palette);
-  ClipGraphSlabs(after->main, new_slabs, *new_panels, palette.palette);
-  auto removed = ChangedPanels(before->main.blocks, after->main.blocks);
-  auto added = ChangedPanels(after->main.blocks, before->main.blocks);
-  const auto removed_blocks = removed.size();
-  const auto added_blocks = added.size();
-  const auto removed_panels = ChangedPanels(*old_panels, *new_panels);
-  const auto added_panels = ChangedPanels(*new_panels, *old_panels);
-  removed.insert(removed.end(), removed_panels.begin(), removed_panels.end());
-  added.insert(added.end(), added_panels.begin(), added_panels.end());
+  return gravity_updates;
+}
 
-  std::vector<station::WallId> removed_walls;
-  std::vector<ProfileWallReplacement> replaced_walls;
+struct ProfileWallChanges {
+  std::vector<station::WallId> removed;
+  std::vector<ProfileWallReplacement> replaced;
+};
+
+std::expected<ProfileWallChanges, std::string> PlanProfileWalls(
+    flecs::world world, const primitives::BlueprintGridPart& before, const primitives::BlueprintGridPart& after) {
+  ProfileWallChanges changes;
   std::optional<std::vector<JointWall>> live_walls;
-  for (std::size_t i = 0; i < before->main.walls.size(); ++i) {
-    const auto& geometry = before->main.walls[i];
-    if (std::ranges::contains(after->main.walls, geometry)) {
+  for (std::size_t i = 0; i < before.walls.size(); ++i) {
+    const auto& geometry = before.walls[i];
+    if (std::ranges::contains(after.walls, geometry)) {
       continue;
     }
     if (!live_walls) {
@@ -554,26 +528,26 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
     const auto wall = std::ranges::find_if(*live_walls, [&](const JointWall& candidate) {
       return candidate.geometry == geometry && WallSegmentGrid(world, candidate.id) == station::kMainGrid;
     });
-    if (wall == live_walls->end() || !HasSameOpenings(wall->openings, before->main.openings[i], Eigen::Vector3i::Zero())) {
+    if (wall == live_walls->end() || !HasSameOpenings(wall->openings, before.openings[i], Eigen::Vector3i::Zero())) {
       return std::unexpected("the side wall in the scene no longer matches the room profile");
     }
     if (wall->openings.empty()) {
-      removed_walls.push_back(wall->id);
+      changes.removed.push_back(wall->id);
       continue;
     }
     std::optional<ProfileWallReplacement> replacement;
-    for (std::size_t j = 0; j < after->main.walls.size(); ++j) {
-      const auto& target = after->main.walls[j];
+    for (std::size_t j = 0; j < after.walls.size(); ++j) {
+      const auto& target = after.walls[j];
       if (!IsStraightLongitudinalWall(geometry) || !IsStraightLongitudinalWall(target)) {
         continue;
       }
       const Eigen::Vector3i offset = geometry.node_a - target.node_a;
       if (offset.y() != 0 || target.thickness != geometry.thickness ||
-          !HasSameOpenings(wall->openings, after->main.openings[j], offset)) {
+          !HasSameOpenings(wall->openings, after.openings[j], offset)) {
         continue;
       }
       const auto segment = FindWallSegment(world, wall->id);
-      if (replacement || !segment || std::ranges::contains(replaced_walls, j, &ProfileWallReplacement::target)) {
+      if (replacement || !segment || std::ranges::contains(changes.replaced, j, &ProfileWallReplacement::target)) {
         return std::unexpected("the room profile has an ambiguous opening wall replacement");
       }
       replacement = ProfileWallReplacement {.target = j, .segment = *segment};
@@ -588,10 +562,34 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
     if (!replacement) {
       return std::unexpected("the room profile would move an existing wall opening");
     }
-    replaced_walls.push_back(std::move(*replacement));
+    changes.replaced.push_back(std::move(*replacement));
   }
-  const auto wiring = PlanProfileWiring(world, *before, *after);
-  const auto pose = station::GridToWorld(grid->get());
+  return changes;
+}
+
+struct ProfilePanelChanges {
+  std::vector<station::Block> removed;
+  std::vector<station::Block> added;
+  std::vector<flecs::entity> matching;
+  std::vector<Eigen::AlignedBox3f> affected;
+  std::size_t removed_blocks {};
+  std::size_t added_blocks {};
+};
+
+ProfilePanelChanges PlanProfilePanels(flecs::world world, const primitives::BlueprintGridPart& before,
+                                      const primitives::BlueprintGridPart& after,
+                                      std::span<const station::Block> old_panels,
+                                      std::span<const station::Block> new_panels) {
+  const auto pose = station::GridToWorld(after.grid);
+  auto removed = ChangedPanels(before.blocks, after.blocks);
+  auto added = ChangedPanels(after.blocks, before.blocks);
+  const auto removed_blocks = removed.size();
+  const auto added_blocks = added.size();
+  const auto removed_panels = ChangedPanels(old_panels, new_panels);
+  const auto added_panels = ChangedPanels(new_panels, old_panels);
+  removed.insert(removed.end(), removed_panels.begin(), removed_panels.end());
+  added.insert(added.end(), added_panels.begin(), added_panels.end());
+
   std::vector<Eigen::AlignedBox3f> affected;
   for (const auto blocks : {std::span(removed), std::span(added)}) {
     for (const auto& block : blocks) {
@@ -608,20 +606,15 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
       }
     }
   });
-  const LiveProfileChange change {.removed = matching, .added = added, .affected = affected, .gravity = after->gravity};
-  if (auto sealing = CheckProfileSealing(world, change, palette.palette); !sealing) {
-    return sealing;
-  }
-  const auto placements = PlanLiveProfilePlacements(world, edit, change, palette.palette, physics);
-  for (std::size_t i = 0; i < removed_blocks; ++i) {
-    if (matching[i].is_valid()) {
-      station::DestroyBlock(matching[i], removed[i]);
-    }
-  }
-  const auto stamp = StampNow(world, gameplay::kSceneSpawner);
-  gameplay::SpawnNamer namer(stamp);
-  if (std::ranges::any_of(after->main.walls, [&](const auto& wall) {
-        return !std::ranges::contains(before->main.walls, wall);
+  return {.removed = std::move(removed), .added = std::move(added), .matching = std::move(matching),
+          .affected = std::move(affected), .removed_blocks = removed_blocks, .added_blocks = added_blocks};
+}
+
+void ApplyProfileWalls(flecs::world world, gameplay::SpawnNamer& namer, const gameplay::SpawnStamp& stamp,
+                       const primitives::BlueprintGridPart& before, const primitives::BlueprintGridPart& after,
+                       const ProfileWallChanges& changes) {
+  if (std::ranges::any_of(after.walls, [&](const auto& wall) {
+        return !std::ranges::contains(before.walls, wall);
       })) {
     // Undo and Redo can both spawn walls in the same simulation tick.
     station::WallId last_id {};
@@ -638,43 +631,124 @@ Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, c
       }
     }
   }
-  for (const auto& replacement : replaced_walls) {
-    SetWallGeometry(replacement.segment, namer, after->main.walls[replacement.target]);
+  for (const auto& replacement : changes.replaced) {
+    SetWallGeometry(replacement.segment, namer, after.walls[replacement.target]);
     for (const auto& [entity, opening] : replacement.openings) {
       entity.set(opening);
       gameplay::RecordStateChange(entity, gameplay::StateChangeKind::kSet);
     }
   }
-  for (const auto id : removed_walls) {
+  for (const auto id : changes.removed) {
     DestroyWallSegment(world, id);
   }
-  for (std::size_t i = 0; i < after->main.walls.size(); ++i) {
-    const auto& wall = after->main.walls[i];
-    if (!std::ranges::contains(before->main.walls, wall) &&
-        !std::ranges::contains(replaced_walls, i, &ProfileWallReplacement::target)) {
+  for (std::size_t i = 0; i < after.walls.size(); ++i) {
+    const auto& wall = after.walls[i];
+    if (!std::ranges::contains(before.walls, wall) &&
+        !std::ranges::contains(changes.replaced, i, &ProfileWallReplacement::target)) {
       SpawnWall(world, namer, wall);
     }
   }
-  for (const auto& block : std::span(added).first(added_blocks)) {
+}
+
+void AddProfilePanels(flecs::world world, gameplay::SpawnNamer& namer, const ProfilePanelChanges& changes,
+                      const primitives::Palette& palette, const BuildingTuning& building) {
+  for (const auto& block : std::span(changes.added).first(changes.added_blocks)) {
     auto name = namer.NextName("ProfilePanel");
     while (world.lookup(name.c_str()).is_valid()) {
       name = namer.NextName("ProfilePanel");
     }
-    CreateBlock(world, name, block, palette.palette, building);
+    CreateBlock(world, name, block, palette, building);
   }
+}
+
+struct ProfileLayout {
+  primitives::SceneBlueprint scene;
+  std::vector<station::Block> wall_panels;
+};
+
+std::expected<ProfileLayout, std::string> CompileProfileLayout(
+    const graph::Graph& source, const graph::PropertySchema& schema,
+    const primitives::Palette& palette, const BuildingTuning& building) {
+  graph::GeneratedSlabRange slabs;
+  auto scene = graph::CompileStationGraph(source, schema, palette, building.max_block_cells, &slabs);
+  if (!scene) {
+    return std::unexpected(scene.error());
+  }
+  auto& part = scene->main;
+  auto panels = BlueprintPanels(part.walls, palette, building, part.openings);
+  if (!panels) {
+    return std::unexpected(panels.error());
+  }
+  ClipGraphSlabs(part, slabs, *panels, palette);
+  return ProfileLayout {.scene = std::move(*scene), .wall_panels = std::move(*panels)};
+}
+
+void ApplyProfileWiring(flecs::world world, gameplay::SpawnNamer& namer, const ProfileWiringChange& wiring) {
+  for (const auto entity : wiring.removed) {
+    entity.destruct();
+  }
+  for (const auto& run : wiring.added) {
+    auto name = namer.NextName("ProfileCable");
+    while (world.lookup(name.c_str()).is_valid()) {
+      name = namer.NextName("ProfileCable");
+    }
+    world.entity(name.c_str()).add<flecs_tools::StateEntity>().set(run);
+  }
+}
+
+Status ApplyLiveProfile(flecs::world world, const graph::GraphSceneEdit& edit, const primitives::BlockPalette& palette,
+                        const BuildingTuning& building, const PhysicsTuning& physics) {
+  const auto* scene = world.try_get<station::StationGraphIdentity>();
+  const auto grid = station::MainGridData<station::Grid>(world);
+  const bool matching_scene = scene && scene->name == *edit.live_profile_scene &&
+                              scene->name == primitives::kGraphBuiltScene;
+  const bool active_station = grid && world.has<gameplay::Gameplay>() && world.has<station::StationMode>();
+  const bool online = world.has<net::ClientRole>() || world.has<net::ServerRole>();
+  if (!matching_scene || !active_station || online) {
+    return std::unexpected("live profile edits require a matching offline station scene");
+  }
+  if (!edit.previous || !OnlyProfileShapesChanged(*edit.previous, edit.graph)) {
+    return std::unexpected("close the scene before changing more than the route profile shape");
+  }
+  auto old_layout = CompileProfileLayout(*edit.previous, edit.schema, palette.palette, building);
+  auto new_layout = CompileProfileLayout(edit.graph, edit.schema, palette.palette, building);
+  if (!old_layout || !new_layout) {
+    return std::unexpected(old_layout ? new_layout.error() : old_layout.error());
+  }
+  const auto& before = old_layout->scene;
+  const auto& after = new_layout->scene;
+  if (grid->get() != after.main.grid || before.main.grid != after.main.grid) {
+    return std::unexpected("the open scene has a different main grid");
+  }
+  auto gravity_updates = PlanProfileGravity(world, before.gravity, after.gravity);
+  if (!gravity_updates) {
+    return std::unexpected(gravity_updates.error());
+  }
+  const auto walls = PlanProfileWalls(world, before.main, after.main);
+  if (!walls) {
+    return std::unexpected(walls.error());
+  }
+  const auto panels = PlanProfilePanels(world, before.main, after.main, old_layout->wall_panels, new_layout->wall_panels);
+  const LiveProfileChange change {.removed = panels.matching, .added = panels.added,
+                                  .affected = panels.affected, .gravity = after.gravity};
+  if (auto sealing = CheckProfileSealing(world, change, palette.palette); !sealing) {
+    return sealing;
+  }
+  const auto placements = PlanLiveProfilePlacements(world, edit, change, palette.palette, physics);
+  const auto wiring = PlanProfileWiring(world, before, after);
+  for (std::size_t i = 0; i < panels.removed_blocks; ++i) {
+    if (panels.matching[i].is_valid()) {
+      station::DestroyBlock(panels.matching[i], panels.removed[i]);
+    }
+  }
+  const auto stamp = StampNow(world, gameplay::kSceneSpawner);
+  gameplay::SpawnNamer namer(stamp);
+  ApplyProfileWalls(world, namer, stamp, before.main, after.main, *walls);
+  AddProfilePanels(world, namer, panels, palette.palette, building);
   if (wiring) {
-    for (const auto entity : wiring->removed) {
-      entity.destruct();
-    }
-    for (const auto& run : wiring->added) {
-      auto name = namer.NextName("ProfileCable");
-      while (world.lookup(name.c_str()).is_valid()) {
-        name = namer.NextName("ProfileCable");
-      }
-      world.entity(name.c_str()).add<flecs_tools::StateEntity>().set(run);
-    }
+    ApplyProfileWiring(world, namer, *wiring);
   }
-  for (auto& [entity, gravity] : gravity_updates) {
+  for (auto& [entity, gravity] : *gravity_updates) {
     entity.get_mut<station::GravityZone>().gravity = gravity;
     entity.modified<station::GravityZone>();
   }
