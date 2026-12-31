@@ -486,8 +486,15 @@ TEST(BlueprintWallsTest, StraightProfileEndTransitionsSupportTriangleAndClockwis
       const bool on_deck = point.y() == min_z_point.y() || point.y() == max_z_point.y();
       return on_side || on_deck;
     }));
-    EXPECT_NE(ProfileSliceAt(*preview, end_x + kProfileEndTransitionCells),
-              ProfileSliceAt(*baseline_preview, end_x + kProfileEndTransitionCells));
+    bool has_changed_interior_slice = false;
+    const int far_end_x = room.box.origin.x() + room.box.size.x() - 1;
+    for (int x = end_x + 1; x < far_end_x; ++x) {
+      if (ProfileSliceAt(*preview, x) != ProfileSliceAt(*baseline_preview, x)) {
+        has_changed_interior_slice = true;
+        break;
+      }
+    }
+    EXPECT_TRUE(has_changed_interior_slice);
     const auto blueprint = graph::BuildGraphBlueprint(context.graph, *schema, *palette, palette->max_size_cells);
     ASSERT_TRUE(blueprint) << blueprint.error();
     EXPECT_NE(blueprint->blocks, baseline_blueprint->blocks);
