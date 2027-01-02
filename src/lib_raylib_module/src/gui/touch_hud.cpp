@@ -25,6 +25,8 @@
 
 #include <touch/touch_mapping.h>
 
+#include "gui_widgets.h"
+
 namespace z13::raylib::gui {
 
 namespace {
@@ -114,7 +116,7 @@ bool DrawGraphToolClose(const z13::input::TouchControls& controls, const z13::To
   bool clicked = false;
   if (ImGui::Begin("##graph_tool_close", nullptr, flags)) {
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-    clicked = ImGui::Button("Tool", size);
+    clicked = ImGui::Button(WidgetLabel(z13::input::touch::kToolLabel, "close_graph_tool").c_str(), size);
   }
   ImGui::End();
   ImGui::PopStyleVar();

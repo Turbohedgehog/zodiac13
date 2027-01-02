@@ -43,6 +43,8 @@ struct TouchButton {
   std::string_view label;
 };
 
+inline constexpr std::string_view kToolLabel = "Tool";
+
 constexpr std::array kTouchButtons = {
     TouchButton {TouchControl::kJump, z13::fbs::input::Keycode::TOUCH_JUMP, "Jump"},
     TouchButton {TouchControl::kCrouch, z13::fbs::input::Keycode::TOUCH_CROUCH, "Crouch"},
@@ -51,7 +53,7 @@ constexpr std::array kTouchButtons = {
     // Routed only while a build tool is in hand (the Building group); the HUD labels the
     // primary one with the tool's mode.
     TouchButton {TouchControl::kToolMode, z13::fbs::input::Keycode::TOUCH_TOOL_MODE, "Mode"},
-    TouchButton {TouchControl::kPrimary, z13::fbs::input::Keycode::TOUCH_PRIMARY, "Tool"},
+    TouchButton {TouchControl::kPrimary, z13::fbs::input::Keycode::TOUCH_PRIMARY, kToolLabel},
     TouchButton {TouchControl::kPreviousPrimitive, z13::fbs::input::Keycode::TOUCH_PREVIOUS_PRIMITIVE, "<"},
     TouchButton {TouchControl::kNextPrimitive, z13::fbs::input::Keycode::TOUCH_NEXT_PRIMITIVE, ">"},
     TouchButton {TouchControl::kTurnZ, z13::fbs::input::Keycode::TOUCH_TURN_Z, "Turn Z"},

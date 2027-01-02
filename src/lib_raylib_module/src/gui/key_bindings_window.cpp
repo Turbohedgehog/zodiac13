@@ -27,6 +27,8 @@ namespace z13::raylib::gui {
 
 namespace {
 
+constexpr std::string_view kSaveChangesLabel = "Save changes";
+
 constexpr float kBindingLabelWidthEm = 12.f;
 constexpr float kBindingSlotWidthEm = 8.5f;
 // Stride used to combine (group, action, slot) into a single ImGui PushID; must
@@ -97,7 +99,7 @@ void KeyBindingsWindow::DrawBody() {
 
   if (dirty_) {
     ImGui::Separator();
-    if (ImGui::Button("Save changes", ButtonSize())) {
+    if (ImGui::Button(WidgetLabel(kSaveChangesLabel, "save_changes").c_str(), ButtonSize())) {
       ApplyKeyBindingModel(World(), model_);
       dirty_ = false;
     }

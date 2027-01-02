@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <format>
 #include <string>
 #include <string_view>
 
@@ -28,6 +29,17 @@ namespace z13::raylib::gui {
 inline constexpr float kButtonWidthEm = 15.f;
 inline constexpr float kAddressFieldWidthEm = 15.f;
 inline constexpr ImVec4 kErrorColor{1.f, 0.4f, 0.4f, 1.f};
+
+inline constexpr std::string_view kBackLabel = "Back";
+inline constexpr std::string_view kCancelLabel = "Cancel";
+inline constexpr std::string_view kControlsLabel = "Controls...";
+inline constexpr std::string_view kGraphicsLabel = "Graphics...";
+inline constexpr std::string_view kPortLabel = "Port";
+inline constexpr std::string_view kLampShadowsLabel = "Lamp shadows";
+
+inline std::string WidgetLabel(std::string_view caption, std::string_view id) {
+  return std::format("{}###{}", caption, id);
+}
 
 inline float Em(float em) {
   return em * ImGui::GetFontSize();

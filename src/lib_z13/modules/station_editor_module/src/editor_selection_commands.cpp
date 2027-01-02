@@ -42,7 +42,6 @@
 #include <player/gameplay_entities.h>
 
 #include "editor_panel_commands.h"
-#include "editor_tag.h"
 #include "editor_world.h"
 
 namespace z13::station_editor {
@@ -58,9 +57,6 @@ constexpr std::string_view kEdgeTarget = "edge";
 constexpr std::string_view kNothingAimedAt = "nothing is aimed at";
 constexpr std::string_view kNoPlayer = "the local player is not in the world";
 constexpr std::string_view kCameraOff = "the orbit camera is off (editor_camera) or has not drawn yet";
-constexpr std::string_view kPickAtName = "editor_pick_at";
-constexpr std::string_view kProfileCommand = "editor_profile";
-constexpr std::string_view kReturnCommand = "editor_return";
 // The player's forward axis in its pose (the building module aims along the same column).
 constexpr int kForwardColumn = 0;
 
@@ -167,14 +163,13 @@ bool HoldsGraphTool(flecs::world world) {
   return kind != nullptr && kind->kind == z13::inventory::ItemKind::kStationGraphTool;
 }
 
-void SubmitToolCommand(flecs::world world, std::string_view command, rfl::Generic::Object arguments = {}) {
-  const CommandFilter filter {.tags = {std::string(z13::editor::kEditorTagName)}};
-  const auto submitted = SubmitCommand(world, filter, command, rfl::Generic(std::move(arguments)),
-                                       [](CommandResult result) {
-                                         if (!result) {
-                                           log_error("{}", result.error());
-                                         }
-                                       });
+template <typename Request>
+void SubmitToolCommand(flecs::world world, const Request& request) {
+  const auto submitted = SubmitCommand(world, request, [](CommandResult result) {
+    if (!result) {
+      log_error("{}", result.error());
+    }
+  });
   if (!submitted) {
     log_error("{}", submitted.error());
   }
@@ -208,9 +203,7 @@ void PickToolRoom(flecs::world world) {
   }
   view.selected = EditorSelection {.target = EditorTarget::kRoom, .id = room->id};
   if (graph::CanEditRoomProfile(*room)) {
-    rfl::Generic::Object arguments;
-    arguments["id"] = rfl::Generic(room->id);
-    SubmitToolCommand(world, kProfileCommand, std::move(arguments));
+    SubmitToolCommand(world, EditorProfileCommand {.id = room->id});
   }
 }
 
@@ -225,7 +218,7 @@ void OnToolTouch(flecs::iter& it, size_t, const z13::input::TouchDownEvent& even
     return;
   }
   if (world.get<z13::editor::EditorView>().open) {
-    SubmitToolCommand(world, kReturnCommand);
+    SubmitToolCommand(world, EditorReturnCommand {});
   } else {
     PickToolRoom(world);
   }
@@ -246,11 +239,8 @@ void OnClick(flecs::iter& it, size_t, const z13::input::MouseButtonDownEvent& ev
 }  // namespace
 
 void SubmitPixelPick(flecs::world world, const Eigen::Vector2i& pixel) {
-  rfl::Generic::Object arguments;
-  arguments["x"] = rfl::Generic(pixel.x());
-  arguments["y"] = rfl::Generic(pixel.y());
-  const auto submitted = SubmitCommand(world, {.tags = {std::string(z13::editor::kEditorTagName)}}, kPickAtName,
-                                       rfl::Generic(std::move(arguments)), [](CommandResult) {});
+  const auto submitted =
+      SubmitCommand(world, EditorPickAtCommand {.x = pixel.x(), .y = pixel.y()}, [](CommandResult) {});
   if (!submitted) {
     log_error("{}", submitted.error());
   }

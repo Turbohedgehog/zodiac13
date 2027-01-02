@@ -37,6 +37,16 @@
 
 namespace z13::raylib::gui {
 
+namespace {
+
+constexpr std::string_view kStartGameLabel = "Start Game...";
+constexpr std::string_view kStartServerLabel = "Start Server...";
+constexpr std::string_view kJoinLabel = "Join...";
+constexpr std::string_view kMcpServerLabel = "MCP server";
+constexpr std::string_view kExitLabel = "Exit";
+
+}  // namespace
+
 MainMenuWindow::MainMenuWindow(flecs::world world) : Window(world, "Main menu") {}
 
 Window::StackRequest MainMenuWindow::OnBack() {
@@ -57,7 +67,7 @@ void MainMenuWindow::DrawBody() {
   const auto& status = World().get<z13::net::ConnectionStatus>();
   if (status.state == z13::net::ConnectionState::kConnecting) {  // --connect
     ImGui::TextUnformatted("Connecting...");
-    if (ImGui::Button("Cancel", ButtonSize())) {
+    if (ImGui::Button(WidgetLabel(kCancelLabel, "cancel").c_str(), ButtonSize())) {
       World().entity().add<z13::net::LeaveRequest>();
     }
     return;
@@ -68,29 +78,29 @@ void MainMenuWindow::DrawBody() {
     DrawError(status.reason);
   }
 
-  if (ImGui::Button("Start Game...", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kStartGameLabel, "start_game").c_str(), ButtonSize())) {
     RequestPush(MakeStartGameWindow(World()));
   }
-  if (ImGui::Button("Start Server...", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kStartServerLabel, "start_server").c_str(), ButtonSize())) {
     RequestPush(MakeStartServerWindow(World()));
   }
-  if (ImGui::Button("Join...", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kJoinLabel, "join").c_str(), ButtonSize())) {
     RequestPush(MakeJoinWindow(World()));
   }
-  if (ImGui::Button("Controls...", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kControlsLabel, "controls").c_str(), ButtonSize())) {
     RequestPush(MakeInputSettings(World()));
   }
-  if (ImGui::Button("Graphics...", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kGraphicsLabel, "graphics").c_str(), ButtonSize())) {
     RequestPush(MakeGraphicsSettings(World()));
   }
   if (auto* mcp = World().try_get_mut<z13::McpServerSettings>()) {
-    if (ImGui::Checkbox("MCP server", &mcp->enabled)) {
+    if (ImGui::Checkbox(WidgetLabel(kMcpServerLabel, "mcp_server").c_str(), &mcp->enabled)) {
       if (const Status saved = SaveMcpEnabled(mcp->enabled); !saved) {
         log_error("Main menu: MCP server switch not saved: {}", saved.error());
       }
     }
   }
-  if (ImGui::Button("Exit", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kExitLabel, "exit").c_str(), ButtonSize())) {
     World().add<RaylibWindowClosed>();
   }
 }

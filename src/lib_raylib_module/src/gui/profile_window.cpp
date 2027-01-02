@@ -32,6 +32,10 @@ namespace z13::raylib::gui {
 
 namespace {
 
+constexpr std::string_view kCopySelectionLabel = "Copy selection";
+constexpr std::string_view kCopyAndSaveLabel = "Copy and save";
+constexpr std::string_view kResumeAndMeasureLabel = "Resume and measure";
+
 // The report's box in font heights; on a small screen, what the title, hint, buttons and padding leave.
 constexpr float kReportWidthEm = 48.f;
 constexpr float kReportHeightEm = 22.f;
@@ -64,21 +68,21 @@ void ProfileWindow::DrawBody() {
   view_.Draw(ReportSize());
   ImGui::TextUnformatted("Drag: scroll. Hold a line: select. Tap: grow, narrow, clear.");
   ImGui::BeginDisabled(!view_.HasSelection());
-  if (ImGui::Button("Copy selection")) {
+  if (ImGui::Button(WidgetLabel(kCopySelectionLabel, "copy_selection").c_str())) {
     ImGui::SetClipboardText(view_.Selection().c_str());
     status_ = "Copied the selected lines.";
   }
   ImGui::EndDisabled();
   ImGui::SameLine();
-  if (ImGui::Button("Copy and save")) {
+  if (ImGui::Button(WidgetLabel(kCopyAndSaveLabel, "copy_and_save").c_str())) {
     status_ = CaptureProfileReport(report_);
   }
   ImGui::SameLine();
-  if (ImGui::Button("Resume and measure")) {
+  if (ImGui::Button(WidgetLabel(kResumeAndMeasureLabel, "resume_and_measure").c_str())) {
     ResumeAndMeasure();
   }
   ImGui::SameLine();
-  if (ImGui::Button("Back")) {
+  if (ImGui::Button(WidgetLabel(kBackLabel, "back").c_str())) {
     RequestPop();
   }
   for (const z13::building::primitives::StationViewpoint& viewpoint : viewpoints_) {

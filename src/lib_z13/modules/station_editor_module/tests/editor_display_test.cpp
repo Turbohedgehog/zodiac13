@@ -402,8 +402,8 @@ TEST_F(EditorDisplayTest, PrototypeAppliesATriangleAndRecordsOneEdit) {
     const auto widget = std::ranges::find(widgets, id, &z13::gui::PanelWidget::id);
     return widget == widgets.end() ? nullptr : &*widget;
   };
-  const auto* width = find_widget("Width");
-  const auto* width_up = find_widget("Width_1");
+  const auto* width = find_widget("profile_width");
+  const auto* width_up = find_widget("profile_width_1");
   ASSERT_NE(width, nullptr);
   ASSERT_NE(width_up, nullptr);
   ASSERT_TRUE(width_up->action.value);
@@ -412,7 +412,7 @@ TEST_F(EditorDisplayTest, PrototypeAppliesATriangleAndRecordsOneEdit) {
   width_up->action.handler(test_world_.World(), width_up->action.value);
   test_world_.Tick();
   test_world_.Tick();
-  EXPECT_EQ(find_widget("Width")->value, next_width);
+  EXPECT_EQ(find_widget("profile_width")->value, next_width);
 
   const auto* preset = find_widget("profile_preset");
   ASSERT_NE(preset, nullptr);

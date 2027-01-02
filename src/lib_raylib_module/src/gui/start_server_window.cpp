@@ -35,6 +35,9 @@ namespace z13::raylib::gui {
 
 namespace {
 
+constexpr std::string_view kStartLabel = "Start";
+constexpr std::string_view kSceneLabel = "Scene";
+
 constexpr std::string_view kStartingServerLabel = "Starting the server...";
 
 }  // namespace
@@ -46,7 +49,7 @@ StartServerWindow::StartServerWindow(flecs::world world)
 
 void StartServerWindow::DrawBody() {
   ImGui::SetNextItemWidth(AddressFieldWidth());
-  ImGui::InputText("Port", &port_, ImGuiInputTextFlags_CharsDecimal);
+  ImGui::InputText(WidgetLabel(kPortLabel, "port").c_str(), &port_, ImGuiInputTextFlags_CharsDecimal);
   DrawSceneCombo();
 
   const auto& status = World().get<z13::net::ConnectionStatus>();
@@ -58,7 +61,7 @@ void StartServerWindow::DrawBody() {
   }
 
   ImGui::BeginDisabled(!port);
-  if (ImGui::Button("Start", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kStartLabel, "start").c_str(), ButtonSize())) {
     World().set<PendingTransition>(
         {.label = std::string(kStartingServerLabel), .action = [scene = scenes_[scene_], port = *port](flecs::world world) {
            SelectScene(world, scene);
@@ -67,14 +70,14 @@ void StartServerWindow::DrawBody() {
     submitted_ = true;
   }
   ImGui::EndDisabled();
-  if (ImGui::Button("Back", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kBackLabel, "back").c_str(), ButtonSize())) {
     RequestPop();
   }
 }
 
 void StartServerWindow::DrawSceneCombo() {
   ImGui::SetNextItemWidth(AddressFieldWidth());
-  if (!ImGui::BeginCombo("Scene", scenes_[scene_].label.c_str())) {
+  if (!ImGui::BeginCombo(WidgetLabel(kSceneLabel, "scene").c_str(), scenes_[scene_].label.c_str())) {
     return;
   }
   for (size_t i = 0; i < scenes_.size(); ++i) {

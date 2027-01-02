@@ -97,6 +97,7 @@ struct PanelWidget {
 };
 
 struct PanelTab {
+  std::string id;
   std::string label;
   std::vector<PanelWidget> widgets;
 };

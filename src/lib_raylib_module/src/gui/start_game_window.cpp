@@ -42,7 +42,7 @@ void StartGameWindow::DrawBody() {
     }
     ImGui::PopID();
   }
-  if (ImGui::Button("Back", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kBackLabel, "back").c_str(), ButtonSize())) {
     RequestPop();
   }
 }

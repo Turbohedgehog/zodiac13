@@ -17,7 +17,6 @@
 #include "editor_drag_system.h"
 
 #include <optional>
-#include <string>
 #include <utility>
 
 #include <flecs.h>
@@ -35,7 +34,7 @@
 #include <z13/components/input/input_events.h>
 #include <z13_settings/settings.h>
 
-#include "editor_tag.h"
+#include "editor_panel_commands.h"
 #include "editor_world.h"
 
 namespace z13::station_editor {
@@ -46,8 +45,6 @@ namespace graph = z13::editor::graph;
 using z13::editor::EditorCamera;
 using z13::editor::EditorDrag;
 using z13::fbs::input::Keycode;
-
-constexpr std::string_view kSetRoomName = "editor_set_room";
 
 std::optional<Eigen::Vector2f> GroundPoint(const EditorCamera& view, const z13::EditorCameraTuning& tuning,
                                            const Eigen::Vector2f& pixel, float floor_cells,
@@ -128,19 +125,17 @@ void OnUp(flecs::iter& it, size_t, const z13::input::MouseButtonUpEvent& event, 
   }
   const graph::RoomBox box = graph::Dragged(editor->get().graph().nodes[*node].box, {finished.low_follows, finished.high_follows},
                                          finished.offset_cells);
-  rfl::Generic::Object arguments;
-  arguments["id"] = rfl::Generic(finished.room);
-  arguments["x"] = rfl::Generic(box.origin.x());
-  arguments["y"] = rfl::Generic(box.origin.y());
-  arguments["z"] = rfl::Generic(box.origin.z());
-  arguments["w"] = rfl::Generic(box.size.x());
-  arguments["d"] = rfl::Generic(box.size.y());
-  const auto submitted = SubmitCommand(it.world(), {.tags = {std::string(z13::editor::kEditorTagName)}}, kSetRoomName,
-                                       rfl::Generic(std::move(arguments)), [](CommandResult result) {
-                                         if (!result) {
-                                           log_error("{}", result.error());
-                                         }
-                                       });
+  const EditorSetRoomCommand request {.id = finished.room,
+                                      .x = box.origin.x(),
+                                      .y = box.origin.y(),
+                                      .z = box.origin.z(),
+                                      .w = box.size.x(),
+                                      .d = box.size.y()};
+  const auto submitted = SubmitCommand(it.world(), request, [](CommandResult result) {
+    if (!result) {
+      log_error("{}", result.error());
+    }
+  });
   if (!submitted) {
     log_error("{}", submitted.error());
   }
