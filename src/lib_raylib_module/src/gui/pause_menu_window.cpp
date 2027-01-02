@@ -31,6 +31,14 @@
 
 namespace z13::raylib::gui {
 
+namespace {
+
+constexpr std::string_view kResumeLabel = "Resume";
+constexpr std::string_view kProfileLabel = "Profile...";
+constexpr std::string_view kExitToMainMenuLabel = "Exit to Main Menu";
+
+}  // namespace
+
 GameplayPauseMenuWindow::GameplayPauseMenuWindow(flecs::world world) : Window(world, "Paused") {}
 
 Window::StackRequest GameplayPauseMenuWindow::OnBack() {
@@ -38,19 +46,19 @@ Window::StackRequest GameplayPauseMenuWindow::OnBack() {
 }
 
 void GameplayPauseMenuWindow::DrawBody() {
-  if (ImGui::Button("Resume", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kResumeLabel, "resume").c_str(), ButtonSize())) {
     RequestCloseMenu();
   }
-  if (ImGui::Button("Controls...", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kControlsLabel, "controls").c_str(), ButtonSize())) {
     RequestPush(MakeInputSettings(World()));
   }
-  if (ImGui::Button("Graphics...", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kGraphicsLabel, "graphics").c_str(), ButtonSize())) {
     RequestPush(MakeGraphicsSettings(World()));
   }
-  if (ImGui::Button("Profile...", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kProfileLabel, "profile").c_str(), ButtonSize())) {
     RequestPush(MakeProfileWindow(World()));
   }
-  if (ImGui::Button("Exit to Main Menu", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kExitToMainMenuLabel, "exit_to_main_menu").c_str(), ButtonSize())) {
     LeaveGame(World());
   }
   DrawRenderDiagnostics(World());

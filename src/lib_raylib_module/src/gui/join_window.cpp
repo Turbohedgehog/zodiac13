@@ -36,6 +36,9 @@ namespace z13::raylib::gui {
 
 namespace {
 
+constexpr std::string_view kHostLabel = "Host";
+constexpr std::string_view kConnectLabel = "Connect";
+
 constexpr std::string_view kDefaultJoinHost = "127.0.0.1";
 
 }  // namespace
@@ -82,9 +85,9 @@ void JoinWindow::DrawBody() {
   DrawFoundServers();
   ImGui::Separator();
   ImGui::SetNextItemWidth(AddressFieldWidth());
-  ImGui::InputText("Host", &host_);
+  ImGui::InputText(WidgetLabel(kHostLabel, "host").c_str(), &host_);
   ImGui::SetNextItemWidth(AddressFieldWidth());
-  ImGui::InputText("Port", &port_, ImGuiInputTextFlags_CharsDecimal);
+  ImGui::InputText(WidgetLabel(kPortLabel, "port").c_str(), &port_, ImGuiInputTextFlags_CharsDecimal);
   ImGui::EndDisabled();
 
   const auto& status = World().get<z13::net::ConnectionStatus>();
@@ -98,12 +101,12 @@ void JoinWindow::DrawBody() {
   }
 
   ImGui::BeginDisabled(connecting || !endpoint);
-  if (ImGui::Button("Connect", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kConnectLabel, "connect").c_str(), ButtonSize())) {
     World().entity().set<z13::net::JoinRequest>({.endpoint = *endpoint});
     submitted_ = true;
   }
   ImGui::EndDisabled();
-  if (ImGui::Button(connecting ? "Cancel" : "Back", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(connecting ? kCancelLabel : kBackLabel, "leave_join").c_str(), ButtonSize())) {
     CancelIfConnecting();
     RequestPop();
   }

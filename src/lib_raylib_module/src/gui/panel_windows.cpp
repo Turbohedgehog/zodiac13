@@ -49,14 +49,11 @@ constexpr int kStep = 1;
 constexpr int kFastStep = 5;
 constexpr std::string_view kTrue = "true";
 constexpr std::string_view kFalse = "false";
+constexpr std::string_view kCopyErrorLabel = "Copy error";
 constexpr float kVertexHitRadius = 14.f;
 constexpr float kEdgeHitRadius = 14.f;
 constexpr float kTouchVertexHitRadiusEm = 2.f;
 constexpr float kTouchVertexMarkerRadiusEm = 0.45f;
-
-std::string Labeled(std::string_view caption, std::string_view id) {
-  return std::format("{}##{}", caption, id);
-}
 
 void DrawPolygon(const PanelWidget& widget, std::vector<PanelRequest>& actions,
                  std::optional<PolygonDrag>& drag, bool touch_screen) {
@@ -287,7 +284,7 @@ void PanelWindows::DrawPanel(const z13::gui::Panel& panel, bool touch_screen) {
   const ImGuiWindowFlags window_flags = has_tabs ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
                                                 : ImGuiWindowFlags_None;
   bool kept = true;
-  if (ImGui::Begin(Labeled(panel.title, panel.id).c_str(), &kept, window_flags)) {
+  if (ImGui::Begin(WidgetLabel(panel.title, panel.id).c_str(), &kept, window_flags)) {
     const bool reset_on_open = panel.center_on_open && ImGui::IsWindowAppearing();
     if (reset_on_open) {
       ImGui::SetWindowFocus();
@@ -309,8 +306,8 @@ void PanelWindows::DrawPanel(const z13::gui::Panel& panel, bool touch_screen) {
       for (const auto& tab : panel.tabs) {
         const bool select_on_open = reset_on_open && &tab == &panel.tabs.front();
         const auto flags = select_on_open ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-        if (ImGui::BeginTabItem(tab.label.c_str(), nullptr, flags)) {
-          ImGui::PushID(tab.label.c_str());
+        if (ImGui::BeginTabItem(WidgetLabel(tab.label, tab.id).c_str(), nullptr, flags)) {
+          ImGui::PushID(tab.id.c_str());
           if (ImGui::BeginChild("##content")) {
             if (reset_on_open) {
               ImGui::SetScrollY(0.f);
@@ -360,7 +357,7 @@ void PanelWindows::UpdateTouchScroll() {
 }
 
 void PanelWindows::DrawWidget(const PanelWidget& widget, bool touch_screen) {
-  const std::string label = Labeled(widget.label, widget.id);
+  const std::string label = WidgetLabel(widget.label, widget.id);
   switch (widget.kind) {
     case PanelWidgetKind::kHeading:
       ImGui::SeparatorText(widget.label.c_str());
@@ -372,7 +369,7 @@ void PanelWindows::DrawWidget(const PanelWidget& widget, bool touch_screen) {
       ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
       ImGui::TextWrapped("%s", widget.label.c_str());
       ImGui::PopStyleColor();
-      if (widget.copyable_problem && ImGui::Button(Labeled("Copy error", widget.id).c_str())) {
+      if (widget.copyable_problem && ImGui::Button(WidgetLabel(kCopyErrorLabel, widget.id).c_str())) {
         ImGui::SetClipboardText(widget.label.c_str());
       }
       break;
@@ -416,7 +413,7 @@ void PanelWindows::DrawWidget(const PanelWidget& widget, bool touch_screen) {
         for (std::size_t i = 0; i < widget.options.size(); ++i) {
           const auto& option = widget.options[i];
           ImGui::PushID(static_cast<int>(i));
-          if (ImGui::Selectable(option.c_str(), option == widget.current)) {
+          if (ImGui::Selectable(WidgetLabel(option, "option").c_str(), option == widget.current)) {
             Ask(widget.action, i < widget.option_values.size() ? widget.option_values[i] : option);
           }
           ImGui::PopID();

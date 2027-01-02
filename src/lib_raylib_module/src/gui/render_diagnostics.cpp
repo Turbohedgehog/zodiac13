@@ -27,6 +27,8 @@
 #include "render/cell_lighting.h"
 #include "render/shadow_maps.h"
 
+#include "gui_widgets.h"
+
 namespace z13::raylib::gui {
 
 namespace {
@@ -59,7 +61,7 @@ void DrawRenderDiagnostics(flecs::world world) {
   }
   if (auto* tuning = world.try_get_mut<z13::RenderTuning>(); tuning != nullptr) {
     bool lamp_shadows = tuning->shadow_lights > 0;
-    if (ImGui::Checkbox("Lamp shadows", &lamp_shadows)) {
+    if (ImGui::Checkbox(WidgetLabel(kLampShadowsLabel, "lamp_shadows").c_str(), &lamp_shadows)) {
       tuning->shadow_lights = lamp_shadows ? z13::RenderTuning {}.shadow_lights : 0;
     }
   }

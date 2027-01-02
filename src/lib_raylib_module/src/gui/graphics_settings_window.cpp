@@ -51,7 +51,7 @@ void GraphicsSettingsWindow::DrawBody() {
   }
   // On means the schema's count, not this platform's default, which may be none.
   bool lamp_shadows = tuning->shadow_lights > 0;
-  if (ImGui::Checkbox("Lamp shadows", &lamp_shadows)) {
+  if (ImGui::Checkbox(WidgetLabel(kLampShadowsLabel, "lamp_shadows").c_str(), &lamp_shadows)) {
     tuning->shadow_lights = lamp_shadows ? z13::SchemaDefaults<z13::fbs::settings::RenderTuningT>().shadow_lights : 0;
     dirty_ = true;
   }
@@ -66,7 +66,7 @@ void GraphicsSettingsWindow::DrawBody() {
   }
 
   ImGui::Separator();
-  if (ImGui::Button("Back", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kBackLabel, "back").c_str(), ButtonSize())) {
     SaveIfDirty();
     RequestPop();
   }

@@ -28,6 +28,14 @@
 
 namespace z13::raylib::gui {
 
+namespace {
+
+constexpr std::string_view kInvertXLabel = "Invert X";
+constexpr std::string_view kInvertYLabel = "Invert Y";
+constexpr std::string_view kKeyboardBindingsLabel = "Keyboard bindings...";
+
+}  // namespace
+
 InputSettingsWindow::InputSettingsWindow(flecs::world world) : Window(world, "Settings") {}
 
 Window::StackRequest InputSettingsWindow::OnBack() {
@@ -38,10 +46,10 @@ Window::StackRequest InputSettingsWindow::OnBack() {
 void InputSettingsWindow::DrawBody() {
   auto& config = World().ensure<z13::input::InputConfig>();
 
-  if (ImGui::Checkbox("Invert X", &config.invert_x)) {
+  if (ImGui::Checkbox(WidgetLabel(kInvertXLabel, "invert_x").c_str(), &config.invert_x)) {
     dirty_ = true;
   }
-  if (ImGui::Checkbox("Invert Y", &config.invert_y)) {
+  if (ImGui::Checkbox(WidgetLabel(kInvertYLabel, "invert_y").c_str(), &config.invert_y)) {
     dirty_ = true;
   }
   if (ImGui::SliderFloat("Sensitivity", &config.mouse_sensitivity, 0.f, 10.f, "%.1f")) {
@@ -49,10 +57,10 @@ void InputSettingsWindow::DrawBody() {
   }
 
   ImGui::Separator();
-  if (ImGui::Button("Keyboard bindings...", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kKeyboardBindingsLabel, "keyboard_bindings").c_str(), ButtonSize())) {
     RequestPush(MakeKeyBindings(World()));
   }
-  if (ImGui::Button("Back", ButtonSize())) {
+  if (ImGui::Button(WidgetLabel(kBackLabel, "back").c_str(), ButtonSize())) {
     SaveIfDirty();
     RequestPop();
   }
